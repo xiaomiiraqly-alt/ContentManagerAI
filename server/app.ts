@@ -499,7 +499,7 @@ app.get('/api/organizations/:id/archive',async req=>{
     WHERE previous.id=${after} AND owner.org_id=${org})` : sql``
   const search=q ? sql`AND (strpos(lower(a.original_text),lower(${q}))>0 OR strpos(lower(a.external_id),lower(${q}))>0
     OR strpos(lower(a.source_url),lower(${q}))>0)` : sql``
-  return (await db.execute(sql`SELECT a.id,c.platform,a.external_id,a.source_url,a.original_text,a.published_at
+  return (await db.execute(sql`SELECT a.id,c.platform,a.external_id,a.source_url,a.original_text,a.published_at,a.metadata
     FROM publication_archive a JOIN channels c ON c.id=a.channel_id
     WHERE c.org_id=${org} ${search} ${month?sql`AND extract(month FROM a.published_at AT TIME ZONE 'Europe/Moscow')=${month}`:sql``} ${cursor} ORDER BY a.published_at DESC,a.id DESC LIMIT 50`)).rows
 })

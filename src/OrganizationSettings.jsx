@@ -1,7 +1,7 @@
 import {AccountAdministration} from './AccountAccess'
 import {channelLabel} from './calendar'
 import {SocialArchive} from './SocialArchive'
-import {telegramArchive} from './telegram-archive'
+import {archiveFile} from './archive-formats'
 import {ArchiveImports} from './ArchiveImports'
 import {CatalogSettings} from './EditorialCatalog'
 import {RubricCatalog} from './RubricCatalog'
@@ -243,8 +243,7 @@ function PublicationArchive({org,channels,onReuse}) {
     setBusy(true)
     try {
       if(file.size>30*1024*1024) throw new Error('Файл должен быть не больше 30 МБ')
-      const raw=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
-      const items=Array.isArray(raw)?raw:telegramArchive(raw,channels.find(c=>c.id===fields.get('channel')))
+      const items=archiveFile(file.name,await file.text(),channels.find(c=>c.id===fields.get('channel')))
       if(!Array.isArray(items) || !items.length || items.length>10000) throw new Error('В файле должен быть массив от 1 до 10 000 публикаций.')
       const channel=fields.get('channel')
       if(items.length>500 || file.size>1024*1024){
@@ -276,12 +275,12 @@ function PublicationArchive({org,channels,onReuse}) {
     </fieldset></form>
     <SocialArchive channels={channels.filter(c=>c.org_id===org.id)} path={path} onSaved={()=>load()}/>
     <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
-      <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
+      <p>До 10 000 записей, 30 МБ. CSV/TSV: колонки externalId, publishedAt, url, text. TXT: ID, дата ISO, URL и текст на отдельных строках, между записями строка ---. HTML: article[data-id] с time[datetime], ссылкой и элементом [data-text]. Для JSON используйте массив объектов</p>
       <p>Для Telegram выберите JSON-выгрузку одного канала из Telegram Desktop. Bot API не предоставляет историю канала. Импортируются сообщения с текстом или подписью.</p>
       <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
         <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
-        <label>Файл архива<input type="file" name="archive" accept=".json,application/json" onChange={()=>{importAttempt.current=null}} required/></label>
+        <label>Файл архива<input type="file" name="archive" accept=".json,.csv,.tsv,.html,.htm,.txt" onChange={()=>{importAttempt.current=null}} required/></label>
         <button className="secondary">Импортировать публикации</button>
       </fieldset></form>
       {importOpen && <ArchiveImports path={path+'/import-jobs'} submitted={submitted} onArchiveChanged={()=>load()}/>}
@@ -299,7 +298,11 @@ function PublicationArchive({org,channels,onReuse}) {
     </form>
     {rows?.length===0 && <p>{applied||month?'Совпадений в архиве нет.':'Архив учреждения пока пуст.'}</p>}
     {rows?.map(row=><details key={row.id}><summary>{platforms[row.platform]} · {new Date(row.published_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {row.external_id}</summary>
-      <p className="whitespace-pre-wrap">{row.original_text}</p><a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>
+      <p className="whitespace-pre-wrap">{row.original_text}</p>
+      {row.metadata?.rubric && <p>Рубрика: {row.metadata.rubric}</p>}
+      {row.metadata?.hashtags?.length>0 && <p>{row.metadata.hashtags.join(' ')}</p>}
+      {row.metadata?.media?.map(url=><a key={url} href={url} target="_blank" rel="noreferrer">Исходное вложение · {url}</a>)}
+      {Object.entries(row.metadata?.statistics??{}).map(([key,n])=><p key={key}>{key}: {n}</p>)}<a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>
       {['editor','approver','admin'].includes(org.role) && <ArchiveReuse org={org} row={row} onReuse={onReuse}/>}
       <StyleProposals org={org} source={row.id} original={row.original_text}/>
     </details>)}

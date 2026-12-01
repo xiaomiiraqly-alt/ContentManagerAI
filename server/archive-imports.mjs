@@ -5,13 +5,16 @@ import {drizzle} from 'drizzle-orm/node-postgres'
 import {z} from 'zod'
 
 export const archiveEntry=z.object({externalId:z.string().trim().min(1).max(250),url:z.url({protocol:/^https?$/}).max(2048),
+  rubric:z.string().trim().max(120).optional(),hashtags:z.array(z.string().trim().min(1).max(150)).max(100).optional(),
+  media:z.array(z.url({protocol:/^https?$/}).max(2048)).max(50).optional(),statistics:z.record(z.string().max(80),z.number().nonnegative().finite()).optional(),
   text:z.string().min(1).max(50000),publishedAt:z.iso.datetime({offset:true})})
 export const archiveBatch=z.object({channel:z.string(),items:z.array(archiveEntry).min(1).max(10000)})
 const publicFields=sql`id,channel_id,file_name,total,processed,added,processed-added AS duplicates,state,error,created_at,updated_at`
 
 export async function insertArchiveItems(tx,actor,channel,items){
-  const result=await tx.execute(sql`INSERT INTO publication_archive(id,channel_id,external_id,source_url,original_text,published_at,imported_by)
-    SELECT gen_random_uuid(),${channel},entry->>'externalId',entry->>'url',entry->>'text',(entry->>'publishedAt')::timestamptz,${actor}
+  const result=await tx.execute(sql`INSERT INTO publication_archive(id,channel_id,external_id,source_url,original_text,published_at,imported_by,metadata)
+    SELECT gen_random_uuid(),${channel},entry->>'externalId',entry->>'url',entry->>'text',(entry->>'publishedAt')::timestamptz,${actor},
+      jsonb_strip_nulls(jsonb_build_object('rubric',entry->'rubric','hashtags',entry->'hashtags','media',entry->'media','statistics',entry->'statistics'))
     FROM jsonb_array_elements(${JSON.stringify(items)}::jsonb) WITH ORDINALITY AS batch(entry,position)
     ORDER BY entry->>'externalId',position ON CONFLICT(channel_id,external_id) DO NOTHING`)
   return {added:result.rowCount,duplicates:items.length-result.rowCount}

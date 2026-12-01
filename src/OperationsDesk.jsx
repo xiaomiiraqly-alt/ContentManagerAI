@@ -60,6 +60,16 @@ function PageNav({page,hasMore,select}){
   </nav>
 }
 
+function ChannelCheck({id}){
+  const [detail,setDetail]=useState(''),[busy,setBusy]=useState(false)
+  async function check(){
+    setBusy(true)
+    try{setDetail((await api('/operations/channels/'+encodeURIComponent(id)+'/check','POST',{})).detail)}
+    catch(cause){setDetail(cause.message)}finally{setBusy(false)}
+  }
+  return <div><button className="secondary" disabled={busy} onClick={check}>{busy?'Проверяем…':'Проверить подключение и права'}</button>
+    {detail && <p role="status">{detail}</p>}</div>
+}
 function DeskRows({organizationNames,rows,onMaterial,searching}){
   const [opening,setOpening]=useState(''),[error,setError]=useState('')
   async function open(id){
@@ -83,6 +93,7 @@ function DeskRows({organizationNames,rows,onMaterial,searching}){
       return <li key={[row.org,row.type || row.kind,row.id].join('/')}><small>
         {[searching && typeLabels[row.type],organizationNames.get(row.org) || organizations[row.org] || row.org,date].filter(Boolean).join(' · ')}</small>
         {action}
+        {row.canCheck && <ChannelCheck id={row.id}/>}
         {row.kind==='delivery' && <details><summary>Детали попытки</summary><p>Номер попытки: {row.id}</p>{row.attemptTime && <p>Время попытки: {row.attemptTime} МСК</p>}</details>}
         {row.assetId && <AssetRights id={row.assetId}/>}
         {(row.snippet || row.detail) && <p className={row.deliveryState && 'desk-delivery '+row.deliveryState}>

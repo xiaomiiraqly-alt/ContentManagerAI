@@ -1,6 +1,6 @@
 const maxResult=30000
 const maxSteps=64
-const background=new Set(['model','search','render','fact','handoff'])
+const background=new Set(['model','search','render','quality','fact','handoff'])
 const kinds=new Set(['input','template','approval',...background])
 const scheduled=new Set(['queued','running','deferred'])
 const statuses=new Set(['pending','waiting','done','skipped','failed',...scheduled])
@@ -35,6 +35,7 @@ function orderedSteps(steps){
 
 export function validateProcess(blueprint){
   if(!record(blueprint)||!shortText(blueprint.name,180))return 'Введите название процесса длиной до 180 символов'
+  if(blueprint.trigger!==undefined && !['manual','calendar'].includes(blueprint.trigger))return 'Неизвестный триггер запуска'
   const {steps}=blueprint
   if(!Array.isArray(steps)||!steps.length||steps.length>maxSteps)return 'В процессе должно быть от 1 до 64 шагов'
   const ids=new Set()
@@ -49,6 +50,8 @@ export function validateProcess(blueprint){
     if(!Array.isArray(step.needs)||step.needs.length>=maxSteps||step.needs.some(dep=>!ids.has(dep)||dep===step.id)||new Set(step.needs).size!==step.needs.length)
       return 'Проверьте список зависимостей шага '+step.id
     if(typeof step.template!=='string'||step.template.length>8000)return 'Шаблон шага '+step.id+' должен быть строкой до 8000 символов'
+    if(step.onFailure!==undefined && !['stop','continue','skip'].includes(step.onFailure))return 'Неизвестное действие при ошибке'
+    if(step.maxAttempts!==undefined && (!Number.isInteger(step.maxAttempts)||step.maxAttempts<1||step.maxAttempts>20))return 'Укажите от 1 до 20 попыток'
     if(step.kind==='model'){
       if(!shortText(step.promptVersion,120))return 'Укажите версию промпта шага '+step.id
       if(!step.template.trim())return 'Введите промпт модельного шага '+step.id

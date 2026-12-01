@@ -27,8 +27,8 @@ export async function enqueueKnowledgeIndex(db,actor,org){
 export async function runKnowledgeIndex(db,warm=warmKnowledgeIndex){
   const lease=randomUUID()
   const job=(await db.execute(sql`WITH candidate AS (
-    SELECT org_id,actor_id FROM knowledge_index_jobs WHERE state IN ('waiting','running') AND next_at<=now() AND ${open}
-    ORDER BY next_at,org_id,actor_id LIMIT 1 FOR UPDATE SKIP LOCKED)
+    SELECT org_id,actor_id FROM knowledge_index_jobs WHERE NOT on_hold AND state IN ('waiting','running') AND next_at<=now() AND ${open}
+    ORDER BY priority DESC,next_at,org_id,actor_id LIMIT 1 FOR UPDATE SKIP LOCKED)
     UPDATE knowledge_index_jobs j SET state='running',lease=${lease},next_at=now()+interval '3 minutes' FROM candidate c
     WHERE j.org_id=c.org_id AND j.actor_id=c.actor_id RETURNING j.*`)).rows[0]
   if(!job)return false

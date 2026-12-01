@@ -1,3 +1,4 @@
+import {registerChannelAccessCheck} from './channel-access-check.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
@@ -7,6 +8,7 @@ const query=z.object({organization:z.string().min(1).max(120).default('all'),sec
 const pageSize=30
 
 export function registerOperationsOverview(app,db,user,fail){
+  registerChannelAccessCheck(app,db,user,fail)
   app.get('/api/operations/overview',async req=>{
     const actor=await user(req),q=query.parse(req.query)
     const result=(await db.execute(sql`
@@ -72,7 +74,14 @@ export function registerOperationsOverview(app,db,user,fail){
           WHEN nullif(btrim(c.url),'') IS NOT NULL AND nullif(btrim(c.external_id),'') IS NOT NULL THEN 'Указаны адрес и внешний идентификатор'
           WHEN nullif(btrim(c.url),'') IS NOT NULL THEN 'Указан только адрес'
           WHEN nullif(btrim(c.external_id),'') IS NOT NULL THEN 'Указан только внешний идентификатор'
-          ELSE 'Реквизиты не заполнены' END||' · доступность не проверена',NULL::uuid,'channel',NULL::date FROM channels_in_scope c
+          ELSE 'Реквизиты не заполнены' END||CASE WHEN EXISTS(SELECT 1 FROM delivery_worker_presence w CROSS JOIN LATERAL jsonb_array_elements(w.connections) j
+            WHERE w.seen_at>now()-interval '2 minutes' AND j->>'channel'=c.id AND j->>'target'=c.external_id)
+          THEN ' · обработчик доставки подключён' ELSE ' · обработчик доставки не обнаружен' END||
+          coalesce((SELECT ' · опрос статистики '||to_char(p.checked_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')||
+            CASE WHEN p.available THEN ' МСК: данные получены' ELSE ' МСК: данные недоступны' END
+            FROM placement_stat_polls p WHERE p.channel_id=c.id ORDER BY p.checked_at DESC LIMIT 1),' · статистика не опрашивалась')||
+          coalesce((SELECT ' · '||to_char(h.checked_at AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')||' МСК · '||h.detail FROM channel_access_checks h
+            WHERE h.channel_id=c.id AND h.target=coalesce(c.external_id,'')),' · проверка токена и прав не запускалась'),NULL::uuid,'channel',NULL::date FROM channels_in_scope c
         UNION ALL SELECT 'errors',d.id::text,d.title,d.org_id,d.platform||' · версия '||d.revision||' · '||
           CASE WHEN d.state='failed' THEN 'Ошибка отправки' ELSE 'Отправка не подтверждена — требуется сверка' END,
           d.material_id,'delivery',(d.occurred AT TIME ZONE 'Europe/Moscow')::date FROM latest_delivery d
@@ -84,7 +93,7 @@ export function registerOperationsOverview(app,db,user,fail){
       SELECT b.today::text,EXISTS(SELECT 1 FROM orgs) AS permitted,
         (SELECT jsonb_object_agg(section,n) FROM (SELECT section,count(*)::int AS n FROM records GROUP BY section) counts) AS counts,
         ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('id',r.id,'title',r.title,'org',r.org,'detail',r.detail,'materialId',r.material_id,'kind',r.kind,'eventId',CASE WHEN r.section='events' THEN r.id END,
-          'legacyEvent',CASE WHEN r.section='events' THEN r.kind='event' END,'deliveryState',d.state,'attemptTime',to_char(d.occurred AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')))
+          'canCheck',CASE WHEN r.kind='channel' THEN EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=r.org_id AND m.user_id=${actor.id} AND m.role='admin') END,'legacyEvent',CASE WHEN r.section='events' THEN r.kind='event' END,'deliveryState',d.state,'attemptTime',to_char(d.occurred AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')))
           FROM records r LEFT JOIN latest_delivery d ON r.kind='delivery' AND d.id::text=r.id WHERE r.section=${q.section} ORDER BY CASE WHEN r.section IN ('events','ideas','errors') THEN r.sort_day END DESC NULLS LAST,
           r.sort_day NULLS LAST,r.title,r.id LIMIT ${pageSize+1} OFFSET ${q.page*pageSize}) AS rows,
         ARRAY(SELECT jsonb_build_object('org',o.org_id,'planned',count(p.id)::int,'fulfilled',count(p.id) FILTER(WHERE p.fulfilled)::int)

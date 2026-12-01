@@ -50,7 +50,8 @@ export function registerEditorialProcesses(app,db,user,fail){
     const error=validateProcess(input.blueprint)
     if(error)fail(422,error)
     return db.transaction(async tx=>{
-      await access(tx,req,actor,true)
+      const role=await access(tx,req,actor,true)
+      if(input.blueprint.trigger==='calendar' && role!=='admin')fail(403,'Для запуска по календарю требуются права администратора')
       const body=JSON.stringify(input.blueprint)
       const saved=input.revision===0?await tx.execute(sql`INSERT INTO editorial_processes(id,org_id,blueprint) VALUES(${input.id},${org},${body}::jsonb)
         ON CONFLICT DO NOTHING RETURNING revision`):await tx.execute(sql`UPDATE editorial_processes SET blueprint=${body}::jsonb,revision=revision+1,updated_at=now()
@@ -60,6 +61,7 @@ export function registerEditorialProcesses(app,db,user,fail){
         if(same)return {id:input.id,revision:same.revision}
         fail(409,'Сценарий изменён. Обновите список.')
       }
+      await tx.execute(sql`UPDATE editorial_processes SET trigger_owner=${input.blueprint.trigger==='calendar'?actor.id:null} WHERE id=${input.id}`)
       return {id:input.id,revision:saved.rows[0].revision}
     })
   })

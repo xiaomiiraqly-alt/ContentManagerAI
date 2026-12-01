@@ -5,7 +5,10 @@ const photo={width:1080,height:1080,fit:'contain',position:'centre',format:'jpeg
 export async function nativeStep(client,run,step,prompt){
   const success=result=>({status:'done',result:typeof result==='string'?result:JSON.stringify(result)})
   const failure=error=>({status:'failed',error})
-  const snap=run.source_snapshot||{}
+  let snap=run.source_snapshot||{}
+  if(!run.source_snapshot && run.source_material_id){
+    try{snap=JSON.parse(run.initial_input)}catch{/* Manually entered text has no file references. */}
+  }
   if(step.kind==='search'){
     const {rows}=await client.query(`SELECT d.title,c.document_id,c.revision,c.page,left(c.body,1000) AS excerpt
       FROM knowledge_chunks c JOIN knowledge_documents d ON d.id=c.document_id AND d.revision=c.revision
@@ -14,6 +17,17 @@ export async function nativeStep(client,run,step,prompt){
       WHERE d.org_id=$1 AND c.search_terms @@ plainto_tsquery('russian',left($2,500))
       ORDER BY ts_rank(c.search_terms,plainto_tsquery('russian',left($2,500))) DESC,c.document_id,c.page,c.part LIMIT 8`,[run.org_id,prompt])
     return success(rows)
+  }
+  if(step.kind==='quality'){
+    const {rows}=await client.query(`SELECT a.id,a.state,coalesce(r.verified,false) AS rights_ok FROM catalog_asset_ids($1::jsonb) i
+      LEFT JOIN assets a ON a.id=i AND a.org_id=$2 LEFT JOIN LATERAL
+        (SELECT verified FROM asset_rights_versions WHERE asset_id=a.id ORDER BY revision DESC LIMIT 1) r ON true`,[JSON.stringify(snap),run.org_id])
+    const issues=[]
+    if(!snap.title)issues.push('Не указан заголовок')
+    if(!snap.sources?.length)issues.push('Отсутствуют проверенные источники')
+    if(!rows.length)issues.push('Отсутствуют вложения')
+    if(rows.some(r=>r.state!=='clean'||!r.rights_ok))issues.push('Требуют проверки безопасность или права на вложения')
+    return success({decision:issues.length?'Требуются исправления':'Готово к ручной проверке',issues,media:prompt.slice(0,8000)})
   }
   if(step.kind==='render'){
     const jobs=await client.query(`INSERT INTO photo_export_jobs(id,asset_id,source_hash,settings,requested_by)

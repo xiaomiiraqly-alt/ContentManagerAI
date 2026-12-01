@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
 
-const types={all:'Все типы',archive:'Импорт архива',ai:'ИИ и поиск',delivery:'Доставка',index:'Индексация',video:'Экспорт видео',recognition:'Распознавание',photo:'Обработка фотографий'}
+const types={image:'Генерация изображений',process:'Производственный сценарий',monitor:'Опрос источников',all:'Все типы',archive:'Импорт архива',ai:'ИИ и поиск',delivery:'Доставка',index:'Индексация',video:'Экспорт видео',recognition:'Распознавание',photo:'Обработка фотографий'}
 const groups={all:'Все состояния',active:'Незавершённые',attention:'Требуют внимания',complete:'Завершённые'}
 const states={queued:'В очереди',waiting:'Ожидает',running:'Выполняется',paused:'На паузе',sending:'Отправляется',
   unknown:'Нужна сверка',failed:'Ошибка',ready:'Готово',done:'Завершено',sent:'Опубликовано',cancelled:'Отменено',manual:'Ручная выдача'}
@@ -47,18 +47,26 @@ function SavedText({path}){
   return <p className="whitespace-pre-wrap">{!data?'Загрузка…':!data.result?'Оригинал недоступен.':data.result.text||'Текст не найден.'}</p>
 }
 
+function Journal({base}){
+  const [page,setPage]=useState(0),{data,error}=usePage(base+'/jobs/events?page='+page,0)
+  return <section><h3>Журнал работ</h3>{error && <p role="alert">{error}</p>}
+    <ol>{data?.rows.map(row=><li key={row.id}>{format.format(new Date(row.happened_at))} · {types[row.kind]} · {row.job_id} · {states[row.state]||row.state}</li>)}</ol>
+    <Navigation page={page} setPage={setPage} more={data?.hasMore}/></section>
+}
 function Jobs({organization,onMaterial}){
   const [type,setType]=useState('all'),[group,setGroup]=useState('active'),[page,setPage]=useState(0)
   const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const [search,setSearch]=useState(''),[input,setInput]=useState('')
-  const [history,setHistory]=useState('')
+  const [history,setHistory]=useState(''),[journal,setJournal]=useState(false)
   const base='/organizations/'+encodeURIComponent(organization)
   const {data,error}=usePage(base+'/jobs?'+new URLSearchParams({type,group,page,search}),revision)
-  async function change(job,action){
+  async function change(job,action,priority){
     if(busy)return
     setBusy(true);setMessage('')
     try{
-      if(job.type==='archive')await api(base+'/archive/import-jobs/'+job.id,'POST',{action})
+      if(action==='priority' || (['pause','resume'].includes(action) && job.type!=='ai') || ['image','index','video'].includes(job.type))
+        await api(base+'/jobs/'+job.type+'/'+job.id+'/control','PUT',{action,priority})
+      else if(job.type==='archive')await api(base+'/archive/import-jobs/'+job.id,'POST',{action})
       else if(job.type==='delivery')await api('/posts/'+job.material+'/deliveries/'+job.id+'/cancel','POST',{})
       else if(job.type==='recognition')await api('/assets/'+job.asset+'/recognition-jobs/'+job.id+'/'+action,'POST',{})
       else if(job.type==='photo')await api('/assets/'+job.asset+'/photo-variants/jobs/'+job.id+'/'+action,'POST',{})
@@ -70,6 +78,16 @@ function Jobs({organization,onMaterial}){
     finally{setBusy(false);setRevision(n=>n+1)}
   }
   return <section className="analysis-panel">
+    {data?.overview && <section><h3>Центр автоматизации</h3><p>Учтено токенов · {data.overview.tokens||0}. Без данных о расходе · {data.overview.unknown_usage}.
+      Открытых задач · {data.overview.open_tasks}. Шагов на согласовании · {data.overview.approvals}. Выключенных правил · {data.overview.blocks}.</p>
+      <button className="secondary" onClick={()=>setJournal(!journal)}>{journal?'Скрыть журнал':'Открыть журнал работ'}</button>
+      {journal && <Journal key={revision} base={base}/>}
+      {data.role==='admin' && <form onSubmit={async e=>{
+        e.preventDefault();const days=Number(new FormData(e.currentTarget).get('days'))
+        try{await api(base+'/jobs/retention','PUT',{days});setRevision(v=>v+1)}catch(cause){setMessage(cause.message)}
+      }}><label>Хранение журнала и завершённых запросов ИИ и импорта, дней
+        <input required name="days" type="number" min="7" max="730" defaultValue={data.overview.retention||''} placeholder="Бессрочно"/></label><button>Сохранить срок</button></form>}
+    </section>}
     <form className="fields" onSubmit={e=>{e.preventDefault();setSearch(input.trim());setPage(0)}}>
       <label>Название или ID задания<input type="search" maxLength={180} value={input} onChange={e=>setInput(e.target.value)}/></label>
       <button className="secondary">Найти</button>
@@ -95,7 +113,15 @@ function Jobs({organization,onMaterial}){
           if(row.state==='queued')controls=['cancel']
           if(['failed','cancelled'].includes(row.state))controls=['retry']
         }
+        const controllable=editable && !['monitor','process'].includes(row.type) && (row.type!=='delivery'||['admin','approver'].includes(data.role))
+        if(controllable && row.type!=='ai'){
+          if(['image','index','video'].includes(row.type))controls=['failed','cancelled'].includes(row.state)?['retry']:['waiting','queued'].includes(row.state)?['cancel']:[]
+          if(['waiting','queued'].includes(row.state))controls.push('pause')
+          if(row.on_hold)controls=['resume']
+        }
         return <li key={row.type+'/'+row.id}><strong>{row.title}</strong>
+          {controllable && ['waiting','queued'].includes(row.state) && <label>Приоритет<select disabled={busy} value={row.priority||0}
+            onChange={e=>change(row,'priority',Number(e.target.value))}><option value="-1">Низкий</option><option value="0">Обычный</option><option value="1">Высокий</option></select></label>}
           <small>ID задания · {row.id}</small>
           <p>{[types[row.type],platforms[row.channel],parts[row.kind],states[row.state]].filter(Boolean).join(' · ')}</p>
           {row.updated && <small>{format.format(new Date(row.updated))} МСК </small>}

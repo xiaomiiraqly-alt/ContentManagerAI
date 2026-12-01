@@ -149,9 +149,9 @@ export async function runRecognition(db,root){
     // One expensive local recognition across all workers, including after a restart.
     if(!(await tx.execute(sql`SELECT pg_try_advisory_xact_lock(684208) AS locked`)).rows[0].locked)return
     const result=await tx.execute(sql`WITH candidate AS (
-      SELECT id FROM asset_recognition_jobs WHERE state IN ('queued','running') AND next_at<=now()
+      SELECT id FROM asset_recognition_jobs WHERE NOT on_hold AND state IN ('queued','running') AND next_at<=now()
         AND NOT EXISTS(SELECT 1 FROM asset_recognition_jobs active WHERE active.state='running' AND active.next_at>now())
-      ORDER BY next_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+      ORDER BY priority DESC,next_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
       UPDATE asset_recognition_jobs j SET state='running',attempts=attempts+1,updated_at=now(),lease=${lease},
         next_at=now()+interval '8 minutes' FROM candidate c WHERE j.id=c.id RETURNING j.*`)
     return result.rows[0]

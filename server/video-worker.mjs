@@ -10,7 +10,7 @@ export async function processNextVideo(pool,root,render=renderStudio) {
   try {
     await client.query('BEGIN')
     const {rows:[job]}=await client.query(
-      "SELECT e.id,e.kind,e.options,e.actor_id,a.org_id,e.asset_id,e.start_ms,e.end_ms,a.sha256,a.state FROM video_exports e JOIN assets a ON a.id=e.asset_id WHERE e.state='queued' ORDER BY e.created_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED FOR SHARE OF a")
+      "SELECT e.id,e.kind,e.options,e.actor_id,a.org_id,e.asset_id,e.start_ms,e.end_ms,a.sha256,a.state FROM video_exports e JOIN assets a ON a.id=e.asset_id WHERE NOT e.on_hold AND e.state='queued' ORDER BY e.priority DESC,e.created_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED FOR SHARE OF a")
     if(job) {
       let output=null,error=null
       try {

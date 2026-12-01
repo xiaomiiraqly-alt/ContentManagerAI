@@ -75,10 +75,10 @@ export function registerArchiveImports(app,db,user,requireMaterialEditor,fail){
 
 async function processPart(db){
   return db.transaction(async tx=>{
-    const job=(await tx.execute(sql`SELECT j.* FROM archive_import_jobs j WHERE state IN ('queued','running')
+    const job=(await tx.execute(sql`SELECT j.* FROM archive_import_jobs j WHERE NOT on_hold AND state IN ('queued','running')
       AND EXISTS(SELECT 1 FROM process_worker_control WHERE singleton AND NOT paused)
       AND EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL)
-      ORDER BY updated_at,id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`)).rows[0]
+      ORDER BY priority DESC,updated_at,id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`)).rows[0]
     if(!job)return false
     let reason
     const allowed=await tx.execute(sql`SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id

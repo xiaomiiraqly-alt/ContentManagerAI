@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {validateProcess} from './process-graph'
 
-const kinds={search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
+const kinds={search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',quality:'Контроль качества вложений и источников',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
 const statuses={pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 
 function newDefinition(organization,preset='publication'){
@@ -14,6 +14,12 @@ function newDefinition(organization,preset='publication'){
     {id:'verify',label:'Ручная сверка фактов и ссылок',kind:'approval',needs:['copy','card'],template:'{{copy}}'},
     {id:'adapt',label:'Адаптация для площадок карточки',kind:'model',model:'',promptVersion:'1',needs:['verify','card'],template:'Подготовь отдельную подписанную версию для каждой площадки из карточки. Сохрани проверенные формулировки и ссылки. Проверенный текст: {{verify}}. Карточка: {{card}}'},
     {id:'release',label:'Редакционное согласование результата',kind:'approval',needs:['adapt'],template:'{{adapt}}'}
+  ]}}
+  if(preset==='scheduled-media')return {id:crypto.randomUUID(),revision:0,blueprint:{name:'Подготовка фото к плановой публикации',trigger:'calendar',steps:[
+    {id:'media',label:'Подготовить копии фотографий',kind:'render',needs:[],template:'{{input}}'},
+    {id:'quality',label:'Проверить исходники и права',kind:'quality',needs:['media'],template:'{{media}}'},
+    {id:'review',label:'Проверить результаты и согласовать',kind:'approval',needs:['quality'],template:'{{quality}}'},
+    {id:'handoff',label:'Передать на ручную выдачу',kind:'handoff',needs:['review'],template:'{{review}}'}
   ]}}
   if(preset==='digest')return {id:crypto.randomUUID(),revision:0,blueprint:{name:nature?'Дайджест ООПТ':'Дайджест министерства',steps:[
     {id:'notes',label:'Сведения за период',kind:'input',needs:[],template:''},
@@ -49,6 +55,11 @@ function StepFields({step,index,steps,onChange,onRename,onRemove}){
         onChange({needs,condition:needs.includes(step.condition?.step)?step.condition:undefined})
       }}/> {other.label || other.id}</label>)}
     </fieldset>}
+    {['model','render','quality','search','fact','handoff'].includes(step.kind) && <>
+      <label>При ошибке<select value={step.onFailure||'stop'} onChange={e=>onChange({onFailure:e.target.value})}>
+        <option value="stop">Ожидать редактора</option><option value="skip">Пропустить ветвь</option><option value="continue">Продолжить с текстом ошибки</option></select></label>
+      {step.kind==='model' && <label>Максимум попыток при исчерпании квоты<input type="number" min="1" max="20" value={step.maxAttempts||''} placeholder="До восстановления квоты" onChange={e=>onChange({maxAttempts:e.target.value?Number(e.target.value):undefined})}/></label>}
+    </>}
     {step.kind==='model' && <>
       <label>Локальная модель<input value={step.model || ''} placeholder="Из настроек учреждения" onChange={e=>onChange({model:e.target.value})}/></label>
       <label>Версия промта<input required value={step.promptVersion || ''} onChange={e=>onChange({promptVersion:e.target.value})}/></label>
@@ -127,7 +138,7 @@ function Builder({organization,open}){
   const retry=useRef(null),requestNumber=useRef(0)
   const [pollError,setPollError]=useState('')
   const watch=(data?.runs || []).filter(run=>!run.paused && run.blueprint.steps.some(step=>
-    ['model','search','render','fact','handoff'].includes(step.kind) && (run.state[step.id]?.status==='running' || (!run.state[step.id]?.held && ['queued','deferred'].includes(run.state[step.id]?.status))))).map(run=>run.id).join(',')
+    ['model','search','render','quality','fact','handoff'].includes(step.kind) && (run.state[step.id]?.status==='running' || (!run.state[step.id]?.held && ['queued','deferred'].includes(run.state[step.id]?.status))))).map(run=>run.id).join(',')
   const poll=open && !busy && Boolean(watch)
   useEffect(()=>{
     let active=true
@@ -240,9 +251,11 @@ function Builder({organization,open}){
         {data.definitions.map(row=><option key={row.id} value={row.id}>{row.blueprint.name} · версия {row.revision}</option>)}
       </select></label>
       {editable && <div className="flex flex-wrap gap-2"><button className="secondary" disabled={busy} onClick={()=>select('','publication')}>Новый по образцу публикации</button>
+        <button className="secondary" disabled={busy} onClick={()=>select('','scheduled-media')}>Подготовка фото по календарю</button>
         <button className="secondary" disabled={busy} onClick={()=>select('','digest')}>Новый по образцу дайджеста</button>
         <button className="secondary" disabled={busy} onClick={()=>select('','batch')}>Новый по образцу пакетной подготовки</button></div>}
       {(editable || draft.revision>0) && <fieldset disabled={busy || !editable} className="grid gap-2">
+        <label>Когда запускать<select value={draft.blueprint.trigger||'manual'} onChange={e=>change({trigger:e.target.value})}><option value="manual">Вручную</option><option value="calendar">Для черновика в его плановую дату</option></select></label>
         <label>Название сценария<input value={draft.blueprint.name} onChange={e=>change({name:e.target.value})}/></label>
         {steps.map((row,i)=><StepFields key={draft.id+'/'+row.id} step={row} index={i} steps={steps} onRename={id=>rename(i,id)}
           onChange={patch=>change({steps:steps.map((step,j)=>i===j?{...step,...patch}:step)})}

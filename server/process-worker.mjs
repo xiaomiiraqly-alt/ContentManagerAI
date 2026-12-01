@@ -30,6 +30,13 @@ async function authorized(client,run){
   return permission.rowCount>0
 }
 
+function applyFailurePolicy(state,step){
+  if(state.status!=='failed')return state
+  if(step.onFailure==='skip')return {...state,status:'skipped'}
+  if(step.onFailure==='continue')return {...state,status:'done',result:state.error}
+  return state
+}
+
 async function writeState(client,id,state){
   await client.query('UPDATE editorial_process_runs SET state=$2::jsonb,revision=revision+1 WHERE id=$1',[id,JSON.stringify(state)])
 }
@@ -58,9 +65,9 @@ async function claim(pool){
     }
     const definition=run.blueprint.steps.find(step=>step.id===stepId)
     if(definition.kind!=='model'){
-      run.state[stepId]=await nativeStep(client,run,definition,previous.prompt||'')
+      run.state[stepId]=applyFailurePolicy(await nativeStep(client,run,definition,previous.prompt||''),definition)
       await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
-      return {outcome:run.state[stepId].status}
+      return {outcome:run.state[stepId].status==='skipped'?'done':run.state[stepId].status}
     }
     const token=randomUUID()
     const active={status:'running',prompt:previous.prompt,promptVersion:previous.promptVersion,model:previous.model,
@@ -100,9 +107,14 @@ async function complete(pool,job,response){
     if(new Date(active.leaseUntil)<=now)return 'discarded'
     run.state[stepId]=await authorized(client,run)?outcome(response,active,now):
       {status:'failed',error:'Автор запуска больше не имеет прав на выполнение сценария'}
+    const definition=run.blueprint.steps.find(step=>step.id===stepId)
+    if(run.state[stepId].status==='deferred' && definition.maxAttempts && active.attempts>=definition.maxAttempts){
+      run.state[stepId]={...run.state[stepId],status:'failed',error:'Достигнут лимит попыток этапа'}
+    }
+    run.state[stepId]=applyFailurePolicy(run.state[stepId],definition)
     if(active.held)run.state[stepId].held=true
     await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
-    return run.state[stepId].status
+    return run.state[stepId].status==='skipped'?'done':run.state[stepId].status
   })
 }
 

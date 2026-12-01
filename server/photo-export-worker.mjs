@@ -10,8 +10,8 @@ function fail(statusCode,message){throw Object.assign(new Error(message),{status
 export async function processNextPhoto(db,root,render=renderPhotoVariant){
   const token=randomUUID()
   const job=(await db.execute(sql`WITH next_job AS (
-    SELECT id FROM photo_export_jobs WHERE state='queued' OR (state='running' AND updated_at<now()-interval '5 minutes')
-    ORDER BY updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
+    SELECT id FROM photo_export_jobs WHERE (NOT on_hold AND state='queued') OR (state='running' AND updated_at<now()-interval '5 minutes')
+    ORDER BY priority DESC,updated_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
   ) UPDATE photo_export_jobs j SET state='running',run_token=${token},updated_at=clock_timestamp()
     FROM next_job WHERE j.id=next_job.id RETURNING j.id,j.asset_id,j.source_hash,j.settings,j.requested_by`)).rows[0]
   if(!job)return false

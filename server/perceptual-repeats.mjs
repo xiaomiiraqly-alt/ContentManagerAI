@@ -5,13 +5,20 @@ import {join} from 'node:path'
 import {sql} from 'drizzle-orm'
 
 export async function differenceHash(bytes){
-  const pixels=await sharp(bytes,{limitInputPixels:40000000}).rotate().flatten({background:'white'}).greyscale().resize(9,8,{fit:'fill'}).raw().toBuffer()
+  const rgb=await sharp(bytes,{limitInputPixels:40000000}).rotate().flatten({background:'white'}).toColourspace('srgb').resize(9,8,{fit:'fill'}).raw().toBuffer()
+  const pixels=[],means=[0,0,0]
+  for(let i=0;i<rgb.length;i+=3){pixels.push((rgb[i]*3+rgb[i+1]*6+rgb[i+2])/10);for(let c=0;c<3;c++)means[c]+=rgb[i+c]}
   let hash=0n
   for(let y=0;y<8;y++)for(let x=0;x<8;x++)hash=(hash<<1n)|BigInt(pixels[y*9+x]>pixels[y*9+x+1])
-  return hash.toString(16).padStart(16,'0')
+  return hash.toString(16).padStart(16,'0')+':'+means.map(v=>Math.round(v/pixels.length).toString(16).padStart(2,'0')).join('')
 }
 export function similarHash(a,b){
-  let xor=BigInt('0x'+a)^BigInt('0x'+b),distance=0
+  const [first,ca]=a.split(':'),[second,cb]=b.split(':')
+  if(!ca||!cb)return false
+  let colorDistance=0
+  for(let i=0;i<6;i+=2)colorDistance+=Math.abs(parseInt(ca.slice(i,i+2),16)-parseInt(cb.slice(i,i+2),16))
+  if(colorDistance>100)return false
+  let xor=BigInt('0x'+first)^BigInt('0x'+second),distance=0
   while(xor && distance<=6){xor&=xor-1n;distance++}
   return distance<=6
 }
@@ -26,7 +33,7 @@ export async function perceptualHashes(db,root,ids,actor){
     AND a.bytes BETWEEN 1 AND 20971520 AND lower(a.name) ~ '[.](png|jpe?g|webp)$' ORDER BY a.id LIMIT 200`)).rows
   const hashes=new Map()
   for(const row of rows){
-    if(row.dhash){hashes.set(row.id,row.dhash);continue}
+    if(row.dhash?.includes(':')){hashes.set(row.id,row.dhash);continue}
     const data=await readFile(join(root,row.id)).catch(()=>null)
     if(!data || createHash('sha256').update(data).digest('hex')!==row.sha256)continue
     let hash

@@ -145,6 +145,7 @@ function spreadsheet(part){
   }
   const out=collector()
   const tables={}
+  let tableCells=0,mergeChecks=0
   for(const sheet of sheets){
     out.add((sheet.name||'')+'\n')
     const rows=[],merges=[]
@@ -166,7 +167,7 @@ function spreadsheet(part){
           if(!/^\d+$/.test(value)||shared[Number(value)]===undefined)invalid()
           value=shared[Number(value)]
         }
-        if(current){while(current.length<cell.col-1)current.push({text:''});current.push({text:value,address:cell.address,row,col:cell.col})}
+        if(current){tableCells+=Math.max(1,cell.col-current.length);if(tableCells>100000)limit();while(current.length<cell.col-1)current.push({text:''});current.push({text:value,address:cell.address,row,col:cell.col})}
         out.add(value);cell=null
       }
       if(tag==='row')out.add('\n')
@@ -180,6 +181,7 @@ function spreadsheet(part){
       const endCol=[...end[1]].reduce((n,c)=>26*n+c.charCodeAt(0)-64,0),endRow=Number(end[2])
       anchor.colspan=endCol-anchor.col+1;anchor.rowspan=endRow-anchor.row+1
       for(const line of rows){
+        if(++mergeChecks>1000000)limit()
         const index=line.find(c=>c.row)?.row
         if(index<anchor.row||index>endRow||!index)continue
         for(let i=anchor.col-1;i<Math.min(line.length,endCol);i++)if(line[i]!==anchor)line[i].covered=true

@@ -10,7 +10,7 @@ import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
 import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
-import {registerFreeAiProviders,listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from '../server/free-ai-providers.mjs'
+import {registerFreeAiProviders,listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from '../server/free-ai-providers.mjs'
 
 test('реестр проверяет права, бесплатность, область ключа и атомарно учитывает окна квот',async t=>{
   const socket=createServer()
@@ -111,6 +111,20 @@ test('реестр проверяет права, бесплатность, об
   await req('PUT',base+'/'+searchId,{...searchConfig,kind:'groq'},422)
   await req('PUT',base+'/'+searchId,{...searchConfig,kind:'tavily'})
   assert.deepEqual((await listFreeAiRoutes(db,{...common,operation:'image-search'})).routes.map(r=>r.id),[searchId])
+  const quotaId=randomUUID(),quotaModel='quota-local-test'
+  await req('PUT',base+'/'+quotaId,{...localConfig,baseUrl:'http://127.0.0.1:19802/v1',keyAlias:'',requestLimit:50,
+    modelOptions:{temperature:0,outputTokens:20,contextTokens:200,concurrency:1,tokensDay:40},
+    routes:[{...mapping,model:quotaModel,freeConfirmed:false,allowExternal:false}]})
+  const take=tokens=>reserveFreeAiRoute(db,{...common,id:quotaId,revision:1,model:quotaModel,tokens})
+  const one=await take(30)
+  assert.equal(one.ok,true)
+  assert.equal((await take(5)).reason,'quota')
+  await finishFreeAiRoute(db,one,7,{'x-ratelimit-remaining-tokens':'33'})
+  assert.equal((await take(34)).reason,'quota')
+  const two=await take(33);assert.equal(two.ok,true)
+  assert.equal((await req('GET',base)).providers.find(p=>p.id===quotaId).accountSnapshot.limits['x-ratelimit-remaining-tokens'],'33')
+  await finishFreeAiRoute(db,two,33)
+  assert.equal((await take(1)).reason,'quota')
   await pool.query("UPDATE memberships SET role='viewer' WHERE user_id=$1",[actors.editor])
   await assert.rejects(reserve(first[0]),{statusCode:403})
 })

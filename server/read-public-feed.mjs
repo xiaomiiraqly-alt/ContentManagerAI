@@ -3,7 +3,7 @@ import {get as httpsGet} from 'node:https'
 import {isIP} from 'node:net'
 import ipaddr from 'ipaddr.js'
 
-const maxBytes=1024*1024
+const feedMaxBytes=1024*1024
 const publicV6=ipaddr.parse('2000::')
 
 function failure(message){
@@ -33,7 +33,7 @@ export async function readPublicFeed(value,options){
   catch{throw failure('Не удалось прочитать XML ленты в UTF-8')}
 }
 
-export async function readPublicHttps(value,{lookup=dnsLookup,get=httpsGet,dnsMs=3000,requestMs=10000,accept='application/rss+xml, application/atom+xml, application/xml, text/xml'}={}){
+export async function readPublicHttps(value,{lookup=dnsLookup,get=httpsGet,dnsMs=3000,requestMs=10000,maxBytes=feedMaxBytes,accept='application/rss+xml, application/atom+xml, application/xml, text/xml'}={}){
   let url
   try{url=new URL(value)}catch{throw failure('Некорректный адрес ленты')}
   if(url.protocol!=='https:'||url.username||url.password||url.href.length>2048)throw failure('Требуется публичный адрес HTTPS без данных авторизации')
@@ -55,12 +55,12 @@ export async function readPublicHttps(value,{lookup=dnsLookup,get=httpsGet,dnsMs
         try{
           if(res.statusCode!==200)throw failure('Источник вернул HTTP '+res.statusCode)
           if(res.headers['content-encoding'] && res.headers['content-encoding']!=='identity')throw failure('Источник вернул сжатое содержимое')
-          if(Number(res.headers['content-length'])>maxBytes)throw failure('Ответ источника превышает 1 МиБ')
+          if(Number(res.headers['content-length'])>maxBytes)throw failure('Ответ источника превышает допустимый размер')
           let bytes=0
           const chunks=[]
           for await(const chunk of res){
             bytes+=chunk.length
-            if(bytes>maxBytes)throw failure('Ответ источника превышает 1 МиБ')
+            if(bytes>maxBytes)throw failure('Ответ источника превышает допустимый размер')
             chunks.push(chunk)
           }
           if(!res.complete)throw failure('Источник передал неполный ответ')

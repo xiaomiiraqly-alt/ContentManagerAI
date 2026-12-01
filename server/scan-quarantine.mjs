@@ -11,6 +11,7 @@ import {registerVkStatisticsWorker} from './vk-statistics.mjs'
 import {registerDeliveryWorkers} from './text-delivery.mjs'
 import {registerSeriesWorker} from './series-worker.mjs'
 import {registerPhotoWorker} from './photo-export-worker.mjs'
+import {registerImageWorker} from './media-acquisition.mjs'
 import {registerVideoWorker} from './video-worker.mjs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -77,6 +78,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await registerMaxStatisticsWorker(boss,pool)
   await registerPhotoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerRecognitionWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
+  await registerImageWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerVideoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await boss.schedule(quarantineQueue,'* * * * *')
   await boss.send(quarantineQueue,{}, {singletonKey:'startup',singletonSeconds:60})

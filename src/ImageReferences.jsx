@@ -1,3 +1,4 @@
+import LocalIllustrations from './LocalIllustrations'
 import {useState} from 'react'
 import {api} from './Access'
 import {DeferredAiRequests, ImageResults} from './DeferredAiRequests'
@@ -14,7 +15,7 @@ const fields = [
   ['imageUrl','Адрес изображения',2048], ['author','Автор фотографии',500], ['terms','Условия использования',4000],
 ]
 
-export function ImageReferences({organization, items, onChange}) {
+export function ImageReferences({organization, items, onChange, onAttach}) {
   const [query, setQuery] = useState('')
   const [consent, setConsent] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -22,6 +23,13 @@ export function ImageReferences({organization, items, onChange}) {
   const [response, setResponse] = useState(null)
   const [queued, setQueued] = useState(null)
   const [edit, setEdit] = useState(null)
+  const [imported,setImported]=useState({})
+  async function acquire(item){
+    setLoading(true);setError('')
+    try{const prior=imported[item.id],asset=prior?await api('/assets/'+prior.id):await api('/organizations/'+encodeURIComponent(organization)+'/image-import','POST',item)
+      setImported(rows=>({...rows,[item.id]:asset}));if(asset.state==='clean' && onAttach)onAttach({id:asset.id,name:asset.name,caption:item.author})
+    }catch(e){setError(e.message)}finally{setLoading(false)}
+  }
   const canSearch = query.trim() && consent && !loading
   const canVerify = edit && validUrl(edit.url.trim()) && edit.author.trim() && edit.terms.trim()
   const cannotSelect = Boolean(edit) || items.length >= 30
@@ -54,9 +62,11 @@ export function ImageReferences({organization, items, onChange}) {
     setEdit(null); setError('')
   }
   return <details className="wide"><summary>Фотографии и права · {items.length}</summary>
-    <p>Ссылка на фотографию не подтверждает права на публикацию. Проверьте авторство и условия на странице источника. Файл для публикации загружается отдельно.</p>
+    <p>Ссылка на фотографию не подтверждает права на публикацию. Проверьте авторство и условия на странице источника. После проверки атрибуции можно импортировать оригинал.</p>
     <ul>{items.map(item => <li key={item.id}><strong>{item.title}</strong>
       <p>{item.verified ? 'Права проверены редактором' : 'Права требуют проверки'}{item.author && ' · '+item.author}</p>
+      {item.verified && <button type="button" disabled={loading} onClick={()=>acquire(item)}>{imported[item.id]?'Проверить карантин и приложить':'Импортировать в медиатеку'}</button>}
+      {imported[item.id] && <small>{imported[item.id].state==='quarantine'?'В карантине':imported[item.id].state==='clean'?'Оригинал проверен':'Файл отклонён'}</small>}
       {item.terms && <p>{item.terms}</p>}
       <button type="button" className="secondary" disabled={Boolean(edit)} onClick={() => {setEdit(item);setError('')}}>Редактировать атрибуцию</button>
       <button type="button" className="secondary" disabled={Boolean(edit)} onClick={() => onChange(items.filter(row => row.id !== item.id))}>Убрать ссылку</button>
@@ -77,6 +87,7 @@ export function ImageReferences({organization, items, onChange}) {
       <button type="button" className="secondary" onClick={save}>Сохранить атрибуцию</button>
       <button type="button" className="secondary" onClick={() => {setEdit(null);setError('')}}>Закрыть без сохранения</button>
     </fieldset>}
+    <LocalIllustrations organization={organization} onAttach={onAttach}/>
     {error && <p role="alert">{error}</p>}
   </details>
 }

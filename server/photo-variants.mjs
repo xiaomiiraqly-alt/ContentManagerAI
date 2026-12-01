@@ -97,7 +97,7 @@ export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoV
       // Stable private path permits recovery after interruption between filesystem publication and database commit.
       const hash=digest(variant+'|'+channel)
       const fileId=hash.slice(0,8)+'-'+hash.slice(8,12)+'-4'+hash.slice(13,16)+'-a'+hash.slice(17,20)+'-'+hash.slice(20,32)
-      await tx.execute(sql`INSERT INTO assets(id,org_id,name,bytes,state,sha256) VALUES(${fileId},${row.org_id},${item.name},${item.content.length},'clean',${item.output_hash})`)
+      await tx.execute(sql`INSERT INTO assets(id,org_id,name,bytes,state,sha256,origin,source_asset_id) SELECT ${fileId},${row.org_id},${item.name},${item.content.length},'clean',${item.output_hash},origin,id FROM assets WHERE id=${id}`)
       const rights=(await tx.execute(sql`SELECT * FROM asset_rights_versions WHERE asset_id=${id} ORDER BY revision DESC LIMIT 1`)).rows[0]
       if(rights)await tx.execute(sql`INSERT INTO asset_rights_versions(asset_id,revision,author,source,source_date,terms,verified,updated_by)
         SELECT ${fileId},1,author,source,source_date,terms,false,${actor.id} FROM asset_rights_versions WHERE asset_id=${id} AND revision=${rights.revision}`)

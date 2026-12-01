@@ -1,3 +1,4 @@
+import {registerMediaAcquisition} from './media-acquisition.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
@@ -1393,6 +1394,7 @@ app.get('/api/assets/:id',async req=>{
  const {id,name,state,bytes,sha256}=await visibleAsset(req)
  return {id,name,state,bytes,sha256}
 })
+registerMediaAcquisition(app,db,user,vault)
 registerAssetRecognition(app,db,user,fail,vault)
 async function cleanVideoAsset(req) {
   const asset=await visibleAsset(req)

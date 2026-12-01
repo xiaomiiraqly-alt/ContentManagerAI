@@ -5,7 +5,8 @@ import {uploadOriginal,originalSizeHint} from './original-upload'
 
 const states={clean:'Проверен',quarantine:'В карантине',rejected:'Отклонён'}
 const kinds={attached:'Добавлен',removed:'Убран',approved:'В согласованной версии',existing:'При переносе каталога'}
-const initialFilters={q:'',folder:'',tag:'',collection:''}
+const origins={generated:'ИИ-иллюстрация',documentary:'Документальное фото',external:'Внешний источник',unspecified:'Не указано'}
+const initialFilters={origin:'',q:'',folder:'',tag:'',collection:''}
 const stamp=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'})
 
 function useCatalogPage(path,revision=0){
@@ -117,6 +118,7 @@ function Catalog({org,onMaterial,onSelect}){
       {Object.entries({q:'Название файла',folder:'Папка',collection:'Коллекция',tag:'Тег'}).map(([field,label])=>
         <label key={field}>{label}<input value={draft[field]} maxLength={field==='q'?200:field==='folder'?180:80}
           onChange={e=>setDraft({...draft,[field]:e.target.value})}/></label>)}
+      <label>Происхождение<select value={draft.origin} onChange={e=>setDraft({...draft,origin:e.target.value})}><option value="">Любое</option>{Object.entries(origins).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
       <button className="secondary">Найти файлы</button>
     </form>
     <button type="button" className="secondary" onClick={refresh}>Обновить список</button>
@@ -126,7 +128,7 @@ function Catalog({org,onMaterial,onSelect}){
       {!data.rows.length && <p>Файлы не найдены.</p>}
       <ul>{data.rows.map(asset=><li key={asset.id}>
         <button type="button" className="secondary" aria-expanded={opened===asset.id} onClick={()=>setOpened(opened===asset.id?null:asset.id)}>{asset.name}</button>
-        {' · '+states[asset.state]+' · '+(asset.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МБ'}
+        {' · '+origins[asset.origin]+' · '+states[asset.state]+' · '+(asset.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МБ'}
         {opened===asset.id && <Details key={asset.id+'/'+asset.revision} asset={asset} base={base} editable={data.editable}
           refresh={refresh} onSelect={onSelect} onMaterial={onMaterial}/>}
       </li>)}</ul>

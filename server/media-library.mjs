@@ -6,7 +6,7 @@ const labelList=z.array(label).max(30).transform(values=>[...new Set(values)])
 const metadata=z.strictObject({folder:z.string().trim().max(180),collections:labelList,tags:labelList,
   revision:z.number().int().nonnegative().max(2147483646)})
 const filters=z.object({q:z.string().trim().max(200).default(''),folder:z.string().max(180).optional(),
-  collection:label.optional(),tag:label.optional(),page:z.coerce.number().int().nonnegative().max(100000).default(0)})
+  origin:z.enum(['external','generated','documentary','unspecified']).optional(),collection:label.optional(),tag:label.optional(),page:z.coerce.number().int().nonnegative().max(100000).default(0)})
 const pageSize=30
 
 export function registerMediaLibrary(app,db,user,fail){
@@ -23,8 +23,9 @@ export function registerMediaLibrary(app,db,user,fail){
     const org=req.params.id, actor=await user(req), query=filters.parse(req.query)
     return db.transaction(async tx=>{
       const editable=await member(tx,org,actor)
-      const result=await tx.execute(sql`SELECT id,name,bytes,state,folder,collections,tags,catalog_revision AS revision
+      const result=await tx.execute(sql`SELECT id,name,bytes,state,origin,folder,collections,tags,catalog_revision AS revision
         FROM assets WHERE org_id=${org}
+        ${query.origin?sql`AND origin=${query.origin}`:sql``}
         AND (${query.q}='' OR strpos(lower(name),lower(${query.q}))>0)
         ${query.folder!==undefined?sql`AND folder=${query.folder}`:sql``}
         ${query.collection?sql`AND ${query.collection}=ANY(collections)`:sql``}

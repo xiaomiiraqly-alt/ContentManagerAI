@@ -842,7 +842,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
             <ImageReferences key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
-              onChange={items=>update('imageReferences',items)}/>
+              onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
             <div className="wide editor-media">
               <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>
               {reusableImages.size>0 && <label>Фото из материалов учреждения

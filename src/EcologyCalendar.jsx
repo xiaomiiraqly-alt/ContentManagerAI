@@ -58,11 +58,11 @@ export default function EcologyCalendar({organizations,scope,today,onOpen}) {
         <label>Название события<input name="title" defaultValue={preset?.[0]||seed} required maxLength={180}/></label>
         <label>Дата события<input name="date" type="date" defaultValue={preset?today.slice(0,4)+'-'+preset[1]:''} required/></label>
         <label>За сколько дней предложить тему<input name="lead" type="number" min="0" max="365" defaultValue="7" required/></label>
-        <label>Ссылка на источник<input name="url" type="url" defaultValue={preset?.[3]} required maxLength={2048}/></label>
-        <label>Дата источника<input name="sourceDate" type="date" defaultValue={preset?.[2]} required/></label>
-        <label className="wide">Выдержка из источника<textarea name="excerpt" defaultValue={preset?.[4]} required maxLength={4000}/></label>
+        <label>Ссылка на источник<input name="url" type="url" defaultValue={preset?.[3]||pattern?.[3]} required maxLength={2048}/></label>
+        <label>Дата источника<input name="sourceDate" type="date" defaultValue={preset?.[2]||pattern?.[6]} required/></label>
+        <label className="wide">Выдержка из источника<textarea name="excerpt" defaultValue={preset?.[4]||pattern?.[4]} required maxLength={4000}/></label>
         <label>Окончание периода<input name="end" type="date"/></label>
-        <label>Региональная применимость<input name="region" maxLength={180} defaultValue={preset?.[6]||''}/></label>
+        <label>Региональная применимость<input name="region" maxLength={180} defaultValue={preset?.[6]||pattern?.[5]||''}/></label>
         <label>Вид события<input name="kind" required maxLength={120} defaultValue={preset?.[5]||pattern?.[1]||'Событие организации'}/></label>
         <label>Рекомендуемая рубрика<input name="rubric" required maxLength={120} defaultValue={preset?.[7]||pattern?.[2]||'Экологический календарь'}/></label>
         <EcologyIssues mode="form"/>

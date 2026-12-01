@@ -3,6 +3,7 @@ import {z} from 'zod'
 
 const pageSize=40
 const query=z.object({
+  search:z.string().trim().max(180).default(''),
   type:z.enum(['all','archive','ai','delivery','index','video','recognition','photo']).default('all'),
   group:z.enum(['all','active','attention','complete']).default('active'),
   page:z.coerce.number().int().min(0).max(100000).default(0)
@@ -52,6 +53,7 @@ export function registerJobOverview(app,db,user,fail){
         FROM photo_export_jobs j JOIN assets a ON a.id=j.asset_id WHERE a.org_id=${org}
       ) SELECT jobs.*,CASE WHEN type='photo' AND state='ready' THEN
         (SELECT p.variant_id FROM photo_export_jobs p WHERE p.id=jobs.id) END AS variant FROM jobs WHERE (${q.type}='all' OR type=${q.type}) AND
+        (${q.search}='' OR id::text=lower(${q.search}) OR strpos(lower(title),lower(${q.search}))>0) AND
         CASE ${q.group}::text WHEN 'active' THEN state IN ('queued','waiting','running','paused','sending','unknown')
         WHEN 'attention' THEN state IN ('unknown','manual','failed')
         WHEN 'complete' THEN state IN ('done','ready','sent','cancelled') ELSE true END

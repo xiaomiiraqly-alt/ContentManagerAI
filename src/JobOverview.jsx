@@ -50,9 +50,10 @@ function SavedText({path}){
 function Jobs({organization,onMaterial}){
   const [type,setType]=useState('all'),[group,setGroup]=useState('active'),[page,setPage]=useState(0)
   const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [search,setSearch]=useState(''),[input,setInput]=useState('')
   const [history,setHistory]=useState('')
   const base='/organizations/'+encodeURIComponent(organization)
-  const {data,error}=usePage(base+'/jobs?'+new URLSearchParams({type,group,page}),revision)
+  const {data,error}=usePage(base+'/jobs?'+new URLSearchParams({type,group,page,search}),revision)
   async function change(job,action){
     if(busy)return
     setBusy(true);setMessage('')
@@ -69,6 +70,11 @@ function Jobs({organization,onMaterial}){
     finally{setBusy(false);setRevision(n=>n+1)}
   }
   return <section className="analysis-panel">
+    <form className="fields" onSubmit={e=>{e.preventDefault();setSearch(input.trim());setPage(0)}}>
+      <label>Название или ID задания<input type="search" maxLength={180} value={input} onChange={e=>setInput(e.target.value)}/></label>
+      <button className="secondary">Найти</button>
+      {search && <button type="button" className="secondary" onClick={()=>{setInput('');setSearch('');setPage(0)}}>Сбросить поиск</button>}
+    </form>
     <div className="fields"><label>Тип задачи<select value={type} onChange={e=>{setType(e.target.value);setPage(0)}}>
       {Object.entries(types).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
       <label>Состояние<select value={group} onChange={e=>{setGroup(e.target.value);setPage(0)}}>
@@ -90,6 +96,7 @@ function Jobs({organization,onMaterial}){
           if(['failed','cancelled'].includes(row.state))controls=['retry']
         }
         return <li key={row.type+'/'+row.id}><strong>{row.title}</strong>
+          <small>ID задания · {row.id}</small>
           <p>{[types[row.type],platforms[row.channel],parts[row.kind],states[row.state]].filter(Boolean).join(' · ')}</p>
           {row.updated && <small>{format.format(new Date(row.updated))} МСК </small>}
           {row.state==='waiting' && row.scheduled && <small>Следующий запуск {format.format(new Date(row.scheduled))} МСК </small>}

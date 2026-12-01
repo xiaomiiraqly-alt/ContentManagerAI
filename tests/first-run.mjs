@@ -972,7 +972,7 @@ try {
  await ownerTab.locator('.org-select').selectOption('all')
  await ownerTab.reload()
  assert.equal(await ownerTab.locator('.org-select').inputValue(),'all')
- const bulkArchive=url+'/api/organizations/'+added.id+'/archive/import'
+ const bulkArchive=url+'/api/organizations/'+added.id+'/archive/import-jobs'
  const imported=Array.from({length:10000},(_,i)=>({externalId:String(i),url:'https://example.org/posts/'+i,
    text:'Archive fixture '+i,publishedAt:'2026-12-01T10:00:00+03:00'}))
  await ownerTab.locator('.org-select').selectOption(added.id)
@@ -983,19 +983,48 @@ try {
  const fileInput=addedSettings.getByLabel('Файл архива')
  await channelInput.selectOption(added.id+'-vk')
  const archiveFile={name:'archive.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))}
+ const {openQueue}=await import('../server/queue.mjs')
+ const {registerArchiveImportWorker}=await import('../server/archive-imports.mjs')
+ const {testDatabasePool}=await import('./test-database-pool.mjs')
+ const {pool:archivePool,closePool:closeArchivePool}=testDatabasePool({connectionString:restoreUrl})
+ const importIds=new Set()
  const started=Date.now()
- for(const expected of [{added:10000,duplicates:0},{added:0,duplicates:10000}]){
-   await fileInput.setInputFiles(archiveFile)
-   const received=ownerTab.waitForResponse(response=>response.url()===bulkArchive && response.request().method()==='POST')
-   await addedSettings.getByRole('button',{name:'Импортировать публикации'}).click()
-   const reply=await received
-   assert.equal(reply.status(),200)
-   assert.deepEqual(await reply.json(),expected)
-   await addedSettings.getByText('Добавлено: '+expected.added+'. Уже в архиве: '+expected.duplicates+'.',{exact:true}).waitFor()
-   assert.equal(await channelInput.inputValue(),added.id+'-vk')
-   assert.equal(await fileInput.inputValue(),'')
- }
- console.log('PASS: browser archive import and replay, 10000 entries in '+(Date.now()-started)+' ms')
+ try{
+   const archiveQueue=await openQueue(restoreUrl)
+   try{
+     await registerArchiveImportWorker(archiveQueue,archivePool)
+     for(const expected of [{added:10000,duplicates:0},{added:0,duplicates:10000}]){
+       await fileInput.setInputFiles(archiveFile)
+       const received=ownerTab.waitForResponse(response=>response.url()===bulkArchive && response.request().method()==='POST')
+       await addedSettings.getByRole('button',{name:'Импортировать публикации'}).click()
+       const reply=await received
+       assert.equal(reply.status(),202)
+       const accepted=await reply.json()
+       assert.equal(accepted.total,imported.length)
+       assert.equal(accepted.channel_id,added.id+'-vk')
+       assert.ok(!importIds.has(accepted.id))
+       importIds.add(accepted.id)
+       // Wake the registered worker immediately instead of waiting for the minute schedule.
+       await archiveQueue.send('archive-import',{})
+       const counts='Добавлено: '+expected.added+'. Уже в архиве: '+expected.duplicates+'.'
+       const jobRow=addedSettings.getByRole('region',{name:'Фоновые импорты архива'}).getByRole('listitem')
+         .filter({has:ownerTab.getByText(counts,{exact:true})})
+       await jobRow.getByText('Завершено · обработано 10000 из 10000',{exact:true}).waitFor({timeout:120000})
+       const list=await ownerTab.request.get(bulkArchive)
+       assert.equal(list.status(),200)
+       const final=(await list.json()).find(job=>job.id===accepted.id)
+       assert.ok(final)
+       assert.deepEqual([final.state,final.processed,final.added,final.duplicates],['done',imported.length,expected.added,expected.duplicates])
+       assert.equal(await channelInput.inputValue(),added.id+'-vk')
+       assert.equal(await fileInput.inputValue(),'')
+     }
+     const {rows:stored}=await archivePool.query(`SELECT external_id,source_url,original_text,published_at FROM publication_archive
+       WHERE channel_id=$1 AND external_id=ANY($2::text[]) ORDER BY external_id::integer`,[added.id+'-vk',imported.map(row=>row.externalId)])
+     assert.deepEqual(stored.map(row=>[row.external_id,row.source_url,row.original_text,row.published_at.toISOString()]),
+       imported.map(row=>[row.externalId,row.url,row.text,new Date(row.publishedAt).toISOString()]))
+   }finally{await archiveQueue.stop()}
+ }finally{await closeArchivePool()}
+ console.log('PASS: queued browser archive import and replay, 10000 entries in '+(Date.now()-started)+' ms')
  const scaleOrgs=new Map()
  const scalePlatforms=['max','telegram','vk']
  for(let index=1;index<=20;index++){

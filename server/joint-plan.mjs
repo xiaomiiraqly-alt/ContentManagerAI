@@ -4,7 +4,10 @@ import {z} from 'zod'
 import {planIdeas} from './idea-plan.mjs'
 
 const choice=z.object({id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive()})
-const window=z.object({from:z.iso.date(),to:z.iso.date(),organizations:z.array(z.string().min(1).max(64)).min(1).max(12)
+const scopedOptions=z.object({pins:z.array(choice).max(500).default([]),excluded:z.array(z.uuid()).max(500).default([]),
+  preferred:z.array(z.uuid()).max(120).default([]),mode:z.enum(['ideas','reschedule']).default('ideas'),dailyLimit:z.coerce.number().int().min(1).max(50).default(1),
+  platform:z.string().max(64).optional(),tag:z.string().max(120).optional()})
+const window=z.object({options:z.record(z.string(),scopedOptions).optional(),from:z.iso.date(),to:z.iso.date(),organizations:z.array(z.string().min(1).max(64)).min(1).max(12)
  .refine(ids=>new Set(ids).size===ids.length),selected:z.array(choice.extend({org:z.string()})).min(1).max(500).optional()})
  .refine(v=>v.from<=v.to && Date.parse(v.to)-Date.parse(v.from)<=366*86400000)
 
@@ -12,6 +15,7 @@ export async function scheduleIdeas(tx,actor,org,from,to,options,selected,access
     await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org} FOR UPDATE`)
     await access(tx,actor,org,true)
     const current=await planIdeas(tx,org,from,to,options)
+    if(options.pins?.some(p=>!current.some(c=>c.id===p.id && c.date===p.date && c.revision===p.revision)))fail(409,'Сохранённая строка изменилась. Обновите период.')
     const batch=randomUUID(),days=selected.map(r=>r.date).sort()
     await tx.execute(sql`INSERT INTO planning_batches(id,org_id,author,first_day,last_day,created_count) VALUES(${batch},${org},${actor.id},${days[0]},${days.at(-1)},${selected.length})`)
     for(const row of selected) {
@@ -34,10 +38,15 @@ export function registerJointPlan(app,db,user,access,fail){
       let scheduled=0
       for(const org of v.organizations.toSorted()){
         await access(tx,actor,org,op==='apply')
-        if(op==='preview')rows.push(...(await planIdeas(tx,org,v.from,v.to)).map(r=>({...r,org})))
+        const scope=v.options?.[org]||{},options={...scope,exclude:(scope.excluded||[]).join(','),prefer:(scope.preferred||[]).join(',')}
+        if(op==='preview'){
+          const preview=await planIdeas(tx,org,v.from,v.to,options)
+          if(scope.pins?.some(p=>!preview.some(c=>c.id===p.id && c.date===p.date && c.revision===p.revision)))fail(409,'Сохранённая строка изменилась. Обновите период.')
+          rows.push(...preview.map(r=>({...r,org})))
+        }
         else {
           const selected=v.selected.filter(r=>r.org===org)
-          if(selected.length)scheduled+=(await scheduleIdeas(tx,actor,org,v.from,v.to,{},selected,access,fail)).scheduled
+          if(selected.length)scheduled+=(await scheduleIdeas(tx,actor,org,v.from,v.to,options,selected,access,fail)).scheduled
         }
       }
       return op==='preview'?rows:{scheduled}

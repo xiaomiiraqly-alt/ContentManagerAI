@@ -3,7 +3,7 @@ import {hasVerifiedFacts,linkedPlanningFacts} from './planning-facts.mjs'
 import {sql} from 'drizzle-orm'
 import {initialMatrix} from './content-matrix.mjs'
 
-export async function planIdeas(tx,org,from,to,{dailyLimit=1,platform:onlyPlatform,tag,mode='ideas',exclude='',prefer=''}={}) {
+export async function planIdeas(tx,org,from,to,{dailyLimit=1,platform:onlyPlatform,tag,mode='ideas',exclude='',prefer='',pins=[]}={}) {
   const materials=(await tx.execute(sql`SELECT p.id,p.title,p.revision,p.content,p.weekly_series_id,p.planned_on::text AS day,
     linked.*,t.due_on::text AS task_due FROM materials p ${linkedPlanningFacts} LEFT JOIN revision_tasks t ON t.material_id=p.id AND NOT t.closed
     WHERE p.org_id=${org}
@@ -34,6 +34,7 @@ export async function planIdeas(tx,org,from,to,{dailyLimit=1,platform:onlyPlatfo
   for(const item of materials) if(item.day)count(item.content,item.day)
   const rescheduling=mode==='reschedule'
   const rank=new Map(prefer.split(',').filter(Boolean).map((id,i)=>[id,i]))
+  const pinned=new Map(pins.map(p=>[p.id,p.date]))
   const excluded=new Set(exclude.split(','))
   const ideas=materials.filter(row=>hasVerifiedFacts(row) && !excluded.has(row.id)).filter(({day,weekly_series_id,content:p})=>(rescheduling?Boolean(day && !weekly_series_id):!day) && (!tag || p.tag===tag) && (!onlyPlatform || targets(p).every(c=>c===onlyPlatform)) && p.status==='draft' && !p.planningLocked && !p.sourceConflict?.trim() &&
     
@@ -53,6 +54,7 @@ export async function planIdeas(tx,org,from,to,{dailyLimit=1,platform:onlyPlatfo
       for(const idea of ideas) {
         const post=idea.content,platforms=targets(post)
         const preference=rubricSchedule.preference(idea,day,platforms)
+        if(pinned.has(idea.id) && pinned.get(idea.id)!==day)continue
         if(preference===null || idea.day===day)continue
         if(idea.day && day>idea.day && !post.eventDate && idea.day>=earliest &&
           !platforms.some(p=>unavailable.has(idea.day+'/'+p) || dailyCounts.get(idea.day+'/'+p)>dailyLimit ||
@@ -72,7 +74,7 @@ export async function planIdeas(tx,org,from,to,{dailyLimit=1,platform:onlyPlatfo
         if(reasons.length!==platforms.length)continue
         score=score/platforms.length+preference
         if(rank.has(idea.id))score+=35*(rank.size-rank.get(idea.id))/rank.size
-        const fixed=Boolean(post.eventDate || idea.event_day)
+        const fixed=pinned.has(idea.id)?2:Number(Boolean(post.eventDate || idea.event_day))
         if(!best || Number(fixed)>Number(best.fixed) || (fixed===best.fixed && score>best.score))best={idea,score,reasons,fixed}
       }
       if(!best)break

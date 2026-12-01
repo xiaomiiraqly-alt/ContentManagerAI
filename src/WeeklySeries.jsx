@@ -27,26 +27,33 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
   }
   const [ideas,setIdeas]=useState(null)
   const [chosen,setChosen]=useState([])
+  const [pins,setPins]=useState([])
   const [preferred,setPreferred]=useState([])
   async function rankIdeas(){
     setBusy(true)
-    try{const r=await api(ideaPath.replace('/idea-plan','/idea-ranking'),'POST',{...options,from,to});setIdeas(r.rows);setPreferred(r.preferred);setChosen([]);setExcluded([]);setMessage(r.model?'Рейтинг модели · '+r.model:'Нет идей для рейтинга.')}
+    try{const r=await api(ideaPath.replace('/idea-plan','/idea-ranking'),'POST',{...options,from,to});setPins([]);setIdeas(r.rows);setPreferred(r.preferred);setChosen([]);setExcluded([]);setMessage(r.model?'Рейтинг модели · '+r.model:'Нет идей для рейтинга.')}
     catch(e){setMessage(e.message)}finally{setBusy(false)}
   }
   const [excluded,setExcluded]=useState([])
   async function findIdeas(omit=[]) {
-    setExcluded(omit);if(!omit.length)setPreferred([])
     setBusy(true)
     try {
-      setIdeas(await api(ideaPath+'?'+new URLSearchParams({from,to,...options,prefer:omit.length?preferred.join(','):'',exclude:omit.join(',')})))
-      setChosen([]);setMessage('')
+      if(!omit.length){setIdeas(await api(ideaPath+'?'+new URLSearchParams({from,to,...options})));setPins([]);setPreferred([]);setExcluded([]);setChosen([])}
+      else{
+        const id=omit.at(-1),old=ideas.find(r=>r.id===id),keep=ideas.filter(r=>r.id!==id)
+        const result=await api('/joint-plan/preview','POST',{from,to,organizations:[org],options:{[org]:{...options,pins:keep,preferred,excluded:omit}}})
+        const replacement=result.find(r=>r.date===old.date && !keep.some(k=>k.id===r.id))
+        if(!replacement){setMessage('Для этого слота другой подходящей темы нет.');return}
+        setIdeas(ideas.map(r=>r.id===id?replacement:r));setChosen(chosen.map(i=>i===id?replacement.id:i));setPins(keep);setExcluded(omit)
+      }
+      setMessage('')
     } catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
   async function scheduleIdeas() {
     setBusy(true)
     try {
-      const result=await api(ideaPath,'POST',{from,to,...options,prefer:preferred.join(','),exclude:excluded.join(','),selected:ideas.filter(row=>chosen.includes(row.id))})
+      const result=pins.length||excluded.length?await api('/joint-plan/apply','POST',{from,to,organizations:[org],options:{[org]:{...options,pins,preferred,excluded}},selected:ideas.filter(r=>chosen.includes(r.id)).map(r=>({...r,org}))}):await api(ideaPath,'POST',{from,to,...options,prefer:preferred.join(','),exclude:excluded.join(','),selected:ideas.filter(row=>chosen.includes(row.id))})
       setMessage('Запланировано идей: '+result.scheduled)
       setIdeas(null);setChosen([]);setRefresh(r=>r+1)
       await onApplied()

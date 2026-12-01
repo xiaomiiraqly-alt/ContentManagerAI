@@ -36,6 +36,7 @@ test('Редактор сохраняет точную цитату из баз�
       if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><meta charset="utf-8"><main></main><script src="/fixture.js"></script>'})
       if(path==='/fixture.js')return route.fulfill({contentType:'text/javascript',body:script})
       if(path==='/favicon.ico')return route.fulfill({status:204})
+      if(path==='/api/organizations/parks/editorial-catalog')return route.fulfill({json:{settings:[],structures:[]}})
       if(path==='/api/organizations/parks/knowledge-search'){
         requests.push(req.postDataJSON());return route.fulfill({json:{rows:[row]}})
       }

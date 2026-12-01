@@ -1,4 +1,5 @@
 import {LinkedProductionFacts} from './ProductionEvents'
+import {EditorialRepeats} from './EditorialRepeats'
 import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
@@ -830,6 +831,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             </div>
             <LinkedProductionFacts organization={draft.organization} materialId={post.id} sources={draft.sources ?? []}
               onAttach={source=>setDraft(previous=>({...previous,sources:[...(previous.sources ?? []),source]}))}/>
+            <EditorialRepeats draft={draft} onExceptions={items=>update('repeatExceptions',items)}/>
             <MaterialFacts facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
             {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>
               <p>Исходная версия {post.transferSchedule.sourceRevision} · {post.transferSchedule.platforms.map(key=>platforms[key]??key).join(', ')}</p>

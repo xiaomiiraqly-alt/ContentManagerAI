@@ -16,6 +16,7 @@ import {ManualPlacement,PostDeliveries} from './Delivery'
 import ChannelFiles,{makePackage,PackageOriginals} from './ChannelFiles'
 import {AssignmentFields,RevisionTask} from './RevisionTasks'
 import VideoExport from './VideoExport'
+import {adaptationChanges} from './editorial-fields'
 import {FieldList,PreviewChecks,StructureFields,TextEditions,useCatalog} from './EditorialCatalog'
 import CoverExport from './CoverExport'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -29,7 +30,7 @@ import {uploadOriginal} from './original-upload'
 function IntakeRecognition({id,onAppend}) {
   const [mode,setMode]=useState('ocr')
   return <div><label>Обработка вложения<select value={mode} onChange={event=>setMode(event.target.value)}>
-    <option value="ocr">Текст изображения</option><option value="transcript">Аудиозапись WAV</option></select></label>
+    <option value="ocr">Текст изображения</option><option value="transcript">Речь в видео, WAV, MP3 или OGG</option></select></label>
     <RecognitionResult key={id+mode} id={id} mode={mode} onAppend={onAppend}/></div>
 }
 function RecognitionResult({id,mode,onAppend}) {
@@ -110,7 +111,7 @@ function OriginalFile({id,references,channel,channelFiles,onAttach,disabled}) {
       onClick={()=>onAttach(channel,{id,name:asset.name,caption:''})}>
       {channelFiles.some(file=>file.id===id)?'Добавлено во вложения':'Добавить во вложения'} · {platforms[channel]}
     </button>}
-    <AssetRights key={id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={id} id={id} name={asset.name}/>}</>:
+    <AssetRights key={id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={id} id={id} organization={asset.organization} onAttach={channel && onAttach ? file=>onAttach(channel,file):undefined}/>}</>:
     <><small>{asset.name} · {asset.state==='quarantine'?'Оригинал в карантине':'Оригинал недоступен для скачивания'}</small><AssetRights key={id} id={id} references={references}/></>
 }
 
@@ -656,6 +657,14 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       if(fragment) {
         setSuggestion({...fragment,replacement:result.body,attribution})
         return
+      }
+      if(action==='adapt'){
+        const versions=Object.fromEntries(draft.platforms.map(channel=>[channel,result.versions?.[channel]??result.body]))
+        const changed=adaptationChanges(draft.body,versions,draft.facts)
+        if(changed.length){
+          const details=changed.map(r=>r.channel+' · '+[r.missing.length?'утрачено '+r.missing.join(', '):'',r.added.length?'добавлено '+r.added.join(', '):''].filter(Boolean).join(' / ')).join('; ')
+          return tell('Адаптация требует сверки. Тексты сохранены без изменений. '+details,true)
+        }
       }
       const hashtags = result.hashtags.join(' ') || draft.hashtags
       setDraft((previous) => ({ ...previous, ...attribution, hashtags,

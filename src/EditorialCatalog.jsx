@@ -34,6 +34,15 @@ export function FieldList({kind,value,onChange,org,structures=[]}){
   })
 }
 
+const setupLinks={
+  profile:[['#settings','Профиль организации']],channels:[['#settings/channels','Заполнить реквизиты'],['#settings/delivery','Проверить подключения']],
+  providers:[['#settings/ai','Поставщики и проверка']],models:[['#settings/ai','Модели и лимиты']],
+  catalog:[['#settings/rubrics','Рубрики'],['#templates','Шаблоны']],archive:[['#settings/archives','Архив']],
+  planning:[['#calendar/matrix','Матрица'],['#calendar/series','Серии']],
+  staff:[['#settings/staff','Сотрудники'],['#settings/rubrics','Маршруты рубрик']],
+  generation:[['#calendar','Открыть редактор в календаре']],placement:[['#settings/delivery','Разрешения и доставка'],['#calendar','Открыть согласованный материал']]
+}
+
 function SettingsRecord({org,kind,scope,record,onSaved,structures}){
   const [value,setValue]=useState(record?.value||{}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
   const [revision,setRevision]=useState(record?.revision||0)
@@ -45,8 +54,8 @@ function SettingsRecord({org,kind,scope,record,onSaved,structures}){
     }catch(e){setMessage(e.message)}finally{setBusy(false)}
   }
   return <fieldset disabled={busy} className="fields">{kind==='setup'?Object.entries(setupSteps).map(([id,title])=>
-    <label key={id}>{title}<select value={value[id]||''} onChange={e=>{const next={...value};if(e.target.value)next[id]=e.target.value;else delete next[id];setValue(next)}}>
-      <option value="">Предстоит</option><option value="done">Проверено владельцем</option><option value="later">Продолжить позднее</option></select></label>):
+    <div key={id}><label>{title}<select value={value[id]||''} onChange={e=>{const next={...value};if(e.target.value)next[id]=e.target.value;else delete next[id];setValue(next)}}>
+      <option value="">Предстоит</option><option value="done">Проверено владельцем</option><option value="later">Продолжить позднее</option></select></label> {setupLinks[id].map(([href,name])=><a key={href} className="secondary" href={href}>{name}</a>)}</div>):
     <FieldList kind={kind} value={value} onChange={setValue} org={org} structures={structures}/>}
     <button type="button" className="secondary" onClick={save}>Сохранить настройки</button><span role="status">{message}</span></fieldset>
 }
@@ -116,4 +125,19 @@ export function PreviewChecks({draft,platform,data,rubric}){
  const files=effectivePlatformFiles(draft,platform)
  if(draft.image&&!draft.imageAssetId)files.unshift({name:'image.jpg'})
  return versionWarnings(draft,platform,publicationText(draft,platform),files,channel,rubric).map((w,i)=><p role="status" key={i}>{w}</p>)
+}
+
+export function LayoutHistory({org,platform,scope,onSelect}){
+  const [rows,setRows]=useState([]),[message,setMessage]=useState('')
+  async function load(){
+    try{
+      const data=await api('/organizations/'+org+'/editorial-catalog/layouts?'+new URLSearchParams({platform,scope}))
+      setRows(data);setMessage(data.length?'':'Сохранённых версий пока нет.')
+    }catch(e){setMessage(e.message)}
+  }
+  return <details onToggle={e=>{if(e.currentTarget.open)load()}}><summary>Предыдущие макеты площадки</summary>
+    {rows.map(r=><details key={r.revision}><summary>Версия {r.revision} · {new Date(r.saved_at).toLocaleString('ru')}</summary>
+      <pre className="whitespace-pre-wrap">{r.layout}</pre><p>{r.tag}</p>
+      {onSelect&&<button type="button" className="secondary" onClick={()=>onSelect({layout:r.layout,tag:r.tag})}>Загрузить в форму</button>}</details>)}<p role="status">{message}</p>
+  </details>
 }

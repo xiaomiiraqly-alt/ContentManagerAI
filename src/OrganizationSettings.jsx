@@ -1,7 +1,8 @@
+import {AccountAdministration} from './AccountAccess'
 import {channelLabel} from './calendar'
-import {ArchiveImports} from './ArchiveImports'
 import {SocialArchive} from './SocialArchive'
 import {telegramArchive} from './telegram-archive'
+import {ArchiveImports} from './ArchiveImports'
 import {CatalogSettings} from './EditorialCatalog'
 import {RubricCatalog} from './RubricCatalog'
 import {EditorPrompts,CorrectionRule} from './EditorPrompts'
@@ -41,6 +42,8 @@ function SettingsForm({ organization, channel, onSaved }) {
         <label>Название канала<input name="display_name" maxLength={180} defaultValue={channel.display_name || ''}/></label>
         <label>Ссылка на канал<input name="url" type="url" defaultValue={channel.url || ''} placeholder="https://" /></label>
         <label>Внешний идентификатор<input name="external_id" defaultValue={channel.external_id || ''} maxLength={180} /></label>
+        {organization.id==='ministry'&&['max','telegram','vk'].includes(channel.platform) &&
+          <a target="_blank" rel="noreferrer" href="https://minecology.khogov.ru/kontakty/">Сверить адрес с официальным каталогом министерства</a>}
       </> : <label>Название учреждения<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
       {organization.role==='admin' && <button className="secondary" type="submit">{channel?'Сохранить канал':'Сохранить название'}</button>}
     </fieldset>
@@ -271,11 +274,11 @@ function PublicationArchive({org,channels,onReuse}) {
       <label>Исходный текст<textarea name="text" required rows={4} maxLength={50000}/></label>
       <button className="secondary">Добавить в архив</button>
     </fieldset></form>
-    <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
     <SocialArchive channels={channels.filter(c=>c.org_id===org.id)} path={path} onSaved={()=>load()}/>
+    <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
       <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
-      <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <p>Для Telegram выберите JSON-выгрузку одного канала из Telegram Desktop. Bot API не предоставляет историю канала. Импортируются сообщения с текстом или подписью.</p>
+      <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
         <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
         <label>Файл архива<input type="file" name="archive" accept=".json,application/json" onChange={()=>{importAttempt.current=null}} required/></label>
@@ -518,13 +521,13 @@ export default function OrganizationSettings({ workspace, selected, onSaved,onRe
     {workspace.organizations.some(org=>org.role==='admin') && <AddOrganization onCreated={onCreated}/>}
     <div data-workspace-target="delivery"><DeliveryControl/></div>
     <ProcessWorkerControl/>
-    <ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/>
+    <div data-workspace-target="channels"><ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/></div>
     {workspace.organizations.filter(org=>selected==='all'||org.id===selected).map(org=>
       <section className="analysis-panel mt-4" key={org.id} aria-label={org.name}>
         <h2>{org.name}</h2>{org.role==='admin' && <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>}<SettingsForm organization={org} onSaved={onSaved}/>
         <div className="grid gap-2 md:grid-cols-3">{workspace.channels.filter(channel=>channel.org_id===org.id).map(channel=>
           <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
-        <PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/>
+        <div data-workspace-target="archives"><PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/></div>
         <div data-workspace-target="processes"><ProcessBuilder organization={org}/></div>
         <div data-workspace-target="batches"><ProcessBatches organization={org} onDraft={onReuse}/></div>
         <div data-workspace-target="planning"><AutonomousPlan organization={org} onChanged={()=>onReuse()}/></div>
@@ -533,7 +536,7 @@ export default function OrganizationSettings({ workspace, selected, onSaved,onRe
         {org.role==='admin' && <><EditorPrompts organization={org.id}/><AiRules org={org}/></>}
         {org.role==='admin' && <AiHistory org={org}/>}
         {org.role==='admin' && <div data-workspace-target="rubrics"><RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/></div>}
-        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/></div>}
+        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/><AccountAdministration org={org.id}/></div>}
         {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
       </section>)}
   </main>

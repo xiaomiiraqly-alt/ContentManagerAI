@@ -70,3 +70,16 @@ export function versionWarnings(post,platform,text,files,channel={},rubric={}){
   if(Number(rubric.media)>files.length)messages.push('Недостаточно вложений по требованиям рубрики.')
   return messages
 }
+
+export function adaptationChanges(source,versions,facts=[]){
+  const numbers=text=>[...String(text).matchAll(/(?<![\p{L}\p{N}])\d+(?:[.,:/-]\d+)*(?![\p{L}\p{N}])/gu)].map(m=>m[0])
+  const fixed=[...new Set([...numbers(source),...(source.match(/«[^»]+»/g)||[]),
+    ...facts.filter(f=>f.verified&&f.claim?.trim()).flatMap(f=>[...numbers(f.claim),...(f.claim.match(/«[^»]+»/g)||[])])])]
+  const validNumbers=new Set(fixed.filter(v=>/^\d/.test(v)))
+  return Object.entries(versions).flatMap(([channel,text])=>{
+    const present=new Set(numbers(text))
+    const missing=fixed.filter(v=>/^\d/.test(v)?!present.has(v):!text.includes(v))
+    const added=[...present].filter(n=>!validNumbers.has(n))
+    return missing.length||added.length?[{channel,missing,added}]:[]
+  })
+}

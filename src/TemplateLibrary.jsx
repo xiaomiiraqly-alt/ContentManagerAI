@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {api} from './Access'
+import {LayoutHistory,useCatalog} from './EditorialCatalog'
 import {platforms} from './calendar'
 import {defaultTemplate,templateKey} from './editor-data'
 
@@ -14,6 +15,7 @@ export function TemplateLibrary({workspace,organization,onSaved}){
   const [drafts,setDrafts]=useState({}),[notices,setNotices]=useState({}),[saving,setSaving]=useState('')
   const orgId=organization==='all'?chosenOrg:organization
   const org=workspace.organizations.find(row=>row.id===orgId)
+  const [catalog]=useCatalog(orgId)
   const channels=workspace.channels.filter(row=>row.org_id===orgId)
   const platform=channels.some(row=>row.platform===chosenPlatform)?chosenPlatform:channels[0]?.platform
   const entries=workspace.templates.filter(row=>row.org_id===orgId && row.platform===platform)
@@ -71,6 +73,7 @@ export function TemplateLibrary({workspace,organization,onSaved}){
           <div className="flex flex-wrap gap-2"><button type="button" className="secondary" onClick={()=>update({layout:notice.server.layout,tag:notice.server.tag,revision:notice.server.revision})}>Принять серверную версию</button>
             <button type="button" className="secondary" onClick={()=>update({revision:notice.server.revision})}>Продолжить с моим текстом</button></div></>}
       </div>}
-    </form>}</section>
+    </form>}{platform && <LayoutHistory key={key} org={orgId} platform={platform} scope={scope} onSelect={editable?update:undefined}/>}
+    {catalog && <details><summary>Стартовые текстовые схемы · {catalog.structures.length}</summary>{catalog.structures.map(s=><details key={s.title}><summary>{s.title}</summary><ol>{s.sections.map(f=><li key={f}>{f}</li>)}</ol></details>)}</details>}</section>
   </main>
 }

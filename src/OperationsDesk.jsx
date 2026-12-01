@@ -1,0 +1,173 @@
+import {useEffect,useRef,useState} from 'react'
+import {CircleX,TriangleAlert,ArrowDownToLine,ArrowRight,ArrowUpRight,CalendarDays,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
+import {api} from './Access'
+import {organizations} from './calendar'
+import './operations-desk.css'
+
+import {AssetRights} from './AssetRights'
+
+const sections={
+  today:['На сегодня','Публикации на сегодня'],week:['На неделю','Публикации на ближайшие семь дней'],working:['В работе','Материалы в работе'],
+  review:['На согласовании','Материалы на согласовании'],overdue:['Просрочено','Просроченные задачи'],noMedia:['Без медиа','Карточки без медиаматериалов'],
+  events:['Инфоповоды','Новые информационные поводы за семь дней'],ideas:['Идеи мониторинга','Новые идеи за семь дней'],
+  ecology:['Экодаты','Экологические даты на ближайшие 30 дней'],channels:['Каналы','Состояние каналов'],
+  errors:['Проверить доставку','Ошибки и неподтверждённые отправки'],plan:['По плану','Размещения по плану на семь дней']
+}
+const categories=[
+  {label:'Публикации',keys:['today','week','working','review']},
+  {label:'Редакционные задачи',keys:['overdue','noMedia','events','ideas']},
+  {label:'Календарь и размещения',keys:['ecology','channels','errors','plan']}
+]
+const searchTypes={all:'Все типы',publication:'Публикации',idea:'Идеи',document:'Документы',media:'Медиаматериалы',event:'Инфоповоды'}
+const typeLabels={publication:'Публикация',idea:'Идея',document:'Документ',media:'Медиаматериал',event:'Инфоповод'}
+const calendarDate=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'long',year:'numeric'})
+const numberFormat=new Intl.NumberFormat('ru-RU')
+
+function displayDate(value){
+  if(!value)return ''
+  const date=new Date(value)
+  return Number.isNaN(date.valueOf())?'':calendarDate.format(date)
+}
+
+function sourceLink(value){
+  if(!value)return null
+  try{
+    const url=new URL(value)
+    return ['https:','http:'].includes(url.protocol) && !url.username && !url.password?url.href:null
+  }catch{return null}
+}
+
+function useDeskQuery(path,refresh){
+  const [response,setResponse]=useState(null)
+  useEffect(()=>{
+    if(!path)return
+    let active=true
+    api(path).then(data=>{if(active)setResponse({path,refresh,data})})
+      .catch(error=>{if(active)setResponse({path,refresh,error})})
+    return ()=>{active=false}
+  },[path,refresh])
+  const current=response?.path===path && response.refresh===refresh?response:null
+  return {data:current?.data,error:current?.error,loading:Boolean(path && !current),previous:response?.data,previousPath:response?.path}
+}
+
+function PageNav({page,hasMore,select}){
+  if(!page && !hasMore)return null
+  return <nav className="desk-pages" aria-label="Страницы списка">
+    <button className="secondary" disabled={!page} onClick={()=>select(page-1)}><ChevronLeft size={15}/>Назад</button>
+    <span>Страница {page+1}</span><button className="secondary" disabled={!hasMore} onClick={()=>select(page+1)}>Далее<ChevronRight size={15}/></button>
+  </nav>
+}
+
+function DeskRows({organizationNames,rows,onMaterial,searching}){
+  const [opening,setOpening]=useState(''),[error,setError]=useState('')
+  async function open(id){
+    if(opening)return
+    setOpening(id);setError('')
+    try{await onMaterial(id)}catch(e){setError(e.message)}finally{setOpening('')}
+  }
+  return <>{error && <p role="alert">{error}</p>}
+    <ul className="desk-rows">{rows.map(row=>{
+      const external=sourceLink(row.sourceUrl),date=displayDate(row.date)
+      const title=row.title || 'Без заголовка'
+      let action=<strong>{title}</strong>
+      if(row.materialId)action=<button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
+        {title}<ArrowRight size={16} aria-hidden="true"/></button>
+      else if(row.assetId)action=<a className="desk-open" href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'} download>
+        {title}<ArrowDownToLine size={16} aria-label="Скачать файл"/></a>
+      else if(external)action=<a className="desk-open" href={external} target="_blank" rel="noopener noreferrer">{title}<ArrowUpRight size={16} aria-label="Открыть источник"/></a>
+      return <li key={[row.org,row.type || row.kind,row.id].join('/')}><small>
+        {[searching && typeLabels[row.type],organizationNames.get(row.org) || organizations[row.org] || row.org,date].filter(Boolean).join(' · ')}</small>
+        {action}
+        {row.kind==='delivery' && <details><summary>Детали попытки</summary><p>Номер попытки: {row.id}</p>{row.attemptTime && <p>Время попытки: {row.attemptTime} МСК</p>}</details>}
+        {row.assetId && <AssetRights id={row.assetId}/>}
+        {(row.snippet || row.detail) && <p className={row.deliveryState && 'desk-delivery '+row.deliveryState}>
+          {row.deliveryState==='failed' && <CircleX size={16} aria-hidden="true"/>}
+          {row.deliveryState==='unknown' && <TriangleAlert size={16} aria-hidden="true"/>}
+          {row.snippet || row.detail}</p>}</li>
+    })}</ul>
+  </>
+}
+
+function QueryResult({organizationNames,result,empty,page,setPage,onMaterial,searching}){
+  if(result.loading)return <p role="status" className="desk-message">Загружаем список…</p>
+  if(result.error)return <p role="alert" className="desk-message">{result.error.status===403?'Нет доступа к этому разделу.':result.error.message}</p>
+  if(!result.data)return null
+  return <>{result.data.rows.length?<DeskRows organizationNames={organizationNames} rows={result.data.rows} onMaterial={onMaterial} searching={searching}/>:<p className="desk-message">{empty}</p>}
+    <PageNav page={page} hasMore={result.data.hasMore} select={setPage}/></>
+}
+
+function Desk({organizationNames,organization,onMaterial,focusSearch,initialSection,initialType}){
+  const [scope,setScope]=useState(organization),[section,setSection]=useState(Object.hasOwn(sections,initialSection)?initialSection:'today'),[page,setPage]=useState(0)
+  const [term,setTerm]=useState(''),[query,setQuery]=useState(''),[type,setType]=useState(Object.hasOwn(searchTypes,initialType)?initialType:'all'),[searchPage,setSearchPage]=useState(0)
+  const [revision,setRevision]=useState(0)
+  const inputRef=useRef(null),detailsRef=useRef(null)
+  const overviewPath='/operations/overview?'+new URLSearchParams({organization:scope,section,page})
+  const searchPath=query?'/search?'+new URLSearchParams({organization:scope,q:query,type,page:searchPage}):null
+  const overview=useDeskQuery(focusSearch?null:overviewPath,revision),found=useDeskQuery(searchPath,revision)
+  const sameScope=overview.previousPath && new URLSearchParams(overview.previousPath.split('?')[1]).get('organization')===scope
+  const snapshot=overview.data || (sameScope && !overview.error?overview.previous:null)
+  useEffect(()=>{
+    if(focusSearch){inputRef.current?.focus({preventScroll:true});inputRef.current?.scrollIntoView({block:'center'})}
+  },[focusSearch])
+  function choose(key){
+    setSection(key);setPage(0)
+    detailsRef.current?.focus({preventScroll:true})
+    if(window.matchMedia('(max-width: 760px)').matches)detailsRef.current?.scrollIntoView({block:'start'})
+  }
+  function changeScope(org){
+    setScope(org);setPage(0);setSearchPage(0);setSection('plan')
+  }
+  function submit(e){
+    e.preventDefault()
+    if(!term.trim()){inputRef.current?.focus();return}
+    setSearchPage(0);setQuery(term.trim())
+    if(term.trim()===query)setRevision(n=>n+1)
+  }
+  const scopeLabel=scope==='all'?'Все доступные организации':organizationNames.get(scope) || organizations[scope] || scope
+  const clearScope=organization==='all' && scope!=='all'
+  function resetFilters(){
+    if(clearScope)setScope('all')
+    setType('all');setPage(0);setSearchPage(0)
+  }
+  return <main className="shell page desk-page">
+    <header className="page-heading desk-heading"><div><h1>{focusSearch?'Общий поиск':'Рабочий обзор'}</h1>
+      <p>{scopeLabel}{snapshot?.today && <> · <time dateTime={snapshot.today}>{displayDate(snapshot.today)} МСК</time></>}</p>
+    </div><button className="secondary desk-refresh" onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/>Обновить</button></header>
+    {organization==='all' && scope!=='all' && <button className="desk-return" onClick={()=>changeScope('all')}>Все организации</button>}
+    <form className="desk-search" role="search" aria-label="Общий поиск" onSubmit={submit}>
+      <label className="desk-query"><Search size={18} aria-hidden="true"/><span className="sr-only">Поисковый запрос</span>
+        <input ref={inputRef} id="global-search-query" type="search" value={term} maxLength={160} required autoComplete="off"
+          placeholder="Название, тема или фрагмент текста" onChange={e=>setTerm(e.target.value)}/></label>
+      <label><span className="sr-only">Тип результата</span><select value={type} onChange={e=>{setType(e.target.value);setSearchPage(0)}}>
+        {Object.entries(searchTypes).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+      <button className="primary" type="submit">Найти</button>
+    </form>
+    {query?<section className="desk-panel desk-results" aria-labelledby="desk-found">
+      <div className="desk-panel-head"><h2 id="desk-found">Результаты по запросу «{query}»</h2>
+        <button className="desk-return" onClick={()=>{setTerm('');setQuery('');setSearchPage(0);inputRef.current?.focus()}}>Закрыть результаты</button></div>
+      <QueryResult organizationNames={organizationNames} result={found} empty={<>Совпадений нет. {scopeLabel} · {searchTypes[type]}. {(clearScope || type!=='all') && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={searchPage} setPage={setSearchPage} onMaterial={onMaterial} searching/>
+    </section>:focusSearch?<p className="desk-message">Введите название или фрагмент текста для поиска в доступных материалах.</p>:<div className="desk-layout">
+      <div className="desk-metrics">
+        {categories.map(group=><section className="desk-panel desk-group" key={group.label} aria-label={group.label}><h2>{group.label}</h2>
+          <div className="desk-metric-grid">{group.keys.map(key=><button type="button" key={key} className="desk-metric"
+            aria-pressed={section===key} aria-controls="desk-list" onClick={()=>choose(key)}>
+            <span>{sections[key][0]}</span><strong>{snapshot?.counts?.[key]==null?'—':numberFormat.format(snapshot.counts[key])}</strong>
+          </button>)}</div></section>)}
+        {snapshot?.organizationStats?.length>0 && <section className="desk-panel desk-group"><h2>План по организациям</h2>
+          <ul className="desk-orgs">{snapshot.organizationStats.map(row=><li key={row.org}><button type="button" onClick={()=>{changeScope(row.org);choose('plan')}}>
+            <span>{organizationNames.get(row.org) || organizations[row.org] || row.org}</span><span>{row.fulfilled} из {row.planned} размещений <ArrowRight size={14}/></span>
+          </button></li>)}</ul>
+        </section>}
+      </div>
+      <section id="desk-list" className="desk-panel desk-list" aria-labelledby="desk-list-heading">
+        <div className="desk-panel-head"><div className="desk-list-title"><CalendarDays size={18} aria-hidden="true"/>
+          <h2 ref={detailsRef} tabIndex={-1} id="desk-list-heading">{sections[section][1]}</h2></div></div>
+        <QueryResult organizationNames={organizationNames} result={overview} empty={<>Записей пока нет. {scopeLabel} · {sections[section][0]}. {clearScope && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={page} setPage={setPage} onMaterial={onMaterial}/>
+      </section>
+    </div>}
+  </main>
+}
+
+export function OperationsDesk({organizationNames,organization='all',onMaterial,focusSearch=false,initialSection='today',initialType='all'}){
+  return <Desk organizationNames={organizationNames} key={[organization,initialSection,initialType,focusSearch].join('/')} organization={organization} onMaterial={onMaterial} focusSearch={focusSearch} initialSection={initialSection} initialType={initialType}/>
+}

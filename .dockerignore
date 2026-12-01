@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!index.html
+!vite.config.js
+!ai-server.js
+!src/
+!src/*.js
+!src/*.jsx
+!src/*.css
+!server/
+!server/*.mjs
+!server/*.ts
+!server/*.sql

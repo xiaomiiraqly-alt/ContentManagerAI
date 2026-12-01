@@ -1,0 +1,86 @@
+services:
+  db:
+    image: pgvector/pgvector:pg19-bookworm
+    environment:
+      PGDATA: /var/lib/postgresql/19/docker
+      POSTGRES_DB: editor
+      POSTGRES_USER: editor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set password}
+    volumes: [database:/var/lib/postgresql/19/docker]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U editor -d editor"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  api:
+    build: {context: ., target: api}
+    environment:
+      AI_GATEWAY_LOCAL_MODEL_ORIGINS: ${AI_GATEWAY_LOCAL_MODEL_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:?set PostgreSQL URL for db service}
+      BOOTSTRAP_KEY: ${BOOTSTRAP_KEY:?set setup key}
+      HOST: 0.0.0.0
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes: [media:/app/var/private]
+    restart: unless-stopped
+  worker:
+    build: {context: ., target: worker}
+    environment:
+      AI_GATEWAY_LOCAL_MODEL_ORIGINS: ${AI_GATEWAY_LOCAL_MODEL_ORIGINS:-}
+      DATABASE_URL: ${DATABASE_URL:?set PostgreSQL URL for db service}
+      FILE_ROOT: /app/var/private
+      WORKER_HEALTH_PORT: "3001"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - media:/app/var/private
+      - signatures:/var/lib/clamav:ro
+    restart: unless-stopped
+  snapshot:
+    profiles: ["maintenance"]
+    image: pgvector/pgvector:pg19-bookworm
+    network_mode: none
+    read_only: true
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["test -s pg/PG_VERSION && test ! -e pg/postmaster.pid && test -d files && tar -cf - pg files"]
+    working_dir: /snapshot
+    volumes:
+      - database:/snapshot/pg:ro
+      - media:/snapshot/files:ro
+  signatures-update:
+    profiles: ["maintenance"]
+    build: {context: ., target: worker}
+    user: clamav
+    command: ["freshclam", "--stdout"]
+    volumes: [signatures:/var/lib/clamav]
+  proxy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    command: ["caddy", "reverse-proxy", "--from", "${PUBLIC_HOST:-localhost}", "--to", "api:3000"]
+    ports: ["80:80", "443:443"]
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes: [certificates:/data, proxy-config:/config]
+    restart: unless-stopped
+volumes:
+  signatures:
+  certificates:
+  proxy-config:
+  database:
+  media:

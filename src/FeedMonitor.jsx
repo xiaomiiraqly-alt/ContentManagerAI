@@ -1,0 +1,170 @@
+import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
+import {useEffect,useState} from 'react'
+import {api} from './Access'
+
+const statuses={pending:'На проверке',accepted:'В банке идей',dismissed:'Отклонённые'}
+const dateFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short'})
+
+function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}){
+  const [busy,setBusy]=useState(false)
+  async function perform(action){
+    setBusy(true)
+    try{await action()}catch(error){onError(error.message)}
+    finally{setBusy(false)}
+  }
+  function save(event,row){
+    event.preventDefault()
+    const form=event.currentTarget,fields=Object.fromEntries(new FormData(form))
+    perform(async()=>{
+      if(row)await api(base+'/sources/'+row.id,'PATCH',{...fields,enabled:fields.enabled==='on',revision:row.revision})
+      else await api(base+'/sources','POST',fields)
+      if(!row)form.reset()
+      onChanged('Источник сохранён')
+    })
+  }
+  const groups=new Map()
+  for(const row of sources){const key=row.group_name||'Без группы';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)}
+  return <details><summary>Каталог источников</summary>
+    {editable && <form className="fields" onSubmit={e=>save(e,null)}>
+      <label>Название источника<input name="title" maxLength="240" required/></label>
+      <label>Адрес нового источника<input name="url" type="url" maxLength="2048" required/></label>
+      <label>Группа нового источника<input name="group" maxLength="120"/></label>
+      <button className="secondary" disabled={busy}>Добавить источник</button>
+    </form>}
+    <button className="secondary" onClick={reload}>Обновить список источников</button>
+    {[...groups].map(([group,items])=><section key={group}><h4>{group}</h4>
+      {items.map(row=><details key={row.id+'/'+row.revision}><summary>{row.title}{row.enabled?'':' · отключён'}</summary>
+        <a href={row.url} target="_blank" rel="noopener noreferrer">{row.url}</a>
+        {editable && <><form className="fields" onSubmit={e=>save(e,row)}>
+          <label>Название<input name="title" required defaultValue={row.title} maxLength="240"/></label>
+          <label>Группа<input name="group" defaultValue={row.group_name} maxLength="120"/></label>
+          <label><input type="checkbox" name="enabled" defaultChecked={row.enabled}/> Источник включён</label>
+          <button className="secondary" disabled={busy}>Сохранить источник</button>
+        </form>{row.enabled && row.url.startsWith('https://') && <button className="secondary" disabled={busy} onClick={()=>perform(async()=>{
+          const data=await api(base+'/sources/'+row.id+'/refresh','POST')
+          onImported(data)
+        })}>Получить свежие записи</button>}</>}
+      </details>)}
+    </section>)}
+  </details>
+}
+
+function CandidateReview({row,organizationId,busy,onReview,onQueued}){
+  const [title,setTitle]=useState(row.title),[brief,setBrief]=useState('')
+  const [suggestions,setSuggestions]=useState([]),[loading,setLoading]=useState(false),[notice,setNotice]=useState('')
+  const [allowNext,setAllowNext]=useState(false)
+  async function suggest(){
+    const allowExternal=allowNext
+    setAllowNext(false)
+    if(allowExternal && !confirmPublicAi('feed-topics','исходный заголовок, выдержка из записи ленты и площадка Telegram'))return
+    setLoading(true);setNotice('')
+    try{
+      const data=await api('/editor-ai','POST',{organization:organizationId,action:'feed-topics',title:row.title,
+        body:'',category:'',channels:['telegram'],candidateId:row.id,...(allowExternal?{allowExternal:true}:{})})
+      if(data.deferred && data.id){onQueued({organization:organizationId,id:data.id});setNotice('Подбор тем отложен. Ответ появится в очереди.');return}
+      const options=Array.isArray(data.suggestions)?data.suggestions.filter(option=>
+        typeof option?.title==='string' && option.title.trim() && option.title.length<=180 &&
+        typeof option.angle==='string' && option.angle.trim() && option.angle.length<=4000):[]
+      setSuggestions(options)
+      if(!options.length)setNotice('Помощник не предложил тем. Можно заполнить задание вручную.')
+    }catch(error){setNotice(error.message)}
+    finally{setLoading(false)}
+  }
+  return <form className="fields" onSubmit={event=>onReview(event,row,event.nativeEvent.submitter?.value||'accepted')}>
+    <details><summary>Исходные сведения для подбора темы</summary>
+      <p>{row.title}</p><p>{row.source_excerpt||'В ленте есть только заголовок.'}</p>
+    </details>
+    <label>Заголовок идеи<input name="title" value={title} onChange={event=>setTitle(event.target.value)} required maxLength={180}/></label>
+    <label>Редакционное задание<textarea name="editorialBrief" value={brief} onChange={event=>setBrief(event.target.value)} maxLength={4000}/></label>
+    <PublicAiPermission checked={allowNext} disabled={loading || busy} onChange={setAllowNext}/>
+    <div><button type="button" className="secondary" disabled={loading||busy} onClick={suggest}>{loading?'Подбираем темы…':'Предложить темы с ИИ'}</button>
+      {notice && <span role="status">{notice}</span>}</div>
+    {suggestions.length>0 && <ul aria-label="Варианты тем">{suggestions.map((option,index)=><li key={index}>
+      <strong>{option.title}</strong><p>{option.angle}</p><button className="secondary" type="button" disabled={busy}
+        onClick={()=>{setTitle(option.title);setBrief(option.angle)}}>Выбрать тему «{option.title}»</button>
+    </li>)}</ul>}
+    {!row.published_at && <label>Проверенная дата публикации<input type="date" required name="publicationDate"/></label>}
+    <div><button className="secondary" value="accepted" disabled={busy}>В банк идей</button>
+      <button className="secondary" value="dismissed" formNoValidate disabled={busy}>Отклонить</button></div>
+  </form>
+}
+
+export function FeedMonitor({organization,onAccepted}){
+  return organization?<FeedQueue key={organization.id} organization={organization} onAccepted={onAccepted}/>:null
+}
+function FeedQueue({organization,onAccepted}){
+  const base='/organizations/'+encodeURIComponent(organization.id)+'/feed-candidates'
+  const editable=['editor','approver','admin'].includes(organization.role)
+  const [decision,setDecision]=useState('pending'),[page,setPage]=useState(0),[revision,setRevision]=useState(0)
+  const [sources,setSources]=useState([])
+  const [queuedAi,setQueuedAi]=useState(null)
+  const [result,setResult]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const query=base+'?'+new URLSearchParams({decision,page})
+  useEffect(()=>{
+    let active=true
+    api(query).then(value=>{if(active)setResult({query,...value})}).catch(error=>{if(active)setResult({query,error:error.message})})
+    return ()=>{active=false}
+  },[query,revision])
+  useEffect(()=>{
+    let active=true
+    api(base+'/sources').then(data=>{if(active)setSources(data)}).catch(error=>{if(active)setMessage(error.message)})
+    return ()=>{active=false}
+  },[base,revision])
+  function imported(data){
+    setMessage('Добавлено: '+data.added+'. Повторов: '+data.duplicates+'. Без заголовка или ссылки: '+data.skipped+'.')
+    setDecision('pending');setPage(0);setRevision(n=>n+1)
+  }
+  async function importFeed(event){
+    event.preventDefault()
+    const fields=new FormData(event.currentTarget),file=fields.get('feed')
+    setBusy(true);setMessage('')
+    try{
+      if(file.size>1024*1024)throw new Error('Максимальный размер файла — 1 МБ')
+      const data=await api(base+'/import','POST',{url:fields.get('url'),xml:await file.text()})
+      imported(data)
+    }catch(error){setMessage(error.message)}
+    finally{setBusy(false)}
+  }
+  async function review(event,row,next){
+    event.preventDefault()
+    const fields=new FormData(event.currentTarget)
+    setBusy(true);setMessage('')
+    try{
+      const data=next==='accepted'?{decision:next,title:fields.get('title'),editorialBrief:fields.get('editorialBrief'),publicationDate:fields.get('publicationDate')||undefined}:{decision:next}
+      const reviewed=await api(base+'/'+row.id+'/review','POST',data)
+      setMessage(next==='accepted'?'Тема добавлена в банк идей':'Кандидат отклонён')
+      if(result.rows.length===1 && page>0)setPage(page-1)
+      setRevision(n=>n+1)
+      if(next==='accepted')onAccepted?.(reviewed.material)
+    }catch(error){setMessage(error.message)}
+    finally{setBusy(false)}
+  }
+  return <section className="analysis-panel" aria-label="Мониторинг лент">
+    <h3>Мониторинг RSS и Atom</h3>
+    {editable && <DeferredAiRequests organization={organization.id} queued={queuedAi}/>}
+    <FeedCatalog base={base} editable={editable} sources={sources} reload={()=>setRevision(n=>n+1)} onError={setMessage}
+      onChanged={note=>{setMessage(note);setRevision(n=>n+1)}} onImported={imported}/>
+    {editable && <form className="fields" onSubmit={importFeed}>
+      <label>Адрес ленты<input type="url" required name="url" list={"feed-urls-"+organization.id} maxLength={2048}/></label>
+      <datalist id={"feed-urls-"+organization.id}>{sources.filter(row=>row.enabled).map(row=><option key={row.id} value={row.url}>{row.title}</option>)}</datalist>
+      <label>Файл RSS или Atom<input type="file" required name="feed" accept=".xml,.rss,.atom,text/xml,application/xml,application/rss+xml,application/atom+xml"/></label>
+      <button className="secondary" disabled={busy}>Импортировать кандидатов</button>
+    </form>}
+    <p role="status">{message}</p>
+    <label>Кандидаты<select value={decision} onChange={event=>{setDecision(event.target.value);setPage(0)}}>
+      {Object.entries(statuses).map(([key,title])=><option key={key} value={key}>{title}</option>)}
+    </select></label>
+    {result?.query!==query?<p>Загрузка…</p>:result.error?<p role="alert">{result.error}</p>:<>
+      {result.rows.length?<ul>{result.rows.map(row=><li key={row.id} className="grid gap-1 my-3">
+        <a href={row.article_url} target="_blank" rel="noopener noreferrer">{row.title}</a>
+        <small>Лента: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{row.feed_url}</a></small>
+        <small>{row.published_at?'Опубликовано '+dateFormat.format(new Date(row.published_at)):'Дата публикации не указана'} · Обнаружено {dateFormat.format(new Date(row.discovered_at))}</small>
+        {editable && decision==='pending' && <CandidateReview row={row} organizationId={organization.id} busy={busy} onReview={review} onQueued={setQueuedAi}/>}
+      </li>)}</ul>:<p>Кандидатов с этим статусом нет.</p>}
+      {(page>0||result.hasMore) && <nav aria-label="Страницы кандидатов">
+        <button type="button" disabled={!page||busy} onClick={()=>setPage(page-1)}>Назад</button>
+        <button type="button" disabled={!result.hasMore||busy} onClick={()=>setPage(page+1)}>Далее</button>
+      </nav>}
+    </>}
+  </section>
+}

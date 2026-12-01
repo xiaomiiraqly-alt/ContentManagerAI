@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env.local
+.env.*.local
+/var/
+/.env
+
+*.log
+.env.*
+!.env.example
+*.enc
+*.pem
+*.key
+/backups/

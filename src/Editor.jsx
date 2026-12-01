@@ -1,0 +1,910 @@
+import {PhotoVariant} from './PhotoVariant'
+import {AssetRights} from './AssetRights'
+import {ImageReferences} from './ImageReferences'
+import {SourcePage} from './SourcePage'
+import {SourceSearch} from './SourceSearch'
+import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
+import {PlacementStatistics} from './PlacementStatistics'
+import {PlacementEdits} from './PlacementEdits'
+import {PostDeliveries} from './Delivery'
+import ChannelFiles,{makePackage} from './ChannelFiles'
+import {AssignmentFields,RevisionTask} from './RevisionTasks'
+import VideoExport from './VideoExport'
+import CoverExport from './CoverExport'
+import { useEffect, useRef, useState } from 'react'
+import { api } from './Access'
+import { Bold, ImagePlus, Italic, List, Settings2, Sparkles, X } from 'lucide-react'
+import { platforms, statuses, todayKey } from './calendar'
+import { effectivePlatformFiles, categories, materialFormats, telegramCaption, plainText, publicationText, postPlatforms, renderTemplate, resizeImage, seriesLayout, templateFor, templateKey } from './editor-data'
+
+export async function uploadOriginal(file,organization) {
+  if(file.size>20*1024*1024) throw new Error('Максимальный размер файла — 20 МБ')
+      const encoded=await new Promise((resolve,reject)=>{
+        const reader=new FileReader()
+        reader.onload=()=>resolve(reader.result.split(',')[1])
+        reader.onerror=()=>reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+      return api('/assets','POST',{org:organization,name:file.name,base64:encoded})
+}
+function IntakeRecognition({id,onAppend}) {
+  const [mode,setMode]=useState('ocr')
+  return <div><label>Обработка вложения<select value={mode} onChange={event=>setMode(event.target.value)}>
+    <option value="ocr">Текст изображения</option><option value="transcript">Аудиозапись WAV</option></select></label>
+    <RecognitionResult key={id+mode} id={id} mode={mode} onAppend={onAppend}/></div>
+}
+function RecognitionResult({id,mode,onAppend}) {
+  const [busy,setBusy]=useState(false)
+  const [text,setText]=useState('')
+  const [message,setMessage]=useState('')
+  useEffect(()=>{
+    let active=true
+    setBusy(true)
+    api('/assets/'+id+'/'+mode).then(({result})=>{
+      if(!active || !result) return
+      setText(result.text)
+      setMessage(result.text?'Загружен сохранённый результат распознавания.':'В сохранённом результате текст не найден.')
+    }).catch(error=>{if(active)setMessage(error.message)}).finally(()=>{if(active)setBusy(false)})
+    return ()=>{active=false}
+  },[id,mode])
+  async function recognize() {
+    setBusy(true);setMessage('')
+    try {
+      const result=await api('/assets/'+id+'/'+mode,'POST',{})
+      setText(result.text)
+      if(!result.text) setMessage('Текст не найден.')
+    } catch(error) {setMessage(error.message)}
+    finally {setBusy(false)}
+  }
+  return <div><button type="button" className="secondary" disabled={busy || Boolean(text)} onClick={recognize}>
+    {busy?'Распознавание…':mode==='transcript'?'Расшифровать аудиозапись':'Распознать текст изображения'}</button>
+    {text && <><label>Проверьте распознанный текст<textarea rows={5} value={text} onChange={event=>setText(event.target.value)}/></label>
+      <button type="button" className="secondary" onClick={()=>{onAppend(text);setText('');setMessage('Текст добавлен в черновик.')}}>Добавить к общему тексту</button>
+    </>}
+    <small role="status">{message}</small></div>
+}
+
+function OriginalFile({id,references}) {
+  const [asset,setAsset]=useState(null)
+  const [error,setError]=useState('')
+  useEffect(()=>{
+    let active=true
+    let timer
+    async function refresh() {
+      try {
+        const value=await api('/assets/'+id)
+        if(!active) return
+        setAsset(value)
+        setError('')
+        if(value.state==='quarantine') timer=setTimeout(refresh,5000)
+      } catch(e) {
+        if(!active) return
+        setError(e.message)
+        if(!e.status || e.status>=500 || e.status===429) timer=setTimeout(refresh,15000)
+      }
+    }
+    refresh()
+    return ()=>{active=false;clearTimeout(timer)}
+  },[id])
+  if(error) return <small role="alert">{error}</small>
+  if(!asset) return null
+  return asset.state==='clean'?<><a href={'/api/assets/'+id+'/download'} download>Скачать оригинал · {asset.name}</a><AssetRights key={id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={id} id={id} name={asset.name}/>}</>:
+    <><small>{asset.name} · {asset.state==='quarantine'?'Оригинал в карантине':'Оригинал недоступен для скачивания'}</small><AssetRights key={id} id={id} references={references}/></>
+}
+
+function SourceCitation({item}) {
+  return <div className="my-2 rounded border p-2">
+    <a className="break-all" href={item.url} target="_blank" rel="noreferrer">{item.url}</a> · <time dateTime={item.date}>{item.date}</time>
+    <blockquote className="whitespace-pre-wrap">{item.excerpt}</blockquote>
+  </div>
+}
+function FactSummary({material,title}) {
+  if(!material.facts?.length) return null
+  const checked=material.facts.filter(fact=>fact.verified).length
+  return <details>
+    <summary>{title} · сверено {checked} из {material.facts.length}</summary>
+    <ul>{material.facts.map(fact=>{
+      const source=material.sources?.find(item=>item.id===fact.sourceId)
+      return <li className="my-2" key={fact.id}>
+        <strong>{fact.verified?'Сверено':'Требует сверки'}</strong>
+        <p className="whitespace-pre-wrap">{fact.claim || 'Формулировка не заполнена'}</p>
+        {source?<SourceCitation item={source}/>:<small>Источник не указан</small>}
+      </li>
+    })}</ul>
+  </details>
+}
+
+function ApprovalSnapshot({postId,revision}) {
+  const [snapshot,setSnapshot]=useState(null)
+  const [error,setError]=useState('')
+  const [loading,setLoading]=useState(false)
+  const includedIds=new Set(snapshot?.platforms.flatMap(platform=>effectivePlatformFiles(snapshot,platform).map(file=>file.id)))
+  const credits=Object.entries(snapshot?.approvedFiles??{}).filter(([id,file])=>includedIds.has(id) && file.rights)
+  async function show() {
+    setLoading(true)
+    setError('')
+    try { setSnapshot(await api('/posts/'+postId+'/approvals/'+revision)) }
+    catch(e) { setError(e.message) }
+    finally { setLoading(false) }
+  }
+  return <div>
+    <button className="secondary" type="button" disabled={loading}
+      onClick={()=>snapshot?setSnapshot(null):show()}>{snapshot?'Скрыть согласованный текст':'Открыть согласованный текст'}</button>
+    {error && <p role="alert">{error}</p>}
+    {snapshot && <section aria-label="Согласованный текст"><h3>{snapshot.title}</h3>
+      <FormattedText text={snapshot.body || ''}/>
+      {snapshot.platforms.map(platform=>{
+        const files=effectivePlatformFiles(snapshot,platform)
+        return <div key={platform}><strong>{platforms[platform]}</strong>
+          <FormattedText text={publicationText(snapshot,platform)}/>
+          {files.length>0 && <ol>{files.map((file,index)=>
+            <li key={file.id+'-'+index}>{index+1}. {snapshot.approvedFiles?.[file.id]?.name ?? file.name ?? 'Общее изображение'}
+              {file.caption && <p className="whitespace-pre-wrap">{file.caption}</p>}
+            </li>)}</ol>}
+          <button type="button" className="secondary" disabled={loading} onClick={async()=>{
+            setLoading(true);setError('')
+            try{await makePackage(snapshot,platform,{approved:true})}
+            catch(e){setError(e.message)}
+            finally{setLoading(false)}
+          }}>Скачать согласованный комплект для {platforms[platform]}</button>
+        </div>
+      })}
+      {credits.length>0 &&
+        <section aria-label="Атрибуция согласованных файлов"><h4>Авторство и условия на момент согласования</h4>
+          {credits.map(([id,{name,rights}])=>
+            <div key={id}><strong>{name}</strong><p>{rights.author || 'Автор не указан'} · {rights.source || 'Источник не указан'} {rights.sourceDate}</p>
+              <p className="whitespace-pre-wrap">{rights.terms || 'Условия использования не указаны'}</p>
+              <small>{rights.verified?'Сведения проверены редактором':'Сведения ожидают проверки'}</small>
+            </div>)}</section>}
+      <FactSummary material={snapshot} title="Факты на момент согласования"/>
+      {(snapshot.sources?.length>0 || snapshot.sourceConflict?.trim()) && <section aria-label="Источники согласованной версии">
+        <h4>Источники на момент согласования</h4>
+        {snapshot.sources?.map(item=><SourceCitation key={item.id} item={item}/>)}
+        {snapshot.sourceConflict?.trim() && <p className="whitespace-pre-wrap text-amber-800"><strong>Расхождение в источниках</strong><br/>{snapshot.sourceConflict}</p>}
+      </section>}
+    </section>}
+  </div>
+}
+
+function WorkflowHistory({post}) {
+  const [open,setOpen]=useState(false)
+  const [result,setResult]=useState(null)
+  useEffect(()=>{
+    if(!open) return
+    let active=true
+    setResult(null)
+    api('/posts/'+post.id+'/history').then(events=>{if(active)setResult({events})})
+      .catch(error=>{if(active)setResult({error:error.message})})
+    return ()=>{active=false}
+  },[open,post.id,post.revision,post.status,post.placed?.length])
+  return <details onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>История согласования и размещений</summary>
+    {open && (!result?<p>Загрузка…</p>:result.error?<p role="alert">{result.error}</p>:
+      result.events.length?<ol>{result.events.map(event=><li key={[event.revision,event.kind,event.platform].join('-')}>
+        <strong>{event.kind==='return'?'Возврат на доработку':event.kind==='approve'?'Согласование':'Размещение · '+platforms[event.platform]}</strong>
+        {event.reason && <p>{event.reason}</p>}
+        <div>Версия {event.revision} · {event.login} · {new Date(event.occurred).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</div>
+        {event.kind==='approve' && <ApprovalSnapshot postId={post.id} revision={event.revision}/>}
+      </li>)}</ol>:<p>Подтверждений пока нет.</p>)}
+  </details>
+}
+
+function readTemplates() {
+  try { return JSON.parse(localStorage.getItem(templateKey)) || {} } catch { return {} }
+}
+
+function formattedParts(text) {
+  return text.split(/(\*\*[^*\n]+\*\*|_[^_\n]+_)/g).map((part,index)=>{
+    if(index%2===0) return {text:part}
+    if(part.startsWith('**')) return {tag:'strong',text:part.slice(2,-2)}
+    return {tag:'em',text:part.slice(1,-1)}
+  })
+}
+
+function PreviewAttachment({file,platform,common}) {
+  const [failed,setFailed]=useState(false)
+  const photo=common || file.variantOf || /\.(?:png|jpe?g|jfif|gif|webp|avif)$/i.test(file.name)
+  const showCaption=platform==='telegram' && file.caption
+  const path='/api/assets/'+encodeURIComponent(file.id)+(file.variantOf?'/photo-preview':'/download')
+  return <figure className="m-0">
+    {photo && !failed ? <img src={path} alt={file.caption || file.name || 'Изображение публикации'} onError={()=>setFailed(true)}/> :
+      <p className="px-3 py-2">{file.name || 'Изображение публикации'}{photo && <> · Изображение недоступно. <button type="button" className="underline" onClick={()=>setFailed(false)}>Повторить просмотр</button></>}</p>}
+    {showCaption && <figcaption className="px-3 pb-2 whitespace-pre-wrap">{file.caption}</figcaption>}
+  </figure>
+}
+
+function FormattedText({text}) {
+  return formattedParts(text).map(({tag:Tag,text:value},index)=>Tag?<Tag key={index}>{value}</Tag>:value)
+}
+
+async function copyFormatted(text) {
+  const block=document.createElement('div')
+  for(const part of formattedParts(text)){
+    const lines=part.text.split('\n')
+    lines.forEach((line,index)=>{
+      if(index) block.append(document.createElement('br'))
+      const node=part.tag?document.createElement(part.tag):document.createTextNode('')
+      node.textContent=line
+      block.append(node)
+    })
+  }
+  await navigator.clipboard.write([new ClipboardItem({
+    'text/plain':new Blob([plainText(text)],{type:'text/plain'}),
+    'text/html':new Blob([block.innerHTML],{type:'text/html'})
+  })])
+}
+
+function MaterialFacts({facts,sources,onChange}) {
+  const [claim,setClaim]=useState('')
+  function change(id,fields) {
+    onChange(facts.map(fact=>fact.id===id?{...fact,...fields}:fact))
+  }
+  return <details className="wide"><summary>Факты материала · {facts.length}</summary>
+    {facts.map(fact=><fieldset key={fact.id} className="my-2 grid gap-2 rounded border p-2">
+      <label>Утверждение<textarea value={fact.claim} maxLength={1000} onChange={event=>change(fact.id,{claim:event.target.value,verified:false})}/></label>
+      <label>Подтверждающий источник<select value={fact.sourceId || ''} onChange={event=>change(fact.id,{sourceId:event.target.value,verified:false})}>
+        <option value="">Не выбран</option>
+        {sources.map(item=><option key={item.id} value={item.id}>{item.date} · {item.excerpt.slice(0,100)}</option>)}
+      </select></label>
+      <label><input type="checkbox" checked={fact.verified} disabled={!fact.claim.trim() || !fact.sourceId}
+        onChange={event=>change(fact.id,{verified:event.target.checked})}/> Факт сверен с источником</label>
+      <button type="button" className="secondary" onClick={()=>onChange(facts.filter(item=>item.id!==fact.id))}>Убрать факт</button>
+    </fieldset>)}
+    <label>Новое утверждение<input value={claim} maxLength={1000} onChange={event=>setClaim(event.target.value)}/></label>
+    <button className="secondary" type="button" disabled={!claim.trim() || facts.length>=50} onClick={()=>{
+      onChange([...facts,{id:crypto.randomUUID(),claim:claim.trim(),sourceId:'',verified:false}]);setClaim('')
+    }}>Добавить факт</button>
+  </details>
+}
+
+function MaterialSources({organization,items,note,onItems,onNote}) {
+  const empty={url:'',date:'',excerpt:''}
+  const [entry,setEntry]=useState(empty)
+  const [error,setError]=useState('')
+  const [query,setQuery]=useState('')
+  const [matches,setMatches]=useState(null)
+  const [loading,setLoading]=useState(false)
+  const [archiveError,setArchiveError]=useState('')
+  async function searchArchive() {
+    setLoading(true);setArchiveError('');setMatches(null)
+    try { setMatches(await api('/organizations/'+organization+'/archive?q='+encodeURIComponent(query.trim()))) }
+    catch(problem) {setArchiveError(problem.message)}
+    finally {setLoading(false)}
+  }
+  function selectArchive(row) {
+    setEntry({url:row.source_url,date:todayKey(new Date(row.published_at)),excerpt:row.original_text.slice(0,4000)})
+    setMatches(null)
+    setError(row.original_text.length>4000?'Перенесены первые 4000 символов. Выберите нужную выдержку перед прикреплением.':'')
+  }
+  function add() {
+    try {
+      const url=new URL(entry.url.trim())
+      if(!['https:','http:'].includes(url.protocol) || url.username || url.password) throw new Error()
+    } catch {setError('Введите ссылку HTTP или HTTPS без данных для входа.');return}
+    if(!entry.date || !entry.excerpt.trim()) {setError('Укажите дату источника и выдержку.');return}
+    onItems([...items,{...entry,url:entry.url.trim(),excerpt:entry.excerpt.trim(),id:crypto.randomUUID()}])
+    setEntry(empty);setError('')
+  }
+  return <details className="wide"><summary>Источники и расхождения · {items.length}</summary>
+    {items.map(item=><div key={item.id}><SourceCitation item={item}/>
+      {item.snapshotId && <SourcePage organization={organization} snapshotId={item.snapshotId} excerpt={item.excerpt}/>}
+      <button type="button" className="secondary" onClick={()=>onItems(items.filter(row=>row.id!==item.id))}>Убрать источник</button>
+    </div>)}
+    {items.length<30 && <div className="grid gap-2">
+      <SourceSearch organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
+        onSelect={row=>{
+          setEntry({...(row.snapshotId?{snapshotId:row.snapshotId}:{}),url:row.url,date:/^\d{4}-\d{2}-\d{2}$/.test(row.date)?row.date:'',excerpt:(row.excerpt || '').slice(0,4000)})
+          setError('')
+        }}/>
+      <details><summary>Выбрать публикацию из архива учреждения</summary>
+        <label>Поиск в архиве<input value={query} maxLength={250} placeholder="Фраза, ссылка или идентификатор"
+          onChange={event=>{setQuery(event.target.value);setMatches(null)}} disabled={loading}
+          onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();searchArchive()}}}/></label>
+        <button className="secondary" type="button" disabled={loading} onClick={searchArchive}>{loading?'Поиск…':'Найти публикации'}</button>
+        {archiveError && <p role="alert">{archiveError}</p>}
+        {matches?.length===0 && <p>Совпадений в архиве учреждения нет.</p>}
+        {matches?.length===50 && <p>Показаны первые 50 совпадений. Уточните запрос для поиска остальных.</p>}
+        <ul className="max-h-60 overflow-auto">{matches?.map(row=><li key={row.id} className="my-2">
+          <strong>{platforms[row.platform]} · {todayKey(new Date(row.published_at))} · {row.external_id}</strong>
+          <p>{row.original_text.slice(0,200)}</p>
+          <button type="button" className="secondary" disabled={Boolean(entry.url || entry.date || entry.excerpt)}
+            onClick={()=>selectArchive(row)}>Перенести в источник</button>
+        </li>)}</ul>
+        {matches?.length>0 && (entry.url || entry.date || entry.excerpt) && <small>Прикрепите текущую выдержку или очистите поля, чтобы выбрать другую.</small>}
+      </details>
+      <label>Ссылка на источник<input value={entry.url} maxLength={2048} onChange={e=>setEntry({url:e.target.value,date:entry.date,excerpt:entry.excerpt})}/></label>
+      <label>Дата источника<input type="date" value={entry.date} onChange={e=>setEntry({...entry,date:e.target.value})}/></label>
+      <label>Выдержка из источника<textarea value={entry.excerpt} rows={2} maxLength={4000} onChange={e=>setEntry({...entry,excerpt:e.target.value})}/></label>
+      <button className="secondary" type="button" onClick={add}>Прикрепить источник</button>
+      {error && <span role="alert">{error}</span>}
+    </div>}
+    <label>В чём расходятся источники<textarea value={note} rows={2} maxLength={2000}
+      onChange={e=>onNote(e.target.value)} placeholder="Укажите спорные сведения для сверки"/></label>
+    {note.trim() && <p className="text-amber-800">Есть расхождение в источниках</p>}
+  </details>
+}
+export default function Editor({revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
+  const dialog = useRef(null)
+  const textArea = useRef(null)
+  const request = useRef(null)
+  const [draft, setDraft] = useState(() => ({ ...post, platforms: postPlatforms(post),
+    format:post.format ?? '',
+    eventDate:post.eventDate ?? '',preparationDue:post.preparationDue ?? '',approvalDue:post.approvalDue ?? '',
+    versions: post.versions ?? {}, hashtags: post.hashtags ?? '', image: post.image ?? '' }))
+  const initialDraft = useRef(draft)
+  const storage = useRef({ id: post.id || crypto.randomUUID(), revision: post.revision, snapshot: JSON.stringify(draft), tail: Promise.resolve(), pending: 0 })
+  const [saveState, setSaveState] = useState('')
+  const [conflict, setConflict] = useState(false)
+  const [needsLogin,setNeedsLogin]=useState(false)
+  const passwordInput=useRef(null)
+  const [discardPrompt, setDiscardPrompt] = useState(false)
+  const closing = useRef(false)
+  function persist(value, background) {
+    const record = storage.current
+    const snapshot = JSON.stringify(value)
+    record.pending++
+    const operation = record.tail.then(async () => {
+      if (background && snapshot === record.snapshot) return
+      if (background) setSaveState('Сохраняем…')
+      const saved = await onSave({ ...value, id: record.id, revision: record.revision,
+        title: value.title.trim(), time: value.date ? value.time : '',
+        status: ['ready','published'].includes(value.status) ? 'review' : value.status }, background)
+      record.revision = saved.revision
+      record.snapshot = snapshot
+      if (background) setSaveState('Сохранено на сервере')
+    })
+    const settled = operation.finally(() => { record.pending-- })
+    record.tail = settled.catch(error => {
+      if (error.status === 409) setConflict(true)
+      if (error.status === 401) setNeedsLogin(true)
+    })
+    return settled
+  }
+  useEffect(() => {
+    if (!storage.current.pending && JSON.stringify(draft) === storage.current.snapshot) return
+    if (conflict || needsLogin || !draft.title.trim() || !draft.platforms.length) return
+    setSaveState('Есть несохранённые изменения')
+    const timer = setTimeout(() => {
+      if (!closing.current) persist(draft, true).catch(error => setSaveState(error.message))
+    }, 900)
+    return () => clearTimeout(timer)
+  }, [draft, conflict, needsLogin])
+  async function resumeSession() {
+    setBusy('login')
+    try {
+      await api('/session','POST',{login:workspace.user.login,password:passwordInput.current.value})
+      setNeedsLogin(false)
+      tell('')
+    } catch(error) { tell(error.message,true) }
+    finally { setBusy('') }
+  }
+  useEffect(() => {
+    function warn(event) {
+      if (JSON.stringify(draft) !== storage.current.snapshot) { event.preventDefault(); event.returnValue = '' }
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [draft])
+  async function closeEditor() {
+    if (closing.current || uploading) return
+    closing.current = true
+    try {
+      await storage.current.tail
+      if (JSON.stringify(draft) !== storage.current.snapshot) {
+        if (conflict || !draft.title.trim() || !draft.platforms.length) {
+          setDiscardPrompt(true)
+          return
+        }
+        await persist(draft,true)
+      }
+      onClose()
+    } catch (error) { tell(error.message,true) } finally { closing.current = false }
+  }
+  const role=workspace.organizations.find(org=>org.id===post.organization)?.role
+  const canApprove=['admin','approver'].includes(role)
+  const personalDraft=role==='admin' && post.status==='draft'
+  const dirty = JSON.stringify(initialDraft.current) !== JSON.stringify(draft)
+  async function workflow(action) {
+    setBusy("workflow")
+    try { await onWorkflow(action) } catch (error) { tell(error.message,true) } finally { setBusy("") }
+  }
+  const [legacyTemplates] = useState(readTemplates)
+  const templates={...legacyTemplates}
+  const scoped=workspace.templates.filter(row=>row.org_id===draft.organization)
+  for(const row of scoped) templates[row.platform]={...templates[row.platform],[row.scope]:row}
+  const [templateScope, setTemplateScope] = useState('')
+  const [templatePanel, setTemplatePanel] = useState(false)
+  const [templateDrafts,setTemplateDrafts]=useState({})
+  const [current, setCurrent] = useState(draft.platforms[0])
+  const [editing, setEditing] = useState('base')
+  const [busy, setBusy] = useState('')
+  const [aiSourceIds,setAiSourceIds]=useState([])
+  const evidence=(draft.sources ?? []).filter(source=>aiSourceIds.includes(source.id))
+  const [assignee,setAssignee]=useState('')
+  const [due,setDue]=useState('')
+  const [returnReason,setReturnReason]=useState('')
+  const [uploading, setUploading] = useState(false)
+  function attachVariant(channel,file) {
+    setDraft(previous=>{
+      const files=previous.channelFiles?.[channel] ?? []
+      if(!previous.platforms.includes(channel) || files.length>=10 || files.some(item=>item.id===file.id))return previous
+      return {...previous,channelFiles:{...previous.channelFiles,[channel]:[...files,file]}}
+    })
+  }
+  const [feedback, setFeedback] = useState({ message: '', error: false })
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const update = (name, value) => setDraft((previous) => ({ ...previous, [name]: value }))
+  const tell = (message, error = false) => setFeedback({ message, error })
+  const field = (name) => ({ name, value: draft[name], onChange: (event) => update(name, event.target.value) })
+  const composedPreview=draft.versions[current]!=null || Boolean(seriesLayout(draft,current)) || (['max','vk'].includes(current) && draft.channelFiles?.[current]?.some(file=>file.caption))
+  const preview=composedPreview?publicationText(draft,current):draft.body
+  const text = editing === 'base' ? draft.body : (draft.versions[current] ?? draft.body)
+  const orgRubrics=workspace.rubrics.filter(row=>row.org_id===draft.organization)
+  const rubrics = [...new Set([...categories,...orgRubrics.map(row=>row.name), ...(draft.tag ? [draft.tag] : [])])]
+  const publication=publicationText(draft,current)
+  const telegramFiles=effectivePlatformFiles(draft,'telegram')
+  const telegramMediaCount=telegramFiles.length+Number(Boolean(draft.image && !draft.imageAssetId))
+  const telegramCaptionMode=telegramMediaCount===1
+  const copyText=current==='telegram' && telegramCaptionMode?telegramCaption(publication,telegramFiles[0]?.caption):publication
+  const previewFiles=effectivePlatformFiles(draft,current).filter(file=>file.id!==draft.imageAssetId || !draft.image)
+  const showCommon=draft.image && !previewFiles.some(file=>file.variantOf===draft.imageAssetId)
+  const telegramLength = Array.from(plainText(copyText)).length
+  const activeTemplate = templateFor(templates, current, templateScope)
+  const draftKey=JSON.stringify([draft.organization,current,templateScope])
+  const setting=templateDrafts[draftKey] ?? activeTemplate
+  function setTemplateDraft(value) {
+    setTemplateDrafts(previous=>{
+      const next={...previous}
+      if(value===null) delete next[draftKey]
+      else next[draftKey]=value
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => { request.current?.abort(); element.close() }
+  }, [])
+
+  async function copyForPublication(value,formatted) {
+    try {
+      if(formatted)await copyFormatted(value)
+      else await navigator.clipboard.writeText(plainText(value))
+      tell(formatted?'Текст с оформлением скопирован.':'Текст для '+platforms[current]+' скопирован.')
+    } catch { tell('Буфер обмена недоступен. Выделите текст в предпросмотре и скопируйте вручную.',true) }
+  }
+
+  function togglePlatform(key) {
+    const next = draft.platforms.includes(key) ? draft.platforms.filter((item) => item !== key) : [...draft.platforms, key]
+    update('platforms', next)
+    if (!next.includes(current)) {
+      setCurrent(next[0])
+      setEditing('base')
+    }
+  }
+
+  function setText(value) {
+    if (editing === 'base') update('body', value)
+    else setDraft((previous) => ({ ...previous, versions: { ...previous.versions, [current]: value } }))
+  }
+
+  function format(open, close = open) {
+    const area = textArea.current
+    const { selectionStart: start, selectionEnd: end } = area
+    const selection = text.slice(start, end)
+    setText(text.slice(0, start) + open + selection + close + text.slice(end))
+    requestAnimationFrame(() => {
+      area.focus()
+      area.setSelectionRange(start + open.length, end + open.length)
+    })
+  }
+
+  function makeVersions(source, versions = {}, hashtags = draft.hashtags) {
+    return Object.fromEntries(draft.platforms.map((key) => [key,
+      renderTemplate(seriesLayout(draft,key) ?? templateFor(templates, key, draft.tag), draft.title.trim(), versions[key] ?? source, draft.tag, hashtags, draft.rubricSignature)]))
+  }
+
+  const [review,setReview]=useState(null)
+  const [suggestion,setSuggestion]=useState(null)
+  const targetVersion=editing==='base'?'base':current
+  const canApply=suggestion && suggestion.organization===draft.organization && suggestion.target===targetVersion && suggestion.original===text
+  const [externalOrg,setExternalOrg]=useState(null)
+  const [queuedAi,setQueuedAi]=useState(null)
+  const externalBlocked=Boolean(evidence.length || draft.sourceConflict?.trim())
+  useEffect(()=>{setExternalOrg(null)},[draft.organization,externalBlocked])
+  async function assist(action) {
+    if (request.current || !draft.title.trim() || !draft.platforms.length) return
+    if (action === 'adapt' && !draft.body.trim()) return tell('Добавь общий текст для адаптации.', true)
+    let fragment=null
+    if(action==='revise') {
+      const {selectionStart:start,selectionEnd:end}=textArea.current
+      if(!text.slice(start,end).trim()) return tell('Выделите фрагмент в поле текста.',true)
+      fragment={start,end,original:text,target:targetVersion,organization:draft.organization}
+      setSuggestion(null)
+    }
+    let allowExternal=false
+    if(externalOrg===draft.organization && !externalBlocked) {
+      setExternalOrg(null)
+      if(!confirmPublicAi(action,'заголовок, рубрика, текст или выделенный фрагмент и выбранные площадки')) return
+      allowExternal=true
+    }
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(action)
+    tell('')
+    try {
+      const response = await fetch('/api/editor-ai', {
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1' },
+        body: JSON.stringify({ organization:draft.organization, action, ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt})=>({date,excerpt})), sourceConflict:evidence.length ? draft.sourceConflict ?? '' : '' }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error)
+      if(controller.signal.aborted)return
+      if(response.status===202 && result.deferred && result.id) {
+        setQueuedAi({organization:draft.organization,id:result.id})
+        tell('Запрос отложен. Ответ появится в очереди.')
+        return
+      }
+      if(action==='review') {
+        const record={text,target:targetVersion,org:draft.organization,findings:result.findings,evidence:[...evidence],createdAt:new Date().toISOString()}
+        setReview(record)
+        setDraft(previous=>({...previous,aiReviews:{...previous.aiReviews,[targetVersion]:record}}))
+        return
+      }
+      if(fragment) {
+        setSuggestion({...fragment,replacement:result.body})
+        return
+      }
+      const hashtags = result.hashtags.join(' ') || draft.hashtags
+      setDraft((previous) => ({ ...previous, hashtags,
+        ...(action === 'generate' ? { body: result.body } : {}),
+        ...(action === 'hashtags' ? {} : { versions: { ...makeVersions(result.body, result.versions, hashtags), ...previous.versions } }),
+      }))
+      tell(action === 'hashtags' ? 'Хештеги добавлены в отдельное поле.' : 'Обработка завершена. Ранее подготовленные версии сохранены.')
+    } catch (error) {
+      if (!controller.signal.aborted) tell(error instanceof SyntaxError ? 'Сервис ИИ недоступен. Проверьте подключение к серверу.' : error.message, true)
+    } finally {
+      if (!controller.signal.aborted) { request.current = null; setBusy('') }
+    }
+  }
+
+  async function saveTemplate() {
+    if (!setting.layout.includes('{текст}')) return tell('Добавь {текст} в шаблон.', true)
+    if (setting.tag.trim() && (!/^#[\p{L}\p{N}_]+$/u.test(setting.tag.trim()) || !setting.layout.includes('{тег}'))) {
+      return tell('Укажи один хештег с # и добавь {тег} в шаблон.', true)
+    }
+    setBusy('template')
+    try {
+      const row=await api('/organizations/'+draft.organization+'/template','PUT',{
+        platform:current,scope:templateScope,layout:setting.layout,tag:setting.tag,
+        revision:scoped.find(row=>row.platform===current && row.scope===templateScope)?.revision ?? 0
+      })
+      onTemplateSaved(row)
+      setTemplateDraft(null)
+      tell('Шаблон сохранён для учреждения.')
+    } catch(error) { tell(error.message,true) }
+    finally {setBusy('')}
+  }
+  const reusableImages=new Map()
+  for(const material of materials) {
+    if(material.organization===draft.organization && material.id!==post.id && material.image && material.imageAssetId)
+      reusableImages.set(material.imageAssetId,material)
+  }
+  async function reuseImage(id) {
+    const source=reusableImages.get(id)
+    if(!source) return
+    setUploading(true)
+    try {
+      const original=await api('/assets/'+id)
+      if(original.state!=='clean') throw new Error('Для повторного использования оригинал должен пройти проверку.')
+      setDraft(previous=>({...previous,image:source.image,imageAssetId:id}))
+      tell('Фото прикреплено из материала «'+source.title+'».')
+    } catch(error) { tell(error.message,true) }
+    finally { setUploading(false) }
+  }
+  async function upload(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setUploading(true)
+    try {
+      const image=await resizeImage(file)
+      const asset=await uploadOriginal(file,draft.organization)
+      setDraft(previous=>({...previous,image,imageAssetId:asset.id}))
+      tell('Оригинал сохранён в карантине учреждения.')
+    }
+    catch (error) { tell(error instanceof DOMException ? 'Не удалось открыть изображение.' : error.message, true) }
+    finally { setUploading(false) }
+  }
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!draft.title.trim() || !draft.platforms.length || busy || uploading) return
+    if (closing.current) return
+    closing.current = true
+    try { await persist(draft,false) } catch (error) { tell(error.message,true) } finally { closing.current=false }
+  }
+
+  return (
+    <dialog ref={dialog} className="editor post-editor" aria-labelledby="editor-title"
+      onCancel={(event) => { event.preventDefault(); closeEditor() }}>
+      <form onSubmit={submit}>
+        <header className="flex items-center justify-between gap-3">
+          <h2 id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h2>
+          <button type="button" className="icon-button" aria-label="Закрыть" onClick={closeEditor}><X size={19} /></button>
+        </header>
+        <div className="editor-layout">
+          <fieldset className="fields editor-fields" disabled={Boolean(busy)}>
+            <fieldset className="wide">
+              <legend>Площадки</legend>
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(platforms).filter(([key])=>workspace.channels.some(c=>c.org_id===draft.organization && c.platform===key)).map(([key, label]) => <label key={key} className="channel-choice">
+                  <input type="checkbox" checked={draft.platforms.includes(key)} onChange={() => togglePlatform(key)} />
+                  <span className={`platform ${key}`}>{label}</span>
+                </label>)}
+              </div>
+              {!draft.platforms.length && <small>Выбери хотя бы одну площадку</small>}
+            </fieldset>
+            {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
+            <label className="wide">Заголовок<input {...field('title')} autoFocus required maxLength={180} placeholder="Тема публикации" /></label>
+            <label>Рубрика<select value={draft.tag} onChange={event=>{const tag=event.target.value; setDraft(previous=>({...previous,tag,rubricSignature:orgRubrics.find(row=>row.name===tag)?.signature || ''}))}}><option value="">Выбрать рубрику</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}</select></label>
+            <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
+              <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
+            </select></label>
+            <label>Статус<select {...field('status')}>{Object.entries(statuses).filter(([key])=>['draft','review',draft.status].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+            <label className="wide">Учреждение<select value={draft.organization} onChange={event=>{
+              const organization=event.target.value
+              const allowed=workspace.channels.filter(channel=>channel.org_id===organization).map(channel=>channel.platform)
+              const selected=draft.platforms.filter(key=>allowed.includes(key))
+              const localRubric=workspace.rubrics.find(row=>row.org_id===organization && row.name===draft.tag)
+              const tag=localRubric?.name ?? (categories.includes(draft.tag)?draft.tag:'')
+              setDraft(previous=>({...previous,organization,platforms:selected,tag,rubricSignature:localRubric?.signature ?? ''}))
+              setTemplateScope('')
+              if(!selected.includes(current)){setCurrent(selected[0]);setEditing('base')}
+            }} disabled={uploading || Object.values(draft.channelFiles ?? {}).some(files=>files.length) || Boolean(draft.imageAssetId) || Boolean(storage.current.revision) || storage.current.pending > 0}>{workspace.organizations.map(o=>[o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+            <div className="wide text-edit">
+              <div className="text-edit-heading">
+                <label htmlFor="post-text">Текст поста</label>
+                <select aria-label="Редактируемая версия" value={editing} onChange={(event) => setEditing(event.target.value)}>
+                  <option value="base">Общий текст</option>{current && <option value="channel">Версия для {platforms[current]}</option>}
+                </select>
+              </div>
+              <div className="format-bar" aria-label="Форматирование">
+                <button type="button" className="icon-button" aria-label="Полужирный" onClick={() => format('**')}><Bold size={15} /></button>
+                <button type="button" className="icon-button" aria-label="Курсив" onClick={() => format('_')}><Italic size={15} /></button>
+                <button type="button" className="icon-button" aria-label="Добавить пункт списка" onClick={() => format('\n• ', '')}><List size={16} /></button>
+              </div>
+              <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Напиши текст или начни с заголовка и рубрики" />
+            </div>
+            {draft.sources?.length>0 && <fieldset className="wide"><legend>Источники для локального ИИ</legend>
+              <p>Выберите до восьми выдержек. Модель получит их текст и даты, а также заметку о расхождении, если она есть.</p>
+              {draft.sources.map(source=><label key={source.id} className="flex items-start gap-2">
+                <input type="checkbox" checked={aiSourceIds.includes(source.id)}
+                  disabled={Boolean(busy) || (evidence.length>=8 && !aiSourceIds.includes(source.id))}
+                  onChange={event=>{const checked=event.target.checked;setAiSourceIds(previous=>checked?[...previous,source.id]:previous.filter(id=>id!==source.id))}}/>
+                <span>{source.date} · {source.excerpt.slice(0,120)}</span>
+              </label>)}
+            </fieldset>}
+            {draft.aiReviews?.[targetVersion]?.org===draft.organization && (!review || review.target!==targetVersion || review.org!==draft.organization) &&
+              <button type="button" className="secondary" onClick={()=>setReview(draft.aiReviews[targetVersion])}>Открыть последнюю рецензию этой версии</button>}
+            {review && review.org===draft.organization && review.target===targetVersion && <section className="wide" aria-label="Рецензия ИИ">
+              <strong>Рецензия ИИ</strong>
+              {review.text!==text && <p>Текст изменился после рецензии.</p>}
+              {review.findings.length===0 && <p>Модель не предложила замечаний. Проверка фактов остаётся за редактором.</p>}
+              {review.findings.map((item,index)=><div className="my-2 rounded border p-2" key={index}>
+                <blockquote>{item.quote}</blockquote><p>{item.comment}</p>
+                {item.source && <SourceCitation item={review.evidence[item.source-1]}/>}
+              </div>)}
+              <button type="button" className="secondary" onClick={()=>setReview(null)}>Закрыть рецензию</button>
+            </section>}
+            {suggestion && <section className="wide" aria-label="Предложенная правка">
+              <strong>Исходный фрагмент</strong><p className="whitespace-pre-wrap">{suggestion.original.slice(suggestion.start,suggestion.end)}</p>
+              <strong>Вариант ИИ</strong><p className="whitespace-pre-wrap">{suggestion.replacement}</p>
+              {canApply ? <button className="secondary" type="button" onClick={()=>{
+                setText(text.slice(0,suggestion.start)+suggestion.replacement+text.slice(suggestion.end))
+                setSuggestion(null)
+              }}>Заменить выделенный фрагмент</button> : <p>Текст или версия изменились. Запросите новую правку.</p>}
+              <button className="secondary" type="button" onClick={()=>setSuggestion(null)}>Отбросить вариант</button>
+            </section>}
+            <DeferredAiRequests organization={draft.organization} queued={queuedAi}/>
+            <PublicAiPermission checked={externalOrg===draft.organization} blocked={externalBlocked} disabled={Boolean(busy)}
+              onChange={value=>setExternalOrg(value?draft.organization:null)}/>
+            <div className="wide assistant-actions">
+              <button className="secondary" type="button" disabled={!draft.title.trim() || !text.trim() || !current || Boolean(busy)} onClick={()=>assist('review')}>Получить рецензию</button>
+              <button className="secondary" type="button" disabled={!draft.title.trim() || !current || Boolean(busy)} onClick={()=>assist('revise')}>Улучшить выделенный фрагмент</button>
+              <button type="button" className="secondary" disabled={!draft.title.trim() || !draft.tag || !current} onClick={() => assist('generate')}><Sparkles size={15} />Сгенерировать</button>
+              <button type="button" className="secondary" disabled={!draft.title.trim() || !draft.body.trim() || !current} onClick={() => assist('adapt')}>Адаптировать</button>
+              <button type="button" className="secondary" disabled={!draft.title.trim() || !current} onClick={() => assist('hashtags')}>Предложить хештеги</button>
+              <button type="button" className="secondary" disabled={!draft.body.trim() || !current} onClick={() => {
+                update('versions', { ...makeVersions(draft.body), ...draft.versions })
+                tell('У каждой выбранной площадки есть своя версия. Готовые тексты сохранены.')
+              }}>Применить шаблоны</button>
+              {current && draft.versions[current] !== undefined && <button type="button" className="secondary" disabled={!draft.body.trim()} onClick={()=>{
+                if(!window.confirm('Заменить текст для '+platforms[current]+' версией по шаблону из общего текста?')) return
+                update('versions',{...draft.versions,[current]:makeVersions(draft.body)[current]})
+                tell('Версия для '+platforms[current]+' обновлена.')
+              }}>Пересобрать для {platforms[current]}</button>}
+            </div>
+            <MaterialFacts facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
+            {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>
+              <p>Исходная версия {post.transferSchedule.sourceRevision} · {post.transferSchedule.platforms.map(key=>platforms[key]??key).join(', ')}</p>
+              <p>{post.transferSchedule.releaseAt?'Размещение с '+new Date(post.transferSchedule.releaseAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК':
+                'Ожидается подтверждение исходной публикации. Интервал после неё — '+post.transferSchedule.intervalMinutes+' мин.'}</p>
+            </section>}
+            {post.archiveOrigin && <p className="wide">Архивная публикация от {post.archiveOrigin.date} · <a href={post.archiveOrigin.url} target="_blank" rel="noreferrer">Открыть оригинал</a></p>}
+            <MaterialSources key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
+              onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
+                fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)}/>
+            <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
+            <ImageReferences key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
+              onChange={items=>update('imageReferences',items)}/>
+            <div className="wide editor-media">
+              <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>
+              {reusableImages.size>0 && <label>Фото из материалов учреждения
+                <select value="" disabled={uploading} onChange={event=>reuseImage(event.target.value)}>
+                  <option value="">Выбрать материал</option>
+                  {Array.from(reusableImages,([id,material])=><option key={id} value={id}>{material.title}</option>)}
+                </select>
+              </label>}
+              {draft.image && <CoverExport key={draft.organization} org={draft.organization} admin={workspace.organizations.find(o=>o.id===draft.organization)?.role==='admin'} image={draft.image} title={draft.title}/>}
+              {draft.image && <button type="button" className="secondary" disabled={uploading} onClick={() => setDraft(previous=>({...previous,image:'',imageAssetId:null}))}>Убрать изображение</button>}
+              {draft.intakeAssetId && <div><strong>Вложение входящей темы</strong> <OriginalFile key={draft.intakeAssetId} id={draft.intakeAssetId} references={draft.imageReferences}/>
+                <IntakeRecognition key={draft.intakeAssetId} id={draft.intakeAssetId} onAppend={value=>setDraft(previous=>({...previous,body:[previous.body,value].filter(Boolean).join('\n\n')}))}/>
+              </div>}
+              {draft.imageAssetId && current && <PhotoVariant key={draft.imageAssetId+'/'+current} sourceId={draft.imageAssetId}
+                channel={current} files={draft.channelFiles?.[current] ?? []} onAttach={attachVariant} disabled={uploading || Boolean(busy)}/>}
+              {draft.imageAssetId && <OriginalFile key={draft.imageAssetId} id={draft.imageAssetId} references={draft.imageReferences}/>}
+            </div>
+            <label><input type="checkbox" checked={Boolean(draft.planningLocked)} disabled={['ready','published'].includes(post.status)}
+              onChange={event=>setDraft(previous=>({...previous,planningLocked:event.target.checked}))}/> Закрепить от автопланирования</label>
+            <label>Дата публикации<input {...field('date')} type="date" /><small>Без даты пост попадёт в банк идей</small></label>
+            {draft.seriesAssigneeLogin && <p className="wide">Ответственный за выпуск серии · {draft.seriesAssigneeLogin}</p>}
+            <details className="wide"><summary>Событие и редакционные сроки</summary>
+              <div className="fields">
+                <label>Дата события<input {...field('eventDate')} type="date"/></label>
+                <label>Срок подготовки<input {...field('preparationDue')} type="date"/></label>
+                <label>Срок согласования<input {...field('approvalDue')} type="date"/></label>
+              </div>
+            </details>
+            <label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
+          </fieldset>
+          <aside className="preview-pane" aria-label="Предпросмотр поста">
+            <div className="preview-heading"><h3>Предпросмотр</h3>
+              <button type="button" className="icon-button" aria-pressed={templatePanel} aria-label="Настроить шаблоны" onClick={() => setTemplatePanel(!templatePanel)}><Settings2 size={18} /></button>
+            </div>
+            <div className="preview-tabs" aria-label="Площадка предпросмотра">
+              {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={Boolean(busy)} onClick={() => { setCurrent(key) }}>{platforms[key]}</button>)}
+            </div>
+            {current && <ChannelFiles onAttachVariant={attachVariant} key={current} draft={draft} platform={current} upload={uploadOriginal}
+              uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
+              onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
+            {current && templatePanel && <fieldset className="template-fields" disabled={Boolean(busy)}>
+              <legend>Шаблон для {platforms[current]}</legend>
+              <label>Рубрика<select value={templateScope} onChange={(event) => { setTemplateScope(event.target.value) }}>
+                <option value="">Все рубрики</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}
+              </select></label>
+              <label>Обязательный тег<input value={setting.tag} onChange={(event) => setTemplateDraft({ ...setting, tag: event.target.value })} placeholder="#ООПТ" /></label>
+              <label>Оформление<textarea rows={5} value={setting.layout} onChange={(event) => setTemplateDraft({ ...setting, layout: event.target.value })} /></label>
+              <small>{'{заголовок}, {текст}, {тег}, {хештеги}, {подпись}'}. Для оформления можно использовать полужирный, курсив и переносы строк.</small>
+              <button type="button" className="secondary" disabled={workspace.organizations.find(org=>org.id===draft.organization)?.role!=='admin'} onClick={saveTemplate}>Сохранить шаблон</button>
+            </fieldset>}
+            {current ? <article className={`network-preview preview-${current}`}>
+              <div className="network-author"><span className={`platform ${current}`}>{platforms[current]}</span><span>{draft.organization === 'both' ? 'Пресс-служба' : workspace.organizations.find(org=>org.id===draft.organization)?.name}</span></div>
+              {showCommon && <img src={draft.image} alt="Изображение публикации" />}
+              {previewFiles.map(file=><PreviewAttachment key={file.id} file={file} common={file.id===draft.imageAssetId} platform={current}/>)}
+              <div className="network-copy">
+                {!composedPreview && draft.title.trim() && <strong>{draft.title}</strong>}
+                <div><FormattedText text={preview || 'Текст публикации появится здесь'} /></div>
+                {!composedPreview && draft.rubricSignature && <p>{draft.rubricSignature}</p>}
+                {!composedPreview && draft.hashtags && <div className="preview-hashtags">{draft.hashtags}</div>}
+              </div>
+            </article> : <p>Выбери площадку для предпросмотра.</p>}
+            {current && <button type="button" className="secondary" disabled={!copyText.trim()}
+              onClick={()=>copyForPublication(copyText,false)}>Скопировать текст для {platforms[current]}</button>}
+            {current && <button type="button" className="secondary" disabled={!copyText.trim()}
+              onClick={()=>copyForPublication(copyText,true)}>Скопировать с оформлением для {platforms[current]}</button>}
+            {current === 'telegram' && telegramMediaCount<=1 && telegramLength > 0 && <p className="length-note">
+              {telegramLength <= (telegramCaptionMode ? 1024 : 4096) ? 'Длина ОК для Telegram' : 'Текст длиннее ориентира для Telegram'} · {telegramLength} / {telegramCaptionMode ? '1024 для подписи' : '4096 для сообщения'} <a href={telegramCaptionMode?'https://core.telegram.org/bots/api#sending-files':'https://core.telegram.org/bots/api#sendmessage'} target="_blank" rel="noreferrer">по Bot API</a>
+            </p>}
+            {current==='telegram' && telegramMediaCount>1 && <details>
+              <summary>Подписи вложений Telegram · {telegramMediaCount}</summary>
+              {telegramMediaCount>10 && <p>В одну группу Telegram можно включить до 10 вложений.</p>}
+              <ol>{(draft.image && !draft.imageAssetId?[{name:'Общее изображение'},...telegramFiles]:telegramFiles).map((file,index)=>{
+                const caption=telegramCaption(index===0?publicationText(draft,'telegram'):'',file.caption)
+                const length=Array.from(plainText(caption)).length
+                return <li key={file.id ?? 'common'} className="my-2">
+                  <strong>{index+1}. {file.name || 'Общее изображение'}</strong>
+                  {caption && <p className="whitespace-pre-wrap"><FormattedText text={caption}/></p>}
+                  {caption && <button type="button" className="secondary" onClick={()=>copyForPublication(caption,false)}>
+                    Скопировать подпись {index+1}</button>}
+                  <small>{length} / 1024{length>1024?' · Сократите подпись':''}</small>
+                </li>
+              })}</ol>
+            </details>}
+            {post.id && <section className="mt-4 grid gap-2" aria-label="Согласование и размещение">
+              {(personalDraft || (canApprove && post.status==='review')) && post.sourceConflict?.trim() && <p className="whitespace-pre-wrap text-amber-800">
+                <strong>Редактор отметил расхождение в сохранённой версии</strong><br/>{post.sourceConflict}
+              </p>}
+              {(personalDraft || (canApprove && post.status==='review')) && <FactSummary material={post} title="Факты сохранённой версии"/>}
+              {personalDraft && <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy)}
+                onClick={()=>workflow({kind:'mark_ready'})}>Отметить готовым к размещению</button>}
+              {canApprove && post.status==='review' && <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy)} onClick={()=>workflow({kind:'approve'})}>Согласовать сохранённую версию</button>}
+              {canApprove && post.status==='review' && <details><summary>Вернуть на доработку</summary>
+                <AssignmentFields optional org={post.organization} assignee={assignee} due={due} onAssignee={setAssignee} onDue={setDue}/>
+                <label>Замечание редактору<textarea maxLength={2000} value={returnReason} onChange={event=>setReturnReason(event.target.value)}/></label>
+                <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy) || !returnReason.trim() || Boolean(assignee && !due)} onClick={()=>workflow({kind:'return',reason:returnReason,...(assignee?{assignment:{assignee,due}}:{})})}>Подтвердить возврат</button>
+              </details>}
+              {canApprove && ['ready','published'].includes(post.status) && workspace.channels.filter(channel=>channel.org_id===post.organization && post.platforms.includes(channel.platform)).map(channel=>
+                <button key={channel.id} type="button" className="secondary" disabled={dirty || uploading || Boolean(busy) || post.placed?.includes(channel.id)} onClick={()=>workflow({kind:'confirm',channel:channel.id})}>
+                  {post.placed?.includes(channel.id)?'Размещение подтверждено':'Подтвердить ручное размещение'} · {platforms[channel.platform]}
+                </button>)}
+              {canApprove && <PostDeliveries post={post} channels={workspace.channels} disabled={dirty || uploading || Boolean(busy)}/>}
+              {revisionTask && <RevisionTask key={revisionTask.revision} task={revisionTask} org={post.organization} canApprove={canApprove}/>}
+              <PlacementStatistics key={'statistics-'+post.id} post={post}/>
+              <PlacementEdits key={post.id} post={post} canApprove={canApprove}/>
+              <WorkflowHistory post={post}/>
+              {dirty && ['ready','review','published'].includes(post.status) && <small>Сохраните правки для проверки новой версии.</small>}
+            </section>}
+          </aside>
+        </div>
+        {needsLogin && <section className="fields" aria-label="Продление сессии">
+          <p className="wide">Сессия завершена. Войдите как {workspace.user.login}, чтобы сохранить открытый текст.</p>
+          <label>Пароль для продолжения<input type="password" ref={passwordInput} autoComplete="current-password"
+            onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();if(!busy)resumeSession()}}}/></label>
+          <button type="button" className="secondary" disabled={Boolean(busy)} onClick={resumeSession}>Продолжить сохранение</button>
+        </section>}
+        <div className="editor-feedback" role={feedback.error ? 'alert' : 'status'} data-error={feedback.error}>
+          {busy ? 'Выполняется операция…' : uploading ? 'Загружаю файл…' : feedback.message || saveState}
+        </div>
+        {conflict && <section className="fields" aria-label="Конфликт версий">
+          <p className="wide">В другой вкладке сохранена более свежая версия. Можно сохранить текущий текст отдельным черновиком.</p>
+          <button type="button" className="secondary" disabled={Boolean(busy) || !draft.title.trim() || !draft.platforms.length}
+            onClick={async () => {
+              setBusy('copy')
+              try {
+                await onSave({ ...draft, id:crypto.randomUUID(), revision:undefined, status:'draft', placed:[], date:'', time:'' })
+              } catch (error) { tell(error.message,true) } finally { setBusy('') }
+            }}>Сохранить отдельную копию</button>
+        </section>}
+        {discardPrompt && <section className="fields" aria-label="Несохранённые изменения">
+          <p className="wide">Текущие изменения не сохранены. Закрыть редактор?</p>
+          <button className="secondary" type="button" onClick={() => setDiscardPrompt(false)}>Продолжить правку</button>
+          <button className="delete" type="button" onClick={onClose}>Закрыть без сохранения</button>
+        </section>}
+        <footer>
+          {storage.current.revision && <button className="delete" type="button" disabled={Boolean(busy)} onClick={async () => {
+            if(!confirmDelete) return setConfirmDelete(true)
+            closing.current=true
+            setBusy('delete')
+            try { await storage.current.tail; await onDelete(storage.current.id,storage.current.revision) }
+            catch(error) { closing.current=false; setBusy(''); setConfirmDelete(false); setFeedback({error:true,message:error.message}) }
+          }}>
+            {confirmDelete ? 'Подтвердить удаление' : 'Удалить пост'}
+          </button>}
+          <div className="ml-auto flex gap-2">
+            <button className="secondary" type="button" onClick={closeEditor}>Закрыть редактор</button>
+            <button className="primary" type="submit" disabled={!draft.title.trim() || !current || Boolean(busy) || uploading || (post.id && !dirty)}>Сохранить</button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  )
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,566 @@
+import {ProcessWorkerControl} from './ProcessWorkerControl'
+
+import {ProcessBatches} from './ProcessBatches'
+import {AutonomousPlan} from './AutonomousPlan'
+import {ProcessBuilder} from './ProcessBuilder'
+import {FeedMonitor} from './FeedMonitor'
+import {DeliveryControl} from './Delivery'
+import { findStyleExamples } from './style-examples'
+import React, { useRef, useState } from 'react'
+import { categories } from './editor-data'
+import { platforms } from './calendar'
+import { api } from './Access'
+import { FreeAiProviders } from './FreeAiProviders'
+
+function SettingsForm({ organization, channel, onSaved }) {
+  const [message,setMessage]=useState('')
+  const [saving,setSaving]=useState(false)
+  async function submit(event) {
+    event.preventDefault()
+    const fields=Object.fromEntries(new FormData(event.currentTarget))
+    const entity=channel || organization
+    setSaving(true)
+    try {
+      const result=await api((channel?'/channels/':'/organizations/')+entity.id,'PATCH',{...fields,revision:entity.revision})
+      onSaved(channel?'channels':'organizations',result)
+      setMessage('Сохранено')
+    } catch(error) { setMessage(error.message) }
+    finally { setSaving(false) }
+  }
+  return <form className="fields" onSubmit={submit}>
+    <fieldset className="wide grid gap-2" disabled={organization.role!=='admin' || saving}>
+      {channel ? <>
+        <legend>{platforms[channel.platform]}</legend>
+        <label>Ссылка на канал<input name="url" type="url" defaultValue={channel.url || ''} placeholder="https://" /></label>
+        <label>Внешний идентификатор<input name="external_id" defaultValue={channel.external_id || ''} maxLength={180} /></label>
+      </> : <label>Название учреждения<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
+      {organization.role==='admin' && <button className="secondary" type="submit">{channel?'Сохранить канал':'Сохранить название'}</button>}
+    </fieldset>
+    <span role="status">{message}</span>
+  </form>
+}
+
+function Staff({organization}) {
+  const [members,setMembers]=useState(null)
+  const [message,setMessage]=useState('')
+  const [busy,setBusy]=useState(false)
+  const path='/organizations/'+organization.id+'/members'
+  async function refresh() {
+    try { setMembers(await api(path)); setMessage('') }
+    catch(error) { setMessage(error.message) }
+  }
+  async function change(member,role) {
+    if(role===null && !window.confirm('Отозвать доступ '+member.login+' к учреждению «'+organization.name+'»?')) return
+    setBusy(true)
+    try { await api(path+'/'+member.id,'PATCH',{previous:member.role,role}); await refresh() }
+    catch(error) { setMessage(error.message) }
+    finally { setBusy(false) }
+  }
+  return <><MemberForm organization={organization} onSaved={()=>members && refresh()}/>
+    <button className="secondary" onClick={refresh}>{members?'Обновить список сотрудников':'Показать сотрудников'}</button>
+    {members?.map(member=><div key={member.id} className="flex flex-wrap items-center gap-2 py-2">
+      <strong>{member.login}</strong>{member.role==='admin'?'Администратор':<>
+        <select aria-label={'Роль '+member.login} disabled={busy} value={member.role} onChange={event=>change(member,event.target.value)}>
+          <option value="editor">Редактор</option><option value="approver">Согласующий</option>
+        </select>
+        <button disabled={busy} onClick={()=>change(member,null)}>Отозвать доступ {member.login}</button>
+      </>}</div>)}
+    <span role="status">{message}</span></>
+}
+
+function MemberForm({organization,onSaved}) {
+  const [existing,setExisting]=useState(false)
+  const [message,setMessage]=useState('')
+  const [saving,setSaving]=useState(false)
+  async function submit(event) {
+    event.preventDefault()
+    const form=event.currentTarget
+    setSaving(true)
+    try {
+      const member=await api('/organizations/'+organization.id+'/members'+(existing?'/assign':''),'POST',Object.fromEntries(new FormData(form)))
+      form.reset()
+      onSaved()
+      setMessage((existing?'Предоставлен доступ пользователю ':'Создана учётная запись ')+member.login)
+    } catch(error) { setMessage(error.message) }
+    finally { setSaving(false) }
+  }
+  return <details><summary>Добавить сотрудника</summary>
+    <form className="fields" onSubmit={submit}><fieldset disabled={saving} className="wide grid gap-2">
+      <label>Учётная запись<select aria-label="Учётная запись" value={existing?'existing':'new'} onChange={event=>{setExisting(event.target.value==='existing');setMessage('')}}><option value="new">Новая</option><option value="existing">Существующая</option></select></label>
+      <label>Логин сотрудника<input name="login" required maxLength={120} autoComplete="off"/></label>
+      {!existing && <label>Пароль сотрудника<input type="password" name="password" required minLength={12} maxLength={256} autoComplete="new-password"/></label>}
+      <label>Роль<select aria-label="Роль" name="role"><option value="editor">Редактор</option><option value="approver">Согласующий</option></select></label>
+      <button className="secondary">{existing?'Предоставить доступ':'Создать учётную запись'}</button>
+    </fieldset><span role="status">{message}</span></form></details>
+}
+
+function RubricCatalog({org,rubrics,onSaved}) {
+  const [message,setMessage]=useState('')
+  const [copySignature,setCopySignature]=useState('')
+  const entries=rubrics.filter(row=>row.org_id===org.id)
+  async function submit(event) {
+    event.preventDefault()
+    const form=event.currentTarget
+    const input=Object.fromEntries(new FormData(form))
+    try {
+      if(categories.includes(input.name.trim())) throw new Error('Выберите отдельное название для копии')
+      const row=await api('/organizations/'+org.id+'/rubrics','POST',input)
+      onSaved('rubrics',row)
+      form.reset()
+      setCopySignature('')
+      setMessage('Рубрика добавлена')
+    } catch(error) {setMessage(error.message)}
+  }
+  return <details><summary>Каталог рубрик</summary>
+    {entries.map(row=><form key={row.id} className="fields" onSubmit={async event=>{
+      event.preventDefault()
+      const signature=new FormData(event.currentTarget).get('signature')
+      try {
+        const updated=await api('/rubrics/'+row.id,'PATCH',{signature,revision:row.revision})
+        onSaved('rubrics',updated)
+        setMessage('Подпись сохранена')
+      } catch(error) {setMessage(error.message)}
+    }}>
+      <label>Подпись · {row.name}<input key={row.revision} name="signature" maxLength={500} defaultValue={row.signature}/></label>
+      <button className="secondary">Сохранить подпись · {row.name}</button>
+    </form>)}
+    <form className="fields" onSubmit={submit}>
+      <label>Исходная рубрика<select name="source" aria-label="Исходная рубрика" onChange={event=>setCopySignature(entries.find(row=>row.name===event.target.value)?.signature ?? '')}>{[...categories,...entries.map(row=>row.name)].map(name=><option key={name}>{name}</option>)}</select></label>
+      <label>Название копии<input name="name" required maxLength={120}/></label>
+      <label>Подпись рубрики<input name="signature" maxLength={500} value={copySignature} onChange={event=>setCopySignature(event.target.value)}/></label>
+      <button className="secondary">Создать копию рубрики</button><span role="status">{message}</span>
+    </form></details>
+}
+
+function StyleProposals({org,source,original}) {
+  const [examples,setExamples]=useState(null)
+  const [rows,setRows]=useState(null)
+  const [text,setText]=useState('')
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const path='/organizations/'+org.id+'/archive/'+source+'/style'
+  async function run(action) {
+    setBusy(true)
+    try {
+      if(action) await action()
+      setRows(await api(path))
+      setError('')
+    } catch(problem) {setError(problem.message)}
+    finally {setBusy(false)}
+  }
+  return <details onToggle={event=>{if(event.currentTarget.open && rows===null) run()}}>
+    <summary>Предложения по стилю</summary>
+    <button className="secondary" type="button" onClick={()=>setExamples(findStyleExamples(original))}>Найти приёмы в тексте</button>
+    {examples?.length===0 && <p>Явных признаков вопроса, списка, призыва или строки хештегов не найдено. Можно предложить свой приём.</p>}
+    {examples?.map(example=><div className="my-2" key={example.rule}>
+      <strong>{example.rule}</strong><blockquote className="whitespace-pre-wrap border-l-2 pl-2">{example.quote}</blockquote>
+      <button className="secondary" type="button" disabled={busy || Boolean(text.trim())} onClick={()=>setText(example.rule)}>Взять за основу</button>
+    </div>)}
+    <form onSubmit={event=>{event.preventDefault();run(async()=>{await api(path,'POST',{text});setText('')})}}>
+      <label>Какой приём стоит повторить?<textarea value={text} maxLength={1000} required disabled={busy}
+        onChange={event=>setText(event.target.value)} /></label>
+      <button className="secondary" disabled={busy || !text.trim()}>Предложить правило</button>
+    </form>
+    {rows?.map(row=><div key={row.id}><p>{row.rule_text}</p>
+      {row.decision ? <small>{row.decision==='approved'?'Принято · версия '+row.rule_revision:'Отклонено'}</small>
+        : org.role==='admin' ? ['approved','rejected'].map(decision=><button key={decision} className="secondary" disabled={busy}
+          onClick={()=>run(()=>api(path+'/'+row.id,'POST',{decision}))}>{decision==='approved'?'Принять правило':'Отклонить'}</button>)
+        : <small>Ожидает решения</small>}
+    </div>)}
+    <span role="status">{error}</span>
+  </details>
+}
+
+function ChannelStyleProfile({org,channels}) {
+  const [profile,setProfile]=useState(null)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  async function analyze(event) {
+    event.preventDefault()
+    const channel=new FormData(event.currentTarget).get('channel')
+    setBusy(true);setError('');setProfile(null)
+    try {setProfile(await api('/organizations/'+org.id+'/archive-profile/'+encodeURIComponent(channel)))}
+    catch(problem) {setError(problem.message)}
+    finally {setBusy(false)}
+  }
+  return <details><summary>Профиль стиля канала</summary>
+    <form onSubmit={analyze}><label>Канал для анализа<select name="channel" disabled={busy} onChange={()=>{setProfile(null);setError('')}}>
+      {channels.filter(channel=>channel.org_id===org.id).map(channel=><option key={channel.id} value={channel.id}>{platforms[channel.platform]}</option>)}
+    </select></label>
+    <button className="secondary" disabled={busy}>{busy?'Анализ…':'Проанализировать последние 100 публикаций'}</button></form>
+    {error && <p role="alert">{error}</p>}
+    {profile && <div><p>Публикаций в выборке: {profile.sample}.</p>
+      {profile.sample>0 && !profile.groups.length && <p>В этой выборке распознаваемые приёмы не встретились.</p>}
+      {profile.groups.map(group=><details key={group.rule}><summary>{group.rule} · {group.count} из {profile.sample}</summary>
+        {group.examples.map(item=><blockquote key={item.externalId} className="my-2 whitespace-pre-wrap border-l-2 pl-2">
+          {item.quote} <a href={item.url} target="_blank" rel="noreferrer">Публикация {item.externalId}</a>
+        </blockquote>)}</details>)}
+    </div>}
+  </details>
+}
+
+function ArchiveReuse({org,row,onReuse}){
+  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false)
+  async function submit(event){
+    event.preventDefault()
+    const input=Object.fromEntries(new FormData(event.currentTarget))
+    setBusy(true)
+    try{
+      const result=await api('/organizations/'+org.id+'/archive/'+row.id+'/reuse','POST',input)
+      await onReuse(result.id)
+      setMessage(result.created?'Черновик добавлен в календарь':'Материал на эту дату уже создавался')
+    }catch(error){setMessage(error.message)}
+    finally{setBusy(false)}
+  }
+  return <details><summary>Переработать для новой публикации</summary>
+    <form className="fields" onSubmit={submit}><label>Заголовок нового материала<input name="title" defaultValue={row.original_text.split('\n')[0].slice(0,180)} required maxLength={180}/></label>
+      <label>Новая дата публикации<input type="date" name="date" required/></label>
+      <button className="secondary" disabled={busy}>Создать черновик из архива</button></form>
+    <p role="status">{message}</p></details>
+}
+
+function PublicationArchive({org,channels,onReuse}) {
+  const [rows,setRows]=useState(null)
+  const [message,setMessage]=useState('')
+  const [busy,setBusy]=useState(false)
+  const path='/organizations/'+org.id+'/archive'
+  const [query,setQuery]=useState('')
+  const [applied,setApplied]=useState('')
+  const [more,setMore]=useState(false)
+  const [loading,setLoading]=useState(false)
+  const sequence=useRef(0)
+  const [month,setMonth]=useState('')
+  async function load(term=applied,append=false,season=month) {
+    const current=++sequence.current
+    const params=new URLSearchParams({q:term})
+    if(season) params.set('month',season)
+    if(append) params.set('after',rows[rows.length-1].id)
+    setLoading(true)
+    try {
+      const page=await api(path+'?'+params)
+      if(current!==sequence.current) return
+      setRows(previous=>append?[...previous,...page]:page)
+      setApplied(term)
+      setMonth(season)
+      setMore(page.length===50)
+    } catch(error) {if(current===sequence.current) setMessage(error.message)}
+    finally {if(current===sequence.current) setLoading(false)}
+  }
+  async function submit(event) {
+    event.preventDefault()
+    const form=event.currentTarget
+    const input=Object.fromEntries(new FormData(form))
+    setBusy(true)
+    try {
+      input.publishedAt=new Date(input.publishedAt+':00+03:00').toISOString()
+      const result=await api(path,'POST',input)
+      if(result.added) form.reset()
+      setMessage(result.added?'Публикация добавлена в архив':'Этот материал уже есть в архиве канала')
+      await load()
+    } catch(error) {setMessage(error.message)}
+    finally {setBusy(false)}
+  }
+  async function importFile(event) {
+    event.preventDefault()
+    const form=event.currentTarget
+    const fields=new FormData(form)
+    const file=fields.get('archive')
+    setBusy(true)
+    try {
+      if(file.size>30*1024*1024) throw new Error('Файл должен быть не больше 30 МБ')
+      const items=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
+      if(!Array.isArray(items) || !items.length || items.length>10000) throw new Error('В файле должен быть массив от 1 до 10 000 публикаций.')
+      const result=await api(path+'/import','POST',{channel:fields.get('channel'),items})
+      form.elements.namedItem('archive').value=''
+      setMessage('Добавлено: '+result.added+'. Уже в архиве: '+result.duplicates+'.')
+      await load()
+    } catch(error) {setMessage(error instanceof SyntaxError?'Не удалось прочитать JSON-файл':error.message)}
+    finally {setBusy(false)}
+  }
+  return <details onToggle={event=>{if(event.currentTarget.open && rows===null) load()}}>
+    <summary>Архив публикаций</summary>
+    <ChannelStyleProfile org={org} channels={channels}/>
+    {['editor','approver','admin'].includes(org.role) && <>
+    <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
+      <label>Канал архива<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
+      <label>Идентификатор публикации<input name="externalId" required maxLength={250}/></label>
+      <label>Ссылка на публикацию<input name="url" type="url" required maxLength={2048}/></label>
+      <label>Дата публикации по Москве<input name="publishedAt" type="datetime-local" required/></label>
+      <label>Исходный текст<textarea name="text" required rows={4} maxLength={50000}/></label>
+      <button className="secondary">Добавить в архив</button>
+    </fieldset></form>
+    <details><summary>Импортировать архив из файла</summary>
+      <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
+      <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
+      <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
+        <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
+        <label>Файл архива<input type="file" name="archive" accept=".json,application/json" required/></label>
+        <button className="secondary">Импортировать публикации</button>
+      </fieldset></form>
+    </details>
+    </>}
+    <p role="status">{message}</p>
+    <form className="fields" onSubmit={event=>{event.preventDefault();load(query.trim())}}>
+      <label>Месяц исходной публикации<select value={month} onChange={event=>load(applied,false,event.target.value)}>
+        <option value="">Любой месяц</option>{Array.from({length:12},(_,i)=><option key={i} value={i+1}>
+          {new Intl.DateTimeFormat('ru',{month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(2000,i,1)))}</option>)}</select></label>
+      <label>Найти в архиве<input type="search" value={query} maxLength={250} placeholder="Фраза, ссылка или идентификатор"
+        onChange={event=>setQuery(event.target.value)} /></label>
+      <button className="secondary" disabled={loading}>Найти</button>
+      {applied && <button className="secondary" type="button" onClick={()=>{setQuery('');load('')}}>Сбросить поиск</button>}
+    </form>
+    {rows?.length===0 && <p>{applied||month?'Совпадений в архиве нет.':'Архив учреждения пока пуст.'}</p>}
+    {rows?.map(row=><details key={row.id}><summary>{platforms[row.platform]} · {new Date(row.published_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {row.external_id}</summary>
+      <p className="whitespace-pre-wrap">{row.original_text}</p><a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>
+      {['editor','approver','admin'].includes(org.role) && <ArchiveReuse org={org} row={row} onReuse={onReuse}/>}
+      <StyleProposals org={org} source={row.id} original={row.original_text}/>
+    </details>)}
+    {more && <button className="secondary" disabled={loading} onClick={()=>load(applied,true)}>Показать более ранние публикации</button>}
+  </details>
+}
+
+function ModelRoutes({org}) {
+  const [rows,setRows]=useState(null)
+  const [message,setMessage]=useState('')
+  const path='/organizations/'+org.id+'/model-routes'
+  async function load() {
+    try {setRows(await api(path))} catch(error){setMessage(error.message)}
+  }
+  async function save(event,action) {
+    event.preventDefault()
+    const fields=new FormData(event.currentTarget)
+    const model=fields.get('model'), fallback=fields.get('fallback') ?? ''
+    try {
+      const row=await api(path,'PUT',{action,model,fallback,revision:rows.find(item=>item.action===action)?.revision ?? 0})
+      setRows(previous=>[...previous.filter(item=>item.action!==action),row])
+      setMessage('Сохранено')
+    } catch(error){setMessage(error.message)}
+  }
+  return <details onToggle={e=>{if(e.currentTarget.open && !rows) load()}}><summary>Локальные модели по операциям</summary>
+    {rows && Object.entries({'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',generate:'Генерация',adapt:'Адаптация',hashtags:'Хештеги',revise:'Правка фрагмента',review:'Рецензия'}).map(([action,label])=>
+      <form className="fields" key={action} onSubmit={event=>save(event,action)}>
+        <label>{label}<input name="model" defaultValue={rows.find(item=>item.action===action)?.model || ''} maxLength={200} placeholder="Модель сервера по умолчанию"/></label>
+        {action!=='review' && <label>Резервная локальная модель<input name="fallback" defaultValue={rows.find(item=>item.action===action)?.fallback || ''} maxLength={200} placeholder="Резерв сервера по умолчанию"/></label>}
+        <button className="secondary">Сохранить</button>
+      </form>)}
+    <p role="status">{message}</p></details>
+}
+
+function AiRules({org}) {
+  const [revision,setRevision]=useState(null)
+  const [text,setText]=useState('')
+  const [message,setMessage]=useState('')
+  const [busy,setBusy]=useState(false)
+  const path='/organizations/'+org.id+'/ai-rules'
+  const [history,setHistory]=useState(null)
+  const [more,setMore]=useState(false)
+  const [selected,setSelected]=useState(null)
+  async function loadHistory(append=false) {
+    setBusy(true)
+    try {
+      const cursor=append?'?before='+history[history.length-1].revision:''
+      const rows=await api(path+'/history'+cursor)
+      setHistory(append?[...history,...rows]:rows)
+      setMore(rows.length===20)
+    } catch(error) {setMessage(error.message)}
+    finally {setBusy(false)}
+  }
+  async function edit(save) {
+    setBusy(true)
+    try {
+      const row=save ? await api(path,'PUT',{revision,text}) : await api(path)
+      setRevision(row.revision)
+      setText(row.rule_text)
+      setHistory(null);setSelected(null);setMore(false)
+      setMessage(save?'Правила утверждены':'')
+    } catch(error) {setMessage(error.message)}
+    finally {setBusy(false)}
+  }
+  return <details onToggle={event=>{if(event.currentTarget.open && revision===null && !busy) edit(false)}}>
+    <summary>Редакционные правила ИИ</summary>
+    <label className="block">Правила учреждения<textarea className="block w-full" rows={4} maxLength={4000}
+      disabled={busy || revision===null} value={text} onChange={event=>setText(event.target.value)} /></label>
+    <button className="secondary" disabled={busy || revision===null} onClick={()=>edit(true)}>Утвердить правила</button>
+    <button className="secondary" disabled={busy} onClick={()=>edit(false)}>Загрузить текущую версию</button>
+    <button className="secondary" disabled={busy} onClick={()=>loadHistory()}>История правил</button>
+    {history && <div>
+      {history.length===0 ? <p>Утверждённых версий пока нет.</p> : <label>Утверждённая версия
+        <select value={selected?.revision ?? ''} disabled={busy} onChange={event=>setSelected(history.find(row=>row.revision===Number(event.target.value)) ?? null)}>
+          <option value="">Выберите версию</option>
+          {history.map(row=><option key={row.revision} value={row.revision}>v{row.revision} · {row.login} · {new Date(row.approved_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</option>)}
+        </select></label>}
+      {more && <button className="secondary" disabled={busy} onClick={()=>loadHistory(true)}>Более ранние версии</button>}
+      {selected && <div><p className="whitespace-pre-wrap">{selected.rule_text || 'Правила пусты'}</p>
+        <button className="secondary" disabled={busy} onClick={()=>{
+          setText(selected.rule_text)
+          setMessage('Текст версии '+selected.revision+' перенесён в редактор. Для применения утвердите правила.')
+        }}>Использовать эту редакцию</button></div>}
+    </div>}
+    <p role="status">{message} {revision>0 && 'Версия '+revision}</p>
+  </details>
+}
+
+function AiHistory({org}) {
+  const [budget,setBudget]=useState(null)
+  const [entries,setEntries]=useState(null)
+  const [error,setError]=useState('')
+  const [loading,setLoading]=useState(false)
+  const actions={'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',review:'Независимая рецензия',revise:'Правка фрагмента',generate:'Генерация текста',adapt:'Адаптация',hashtags:'Подбор хештегов'}
+  async function load() {
+    setLoading(true)
+    try {
+      const prefix='/organizations/'+org.id
+      const [history,summary]=await Promise.all([api(prefix+'/ai-operations'),api(prefix+'/ai-budget')])
+      setEntries(history)
+      setBudget(summary)
+      setError('')
+    }
+    catch(problem) {setEntries(null);setBudget(null);setError(problem.message)}
+    finally {setLoading(false)}
+  }
+  return <details onToggle={event=>{if(event.currentTarget.open) load()}}>
+    <summary>Журнал ИИ</summary>
+    {budget && <section aria-label="Бюджет ИИ за текущий месяц" className="my-3">
+      <h3>Токены за текущий месяц</h3>
+      <form className="fields" key={budget.revision} onSubmit={async event=>{
+        event.preventDefault()
+        const value=new FormData(event.currentTarget).get('limit')
+        setLoading(true)
+        try {
+          await api('/organizations/'+org.id+'/ai-budget','PUT',{limit:value===''?null:Number(value),revision:budget.revision})
+          await load()
+        } catch(problem) {setError(problem.message);setLoading(false)}
+      }}>
+        <label>Месячный лимит учреждения<input type="number" min="0" max="9007199254740991" step="1" name="limit" defaultValue={budget.override ?? ''} placeholder="Использовать настройку сервера"/></label>
+        <button className="secondary" disabled={loading}>Сохранить лимит</button>
+      </form>
+      <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        {[['Лимит',budget.limit],['Подтверждённый расход',budget.spent],['В резерве',budget.reserved],['Доступно',budget.available]].map(([label,value])=>
+          <div key={label}><dt>{label}</dt><dd className="font-semibold">{value===null?'Без лимита':value.toLocaleString('ru-RU')}</dd></div>)}
+      </dl>
+    </section>}
+    <button type="button" className="secondary" disabled={loading} onClick={load}>Обновить журнал</button>
+    <p role="status">{error || (loading?'Загрузка…':entries?.length===0?'Обращений пока нет':'')}</p>
+    <ul className="max-h-72 overflow-auto">{entries?.map(row=><li key={row.id} className="py-2">
+      <strong>{actions[row.action]}</strong> · {new Date(row.started_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК
+      <div>{row.response_status===200?'Готово':row.response_status===503?'Модель недоступна':row.finished_at?'Ошибка':'Результат ожидается'}
+        {row.rules_revision && ' · Правила v'+row.rules_revision}{row.model && ' · '+row.model} · {row.tokens==null?'Расход неизвестен':row.tokens+' токенов'}</div>
+    </li>)}</ul>
+  </details>
+}
+
+function AddChannel({org,channels,onSaved}) {
+  const [message,setMessage]=useState('')
+  const [busy,setBusy]=useState(false)
+  const options=Object.keys(platforms).filter(platform=>!channels.some(channel=>channel.org_id===org.id && channel.platform===platform))
+  if(!options.length) return null
+  async function submit(event) {
+    event.preventDefault()
+    const platform=new FormData(event.currentTarget).get('platform')
+    setBusy(true)
+    try {
+      const result=await api('/organizations/'+org.id+'/channels','POST',{platform})
+      onSaved('channels',result)
+      setMessage('Добавлена площадка '+platforms[platform])
+    } catch(error) {setMessage(error.message)}
+    finally {setBusy(false)}
+  }
+  return <form onSubmit={submit} className="fields">
+    <label>Дополнительная площадка<select name="platform" aria-label="Дополнительная площадка">{options.map(key=><option value={key} key={key}>{platforms[key]}</option>)}</select></label>
+    <button className="secondary" disabled={busy}>Добавить площадку</button><span role="status">{message}</span>
+  </form>
+}
+
+function ChannelSetup({workspace,selected,onSaved}) {
+  const [open,setOpen]=useState(false)
+  const steps=workspace.organizations
+    .filter(org=>org.role==='admin' && (selected==='all' || org.id===selected))
+    .flatMap(org=>['vk','telegram','max'].map(platform=>({
+      org,channel:workspace.channels.find(item=>item.org_id===org.id && item.platform===platform)
+    }))).filter(step=>step.channel)
+  if(!steps.length) return null
+  const remaining=steps.filter(step=>step.channel.revision===1)
+  const completed=steps.length-remaining.length
+  const next=remaining[0]
+  return <section className="analysis-panel" aria-label="Первичная настройка каналов">
+    <h2>Первичная настройка каналов</h2>
+    <p role="status">Настроено каналов {completed} из {steps.length}</p>
+    {next && <button className="secondary" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      {open?'Свернуть мастер':completed?'Продолжить настройку':'Начать настройку'}
+    </button>}
+    {open && next && <div>
+      <h3>Шаг {completed+1} из {steps.length} · {next.org.name} · {platforms[next.channel.platform]}</h3>
+      <p>Для ручного размещения ссылку и идентификатор можно оставить пустыми.</p>
+      <SettingsForm key={next.channel.id} organization={next.org} channel={next.channel} onSaved={onSaved}/>
+    </div>}
+  </section>
+}
+
+function AddOrganization({onCreated}){
+  const [id,setId]=useState(()=>crypto.randomUUID())
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  async function submit(event){
+    event.preventDefault()
+    const form=event.currentTarget,fields=new FormData(form)
+    const chosen=fields.getAll('platform')
+    if(!chosen.length){setError('Выберите хотя бы одну площадку.');return}
+    setBusy(true);setError('')
+    try{
+      const data=await api('/organizations','POST',{id,name:fields.get('name'),platforms:chosen})
+      form.reset();setId(crypto.randomUUID());form.closest('details').open=false
+      onCreated(data)
+    }catch(failure){setError(failure.message)}finally{setBusy(false)}
+  }
+  return <details className="analysis-panel"><summary>Добавить организацию</summary>
+    <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
+      <label>Название новой организации<input name="name" required maxLength={180}/></label>
+      <fieldset><legend>Площадки организации</legend>{Object.entries(platforms).map(([key,name])=>
+        <label className="channel-choice" key={key}><input name="platform" type="checkbox" value={key}
+          defaultChecked={['vk','telegram','max'].includes(key)}/>{name}</label>)}</fieldset>
+      {error && <p role="alert">{error}</p>}
+      <button className="primary">Создать организацию</button>
+    </fieldset></form></details>
+}
+
+export default function OrganizationSettings({ workspace, selected, onSaved,onReuse,onCreated }) {
+  return <main className="shell page">
+    <div className="page-heading"><h1>Организации и каналы</h1><p>Ручное размещение. Подключения API настраиваются отдельно.</p></div>
+    {workspace.organizations.some(org=>org.role==='admin') && <AddOrganization onCreated={onCreated}/>}
+    <div data-workspace-target="delivery"><DeliveryControl/></div>
+    <ProcessWorkerControl/>
+    <ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/>
+    {workspace.organizations.filter(org=>selected==='all'||org.id===selected).map(org=>
+      <section className="analysis-panel mt-4" key={org.id} aria-label={org.name}>
+        <h2>{org.name}</h2><SettingsForm organization={org} onSaved={onSaved}/>
+        <div className="grid gap-2 md:grid-cols-3">{workspace.channels.filter(channel=>channel.org_id===org.id).map(channel=>
+          <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
+        <PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/>
+        <div data-workspace-target="processes"><ProcessBuilder organization={org}/></div>
+        <div data-workspace-target="batches"><ProcessBatches organization={org} onDraft={onReuse}/></div>
+        <div data-workspace-target="planning"><AutonomousPlan organization={org} onChanged={()=>onReuse()}/></div>
+        <div data-workspace-target="monitoring"><FeedMonitor organization={org} onAccepted={onReuse}/></div>
+        {org.role==='admin' && <div data-workspace-target="ai"><FreeAiProviders organization={org}/><ModelRoutes org={org}/></div>}
+        {org.role==='admin' && <AiRules org={org}/>}
+        {org.role==='admin' && <AiHistory org={org}/>}
+        {org.role==='admin' && <div data-workspace-target="rubrics"><RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/></div>}
+        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/></div>}
+        {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
+      </section>)}
+  </main>
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

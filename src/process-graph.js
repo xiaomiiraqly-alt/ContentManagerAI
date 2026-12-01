@@ -1,0 +1,127 @@
+const maxResult=30000
+const maxSteps=64
+const kinds=new Set(['input','template','approval','model'])
+const scheduled=new Set(['queued','running','deferred'])
+const statuses=new Set(['pending','waiting','done','skipped','failed',...scheduled])
+const final=new Set(['done','failed','skipped'])
+const reserved=new Set([...Object.getOwnPropertyNames(Object.prototype),'prototype','input'])
+const token=/{{\s*([A-Za-z][A-Za-z0-9_-]{0,63})\s*}}/g
+
+function record(value){
+  if(!value||typeof value!=='object')return false
+  const proto=Object.getPrototypeOf(value)
+  return (proto===null||proto===Object.prototype) && !Object.keys(value).some(key=>['constructor','prototype','__proto__'].includes(key))
+}
+
+function shortText(value,limit){
+  return typeof value==='string' && value.trim().length>0 && value.length<=limit
+}
+
+function orderedSteps(steps){
+  const remaining=new Map(steps.map(step=>[step.id,step]))
+  const ordered=[]
+  while(remaining.size){
+    const previous=remaining.size
+    for(const [id,step] of remaining){
+      if(step.needs.some(dep=>remaining.has(dep)))continue
+      ordered.push(step)
+      remaining.delete(id)
+    }
+    if(previous===remaining.size)return null
+  }
+  return ordered
+}
+
+export function validateProcess(blueprint){
+  if(!record(blueprint)||!shortText(blueprint.name,180))return 'Введите название процесса длиной до 180 символов'
+  const {steps}=blueprint
+  if(!Array.isArray(steps)||!steps.length||steps.length>maxSteps)return 'В процессе должно быть от 1 до 64 шагов'
+  const ids=new Set()
+  for(const step of steps){
+    if(!record(step)||typeof step.id!=='string'||!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(step.id)||reserved.has(step.id))
+      return 'У шага недопустимый идентификатор'
+    if(ids.has(step.id))return 'Идентификатор шага повторяется: '+step.id
+    ids.add(step.id)
+  }
+  for(const step of steps){
+    if(!shortText(step.label,180)||!kinds.has(step.kind))return 'Проверьте название и тип шага '+step.id
+    if(!Array.isArray(step.needs)||step.needs.length>=maxSteps||step.needs.some(dep=>!ids.has(dep)||dep===step.id)||new Set(step.needs).size!==step.needs.length)
+      return 'Проверьте список зависимостей шага '+step.id
+    if(typeof step.template!=='string'||step.template.length>8000)return 'Шаблон шага '+step.id+' должен быть строкой до 8000 символов'
+    if(step.kind==='model'){
+      if(!shortText(step.promptVersion,120))return 'Укажите версию промпта шага '+step.id
+      if(!step.template.trim())return 'Введите промпт модельного шага '+step.id
+      if(step.model!==undefined&&(typeof step.model!=='string'||step.model.length>200))
+        return 'Имя модели шага '+step.id+' должно быть строкой до 200 символов'
+    }
+    if(step.condition!==undefined){
+      const condition=step.condition
+      if(!record(condition)||!step.needs.includes(condition.step)||typeof condition.equals!=='string'||condition.equals.length>maxResult)
+        return 'Условие должно сравнивать результат зависимости шага '+step.id+' со строкой'
+    }
+    if(/{{|}}/.test(step.template.replace(token,'')))return 'Некорректная подстановка в шаге '+step.id
+    for(const [,key] of step.template.matchAll(token)){
+      if(key!=='input'&&!step.needs.includes(key))return 'Подстановка '+key+' отсутствует среди зависимостей шага '+step.id
+    }
+  }
+  return orderedSteps(steps)?null:'Шаги образуют цикл зависимостей'
+}
+
+function render(template,input,state){
+  const parts=[]
+  let length=0,last=0
+  for(const match of template.matchAll(token)){
+    const value=match[1]==='input'?input:state[match[1]].result
+    const literal=template.slice(last,match.index)
+    length+=literal.length+value.length
+    if(length>maxResult)throw new RangeError('Результат шага превышает 30000 символов')
+    parts.push(literal,value)
+    last=match.index+match[0].length
+  }
+  if(length+template.length-last>maxResult)throw new RangeError('Результат шага превышает 30000 символов')
+  parts.push(template.slice(last))
+  return parts.join('')
+}
+
+export function advanceProcess(blueprint,state,input){
+  const error=validateProcess(blueprint)
+  if(error)throw new TypeError(error)
+  if(typeof input!=='string'||input.length>maxResult)throw new TypeError('Вход процесса должен быть строкой до 30000 символов')
+  if(!record(state))throw new TypeError('Некорректное состояние процесса')
+  const next={}
+  for(const step of orderedSteps(blueprint.steps)){
+    const current=Object.hasOwn(state,step.id)?state[step.id]:{status:'pending'}
+    if(!record(current)||!statuses.has(current.status)||(current.status==='done'&&typeof current.result!=='string')||
+      (current.result!==undefined&&(typeof current.result!=='string'||current.result.length>maxResult))||
+      (current.error!==undefined&&(typeof current.error!=='string'||current.error.length>maxResult))||
+      (current.status==='waiting'&&step.kind!=='approval')||(scheduled.has(current.status)&&step.kind!=='model'))throw new TypeError('Некорректное состояние шага '+step.id)
+    next[step.id]={...current}
+    if(final.has(current.status)||scheduled.has(current.status))continue
+    const dependencies=step.needs.map(id=>next[id].status)
+    if(dependencies.includes('skipped')){
+      next[step.id]={status:'skipped'}
+      continue
+    }
+    if(!dependencies.every(status=>status==='done'))continue
+    if(step.condition && next[step.condition.step].result!==step.condition.equals){
+      next[step.id]={status:'skipped'}
+      continue
+    }
+    if(step.kind==='input'){
+      next[step.id]={status:'done',result:input}
+      continue
+    }
+    try{
+      const result=render(step.template,input,next)
+      if(step.kind==='model'){
+        next[step.id]={status:'queued',prompt:result,promptVersion:step.promptVersion,model:step.model||''}
+      }else{
+        next[step.id]={status:step.kind==='approval'?'waiting':'done',result}
+      }
+    }catch(cause){
+      if(!(cause instanceof RangeError))throw cause
+      next[step.id]={status:'failed',error:cause.message}
+    }
+  }
+  return next
+}

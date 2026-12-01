@@ -1,0 +1,412 @@
+[
+  {
+    "route": "#setup",
+    "w": 390,
+    "title": "Пресс-служба",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#login",
+    "w": 390,
+    "title": "Пресс-служба",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#access",
+    "w": 390,
+    "title": "Нет доступа к учреждениям",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#editor",
+    "w": 390,
+    "title": "Новый пост",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#overview",
+    "w": 390,
+    "title": "Рабочий обзор",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#calendar",
+    "w": 390,
+    "title": "Контент-план",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#search/publication",
+    "w": 390,
+    "title": "Общий поиск",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#calendar/bank",
+    "w": 390,
+    "title": "Контент-план",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#analytics",
+    "w": 390,
+    "title": "Аналитика",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#analytics/reports",
+    "w": 390,
+    "title": "Аналитика",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#templates",
+    "w": 390,
+    "title": "Шаблоны публикаций",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#overview/events",
+    "w": 390,
+    "title": "Рабочий обзор",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#calendar/ecology",
+    "w": 390,
+    "title": "Контент-план",
+    "width": 390,
+    "detail": "Экологический календарь",
+    "errors": []
+  },
+  {
+    "route": "#settings/monitoring",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#search/media",
+    "w": 390,
+    "title": "Общий поиск",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#search/document",
+    "w": 390,
+    "title": "Общий поиск",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#settings",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#settings/rubrics",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "detail": "Каталог рубрик",
+    "errors": []
+  },
+  {
+    "route": "#calendar/matrix",
+    "w": 390,
+    "title": "Контент-план",
+    "width": 390,
+    "detail": "Контент-матрица",
+    "errors": []
+  },
+  {
+    "route": "#calendar/series",
+    "w": 390,
+    "title": "Контент-план",
+    "width": 390,
+    "detail": "Регулярные серии",
+    "errors": []
+  },
+  {
+    "route": "#settings/processes",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "detail": "Производственные сценарии",
+    "errors": []
+  },
+  {
+    "route": "#settings/batches",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "detail": "Пакетная обработка материалов",
+    "errors": []
+  },
+  {
+    "route": "#settings/planning",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "detail": "Автономное планирование календаря",
+    "errors": []
+  },
+  {
+    "route": "#settings/staff",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "detail": "Добавить сотрудника",
+    "errors": []
+  },
+  {
+    "route": "#settings/ai",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "detail": "Поставщики ИИ и бесплатные квоты",
+    "errors": []
+  },
+  {
+    "route": "#settings/delivery",
+    "w": 390,
+    "title": "Организации и каналы",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#overview/overdue",
+    "w": 390,
+    "title": "Рабочий обзор",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#overview/review",
+    "w": 390,
+    "title": "Рабочий обзор",
+    "width": 390,
+    "errors": []
+  },
+  {
+    "route": "#setup",
+    "w": 1440,
+    "title": "Пресс-служба",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#login",
+    "w": 1440,
+    "title": "Пресс-служба",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#access",
+    "w": 1440,
+    "title": "Нет доступа к учреждениям",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#editor",
+    "w": 1440,
+    "title": "Новый пост",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#overview",
+    "w": 1440,
+    "title": "Рабочий обзор",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#calendar",
+    "w": 1440,
+    "title": "Контент-план",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#search/publication",
+    "w": 1440,
+    "title": "Общий поиск",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#calendar/bank",
+    "w": 1440,
+    "title": "Контент-план",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#analytics",
+    "w": 1440,
+    "title": "Аналитика",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#analytics/reports",
+    "w": 1440,
+    "title": "Аналитика",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#templates",
+    "w": 1440,
+    "title": "Шаблоны публикаций",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#overview/events",
+    "w": 1440,
+    "title": "Рабочий обзор",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#calendar/ecology",
+    "w": 1440,
+    "title": "Контент-план",
+    "width": 1440,
+    "detail": "Экологический календарь",
+    "errors": []
+  },
+  {
+    "route": "#settings/monitoring",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#search/media",
+    "w": 1440,
+    "title": "Общий поиск",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#search/document",
+    "w": 1440,
+    "title": "Общий поиск",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#settings",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#settings/rubrics",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "detail": "Каталог рубрик",
+    "errors": []
+  },
+  {
+    "route": "#calendar/matrix",
+    "w": 1440,
+    "title": "Контент-план",
+    "width": 1440,
+    "detail": "Контент-матрица",
+    "errors": []
+  },
+  {
+    "route": "#calendar/series",
+    "w": 1440,
+    "title": "Контент-план",
+    "width": 1440,
+    "detail": "Регулярные серии",
+    "errors": []
+  },
+  {
+    "route": "#settings/processes",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "detail": "Производственные сценарии",
+    "errors": []
+  },
+  {
+    "route": "#settings/batches",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "detail": "Пакетная обработка материалов",
+    "errors": []
+  },
+  {
+    "route": "#settings/planning",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "detail": "Автономное планирование календаря",
+    "errors": []
+  },
+  {
+    "route": "#settings/staff",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "detail": "Добавить сотрудника",
+    "errors": []
+  },
+  {
+    "route": "#settings/ai",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "detail": "Поставщики ИИ и бесплатные квоты",
+    "errors": []
+  },
+  {
+    "route": "#settings/delivery",
+    "w": 1440,
+    "title": "Организации и каналы",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#overview/overdue",
+    "w": 1440,
+    "title": "Рабочий обзор",
+    "width": 1440,
+    "errors": []
+  },
+  {
+    "route": "#overview/review",
+    "w": 1440,
+    "title": "Рабочий обзор",
+    "width": 1440,
+    "errors": []
+  }
+]

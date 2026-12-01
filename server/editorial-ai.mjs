@@ -1,0 +1,142 @@
+import {readFile} from 'node:fs/promises'
+import {createHash,randomUUID} from 'node:crypto'
+import {sql} from 'drizzle-orm'
+import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
+import {requestFreeEditorial} from './free-ai-transport.mjs'
+import {generateEditorialText,requestModel} from '../ai-server.js'
+
+function fail(statusCode,message){throw Object.assign(new Error(message),{statusCode})}
+export function aiInputHash(value){
+  const canonical=JSON.stringify(value,(_key,entry)=>entry && typeof entry==='object' && !Array.isArray(entry)
+    ? Object.fromEntries(Object.keys(entry).sort().map(key=>[key,entry[key]])) : entry)
+  return createHash('sha256').update(canonical).digest('hex')
+}
+const aiAdapterRevision=createHash('sha256').update(await readFile(new URL('../ai-server.js',import.meta.url))).update(await readFile(new URL('./free-ai-transport.mjs',import.meta.url))).update(await readFile(new URL('../src/editor-data.js',import.meta.url))).digest('hex')
+export function monthlyAiLimit(org,env=process.env) {
+    const limitSetting=env['EDITOR_AI_MONTHLY_TOKENS_'+org.toUpperCase()] ?? env.EDITOR_AI_MONTHLY_TOKENS
+    const limit=limitSetting===undefined ? null : Number(limitSetting)
+    if(limit!==null && (!/^\d+$/.test(limitSetting) || !Number.isSafeInteger(limit))) {
+      fail(503,'Некорректная настройка бюджета ИИ')
+    }
+    return limit
+}
+
+export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
+  const rule=(await db.execute(sql`SELECT revision,rule_text FROM ai_editorial_rules WHERE org_id=${input.organization} ORDER BY revision DESC LIMIT 1`)).rows[0]
+  const routes=(await db.execute(sql`SELECT action,model,fallback FROM local_model_routes WHERE org_id=${input.organization}`)).rows
+  const route=routes.find(row=>row.action===input.action)
+  const chosen=modelOverride || route?.model
+  const config={...env}
+  if(route?.fallback) config.EDITOR_AI_FALLBACK_MODEL=String(route.fallback)
+  if(chosen) config[input.action==='review'?'EDITOR_AI_REVIEW_MODEL':'EDITOR_AI_MODEL']=String(chosen)
+  const payload={...input,editorialRules:rule?.rule_text ?? ''}
+  // External routes accept only a package the editor explicitly classified as public.
+  // Linked evidence, conflicts and internal editorial instructions stay on the local server.
+  const sharePublic=input.allowExternal===true && !processJob && !payload.evidence?.length &&
+    !payload.sourceConflict && !payload.editorialRules.trim()
+  const registry=await listFreeAiRoutes(db,{org:input.organization,actor:actor.id,operation:input.action,model:modelOverride||undefined,env})
+  function keyFor(payload,config,provider){
+    return aiInputHash([aiAdapterRevision,rule?.revision,config.EDITOR_AI_BASE_URL,config.EDITOR_AI_MODEL,payload,
+      ...(provider?[provider.id,provider.revision]:[])])
+  }
+  async function attempt(payload,config,provider){
+    const cacheKey=keyFor(payload,config,provider)
+    const cached=await db.execute(sql`SELECT result FROM ai_result_cache WHERE org_id=${input.organization}
+      AND actor_id=${actor.id} AND cache_key=${cacheKey}`)
+    if(cached.rowCount) return {status:200,data:cached.rows[0].result,model:config.EDITOR_AI_MODEL}
+    const id=randomUUID()
+
+    const reserve=config.EDITOR_AI_MODEL ? Buffer.byteLength(JSON.stringify(payload),'utf8')+4096 : 0
+    const reservation=await db.transaction(async tx=>{
+      const settings=await tx.execute(sql`SELECT ai_token_limit FROM organizations WHERE id=${input.organization} FOR UPDATE`)
+      if(processJob){
+        const batch=(await tx.execute(sql`SELECT b.id,b.cancelled,b.token_limit FROM editorial_process_runs r
+          JOIN editorial_process_batches b ON b.id=r.batch_id AND b.org_id=r.org_id
+          WHERE r.id=${processJob.runId} AND r.org_id=${input.organization} FOR UPDATE OF b`)).rows[0]
+        if(batch?.cancelled)fail(409,'Пакет отменён')
+        if(batch?.token_limit!=null && reserve>0){
+          const usage=(await tx.execute(sql`SELECT coalesce(sum(coalesce(a.tokens,a.reserved_tokens)),0) AS used
+            FROM ai_operations a JOIN editorial_process_runs r ON r.id=a.process_run_id WHERE r.batch_id=${batch.id}`)).rows[0]
+          if(Number(usage.used)+reserve>Number(batch.token_limit))fail(429,'Оставшегося лимита пакета недостаточно для запроса')
+        }
+      }
+      const configured=settings.rows[0].ai_token_limit
+      const limit=configured==null?monthlyAiLimit(input.organization,env):Number(configured)
+      if(limit!==null && reserve>0) {
+        const usage=await tx.execute(sql`SELECT COALESCE(SUM(COALESCE(tokens,reserved_tokens)),0) AS used
+          FROM ai_operations WHERE org_id=${input.organization}
+          AND started_at >= date_trunc('month',now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'`)
+        if(Number(usage.rows[0].used)+reserve>limit) fail(429,'Оставшегося месячного лимита ИИ недостаточно для запроса.')
+      }
+      if(provider && !provider.local){
+        const guard=await tx.execute(sql`SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL FOR SHARE`)
+        if(!guard.rowCount)return {ok:false,reason:'policy'}
+      }
+      const reserved=provider?await reserveFreeAiRoute(tx,{org:input.organization,actor:actor.id,operation:input.action,
+        id:provider.id,revision:provider.revision,model:provider.model,env}):null
+      if(reserved && !reserved.ok)return reserved
+      await tx.execute(sql`INSERT INTO ai_operations(id,org_id,actor_id,action,model,reserved_tokens,rules_revision)
+        VALUES(${id},${input.organization},${actor.id},${input.action},${config.EDITOR_AI_MODEL || null},${reserve},${rule?.revision ?? null})`)
+      if(processJob)await tx.execute(sql`UPDATE ai_operations SET process_run_id=${processJob.runId},process_step_id=${processJob.stepId} WHERE id=${id}`)
+      return reserved
+    })
+    if(reservation && !reservation.ok){
+      if(reservation.reason==='quota')return {status:429,retryable:true,retryAt:reservation.retryAt,error:'Бесплатная квота исчерпана'}
+      return {status:503,retryable:true,error:'Бесплатный маршрут недоступен для этой операции'}
+    }
+    const attempt=reservation?await providerTransport(payload,reservation.route):await transport(payload,config)
+    if(provider && attempt.status===429)attempt.retryAt=await recordFreeAiRateLimit(db,{org:input.organization,id:provider.id,revision:provider.revision,retryAfterSeconds:attempt.retryAfterSeconds})
+    await db.execute(sql`UPDATE ai_operations SET response_status=${attempt.status},tokens=${attempt.tokens ?? null},reserved_tokens=CASE WHEN ${attempt.status}::integer=503 OR ${Boolean(attempt.retryable)} THEN 0 ELSE reserved_tokens END,finished_at=now() WHERE id=${id}`)
+    if(attempt.status===200 && attempt.data) {
+      await db.execute(sql`INSERT INTO ai_result_cache(org_id,actor_id,cache_key,result)
+        VALUES(${input.organization},${actor.id},${cacheKey},${JSON.stringify(attempt.data)}::jsonb) ON CONFLICT DO NOTHING`)
+    }
+    return {...attempt,model:config.EDITOR_AI_MODEL}
+  }
+  if(registry.operationConfigured){
+    const writerModels=new Set([env.EDITOR_AI_MODEL,env.EDITOR_AI_FALLBACK_MODEL,
+      ...routes.filter(row=>row.action!=='review').flatMap(row=>[row.model,row.fallback])].filter(Boolean).map(name=>name.toLowerCase()))
+    const candidates=registry.routes.filter(candidate=>(candidate.local || sharePublic) &&
+      (input.action!=='review' || !writerModels.has(candidate.model.toLowerCase())))
+    const choices=candidates.map(provider=>{
+      const settings={...config,EDITOR_AI_BASE_URL:provider.baseUrl,EDITOR_AI_MODEL:provider.model}
+      return {provider,settings,key:keyFor(payload,settings,provider)}
+    })
+    if(choices.length>1){
+      const cached=await db.execute(sql`SELECT cache_key,result FROM ai_result_cache WHERE org_id=${input.organization}
+        AND actor_id=${actor.id} AND cache_key IN (SELECT jsonb_array_elements_text(${JSON.stringify(choices.map(c=>c.key))}::jsonb))`)
+      const matches=new Map(cached.rows.map(row=>[row.cache_key,row.result]))
+      const hit=choices.find(choice=>matches.has(choice.key))
+      if(hit)return {status:200,data:matches.get(hit.key),model:hit.provider.model}
+    }
+    let retry=null, earliest=Infinity
+    for(const {provider,settings} of choices){
+      const result=await attempt(payload,settings,provider)
+      if(result.status===200 || (!result.retryable && ![429,503].includes(result.status)))return result
+      retry=result
+      earliest=Math.min(earliest,result.retryAt?new Date(result.retryAt).getTime():Date.now()+60000)
+    }
+    if(retry)return {...retry,defer:true,retryAt:new Date(earliest)}
+    if(registry.routes.length && !registry.routes.some(row=>row.local) && !sharePublic)return {status:403,error:'Для этого пакета разрешена только локальная обработка. Подключите локальную модель.'}
+    return {status:503,error:'Для операции нет разрешённой бесплатной модели.'}
+  }
+  if(input.action==='review' && routes.some(row=>row.action!=='review' && [row.model,row.fallback].includes(config.EDITOR_AI_REVIEW_MODEL)))
+    return {status:503,error:'Выберите отдельную модель рецензента'}
+  return generateEditorialText(payload,config,attempt)
+}
+
+export function processModelExecutor(db,options={}){
+  return async ({org,actor,model,prompt,promptVersion,runId,stepId})=>{
+    const permission=await db.execute(sql`SELECT 1 FROM memberships m JOIN users u ON m.user_id=u.id
+      WHERE m.user_id=${actor} AND m.org_id=${org} AND m.role IN ('editor','approver','admin') AND NOT u.disabled`)
+    if(!permission.rowCount)return {status:403,error:'У автора запуска больше нет прав на исполнение'}
+    try{
+      const answer=await runEditorialAi(db,{id:actor},{organization:org,action:'process-step',title:'Производственный сценарий',
+        category:'',body:prompt,promptVersion,channels:[]},{...options,modelOverride:model,processJob:runId&&stepId?{runId,stepId}:undefined})
+      return {status:answer.retryable && answer.status!==429?503:answer.status,retryAt:answer.retryAt,text:answer.data?.text,error:answer.error,model:answer.model}
+    }catch(error){
+      if(error.statusCode)return {status:error.statusCode,error:error.message}
+      throw error
+    }
+  }
+}

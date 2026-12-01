@@ -1,0 +1,488 @@
+import {CalendarMove} from './CalendarMove'
+import {WorkspaceMenu,revealWorkspaceTarget} from './WorkspaceMenu'
+import {OperationsDesk} from './OperationsDesk'
+import WeeklySeries from './WeeklySeries'
+import ContentMatrix from './ContentMatrix'
+import EcologyCalendar from './EcologyCalendar'
+import {useRevisionTasks} from './RevisionTasks'
+import React, { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Archive, CalendarDays, ChevronLeft, ChevronRight, Clock3, GripVertical, Image as ImageIcon, Lightbulb, Plus } from 'lucide-react'
+import '@fontsource-variable/inter'
+import './style.css'
+import Editor, {uploadOriginal} from './Editor'
+import { Access, api } from './Access'
+import Analytics from './Analytics.jsx'
+import {TemplateLibrary} from './TemplateLibrary'
+import OrganizationSettings from './OrganizationSettings'
+import { categories, materialFormats, postPlatforms } from './editor-data'
+import { addDays, calendarDays, dateFromKey, examplePosts, firstOfMonth, formatDay, keyFromDate, organizations, periodLabel, platforms, statuses, todayKey, weekdays } from './calendar'
+
+function reviewReasons(post) {
+  const reasons=[]
+  const pending=post.facts?.filter(fact=>!fact.verified).length ?? 0
+  if(pending) reasons.push('Фактов для сверки: '+pending)
+  if(post.sourceConflict?.trim()) reasons.push('Расхождение источников')
+  return reasons
+}
+function PostCard({ post, organizationName, channels, onEdit, onDrag, onEnd, movable }) {
+  const selected=postPlatforms(post)
+  const confirmed=new Set(channels.filter(channel=>channel.org_id===post.organization && post.placed?.includes(channel.id)).map(channel=>channel.platform))
+  const partial=confirmed.size>0 && confirmed.size<selected.length
+  const characters = Array.from(post.title)
+  const title = characters.length > 50 ? characters.slice(0, 49).join('') + '…' : post.title
+  return (
+    <button type="button" className="post w-full text-left" draggable={movable}
+      onDragStart={(event) => onDrag(event, post.id)} onDragEnd={onEnd}
+      onClick={() => onEdit(post)} title={post.title} aria-label={`Открыть пост «${post.title}»`} aria-describedby={[`post-org-${post.id}`,partial && `placements-${post.id}`].filter(Boolean).join(' ')}>
+      <span className="flex items-center justify-between gap-1">
+        <span className="flex flex-wrap gap-1">{selected.map(key=><span className={`platform ${key}`} key={key}>{platforms[key]}{confirmed.has(key) && <span aria-hidden="true"> ✓</span>}</span>)}</span>
+        {movable && <GripVertical size={14} className="grip shrink-0" aria-hidden="true" />}
+      </span>
+      <span className="post-title">{title}</span>
+      {post.planningLocked && <small className="block text-xs text-slate-600">Закреплено от автопланирования</small>}
+      {reviewReasons(post).map(reason=><small className="block text-amber-800" key={reason}>{reason}</small>)}
+      {post.intake && (!post.body?.trim() || !post.eventDate) && <small className="block text-amber-800">Уточнить: {[!post.body?.trim() && 'подробности',!post.eventDate && 'дату события'].filter(Boolean).join(', ')}</small>}
+      <span id={`post-org-${post.id}`} className="block truncate text-xs text-slate-600" title={organizationName}>{organizationName}</span>
+      {post.tag && <span className="tag" title={post.tag}>{post.tag}</span>}
+      {partial && <span id={`placements-${post.id}`} className="block text-xs text-slate-600">Ожидает размещения: {selected.filter(key=>!confirmed.has(key)).map(key=>platforms[key]).join(', ')}</span>}
+      <span className="post-meta">
+        <span className="status"><i className={post.status} />{statuses[post.status]}</span>
+        {post.image && <span role="img" aria-label="Прикреплено изображение" title="Прикреплено изображение"><ImageIcon size={13} aria-hidden="true"/></span>}
+        {post.date && post.time && <span className="time"><Clock3 size={11} aria-hidden="true" />{post.time}</span>}
+      </span>
+    </button>
+  )
+}
+
+function QuickIntake({workspace,organization,onSave}) {
+  const available=workspace.channels.filter(channel=>organization==='all' || channel.org_id===organization)
+  const [busy,setBusy]=useState(false)
+  const [message,setMessage]=useState('')
+  const [uploaded,setUploaded]=useState(null)
+  const [id,setId]=useState(()=>crypto.randomUUID())
+  async function submit(event) {
+    event.preventDefault()
+    if(busy) return
+    const form=event.currentTarget
+    const fields=new FormData(form)
+    const channel=available.find(item=>item.id===fields.get('channel'))
+    const title=String(fields.get('title')).trim()
+    if(!channel || !title) {setMessage('Укажите тему и канал учреждения.');return}
+    setBusy(true)
+    try {
+      const file=form.elements.attachment.files[0]
+      let intakeAssetId=null
+      if(file) {
+        const original=uploaded?.file===file && uploaded.org===channel.org_id
+          ? uploaded.asset : await uploadOriginal(file,channel.org_id)
+        setUploaded({file,org:channel.org_id,asset:original})
+        intakeAssetId=original.id
+      }
+      await onSave({id,title,intakeAssetId,body:String(fields.get('body')).trim(),eventDate:String(fields.get('eventDate')),
+        organization:channel.org_id,platforms:[channel.platform],date:'',time:'',status:'draft',tag:'',intake:true},true)
+      form.reset()
+      setUploaded(null)
+      setId(crypto.randomUUID())
+      setMessage('Тема сохранена в банке идей.')
+    } catch(error) {setMessage(error.message)}
+    finally {setBusy(false)}
+  }
+  return <details className="analysis-panel mb-3"><summary>Быстро добавить тему</summary>
+    <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
+      <label>Вложение (до 20 МБ)<input type="file" name="attachment"/></label>
+      <label>Тема сообщения<input name="title" required maxLength={180}/></label>
+      <label>Учреждение и площадка<select name="channel" required>{available.map(channel=>
+        <option key={channel.id} value={channel.id}>{workspace.organizations.find(org=>org.id===channel.org_id)?.name} · {platforms[channel.platform]}</option>)}</select></label>
+      <label>Что известно<textarea name="body" rows={3} placeholder="Что произошло, где и кто участвовал"/></label>
+      <label>Дата события<input type="date" name="eventDate"/></label>
+      <button className="primary" disabled={!available.length}>В банк идей</button>
+    </fieldset></form>
+    <p role="status">{message}</p>
+  </details>
+}
+
+function App({ workspace: initialWorkspace, initialPosts, logout }) {
+  const [workspace,setWorkspace]=useState(initialWorkspace)
+  const templateSaved=row=>setWorkspace(previous=>({...previous,templates:[...previous.templates.filter(t=>t.org_id!==row.org_id || t.platform!==row.platform || t.scope!==row.scope),row]}))
+  const [section,setSection]=useState(location.hash)
+  const [route,targetSection='']=section.split('/')
+  const showDesk=route==='#overview' || route==='#search'
+  useEffect(()=>{if(!showDesk && targetSection)revealWorkspaceTarget(targetSection)},[route,targetSection,showDesk])
+  const showAnalytics=route === "#analytics"
+  const [today,setToday] = useState(todayKey)
+  useEffect(() => {
+    let timer
+    function updateDate() {
+      clearTimeout(timer)
+      const now=new Date()
+      const current=todayKey(now)
+      setToday(current)
+      const midnight=Date.parse(current+'T00:00:00+03:00')+86400000
+      timer=setTimeout(updateDate,midnight-now.getTime())
+    }
+    updateDate()
+    document.addEventListener('visibilitychange',updateDate)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange',updateDate)
+    }
+  },[])
+  const {tasks,error:taskError}=useRevisionTasks()
+  const myTasks=tasks.filter(task=>task.assignee===workspace.user.id)
+  const [posts, setPosts] = useState(initialPosts)
+  const [anchor, setAnchor] = useState(() => dateFromKey(today))
+  const [view, setView] = useState('week')
+  const [platform, setPlatform] = useState('all')
+  const [showDeadlines,setShowDeadlines]=useState(false)
+  const [query,setQuery]=useState('')
+  const [needsVerification,setNeedsVerification]=useState(false)
+  const [rubric,setRubric]=useState('')
+  const [format,setFormat]=useState('')
+  const [status,setStatus]=useState('')
+  const organizationKey='contentmanager.organization.'+workspace.user.id
+  const [organization,setOrganization]=useState(()=>{
+    try{
+      const saved=sessionStorage.getItem(organizationKey)
+      return workspace.organizations.some(org=>org.id===saved)?saved:'all'
+    }catch{return 'all'}
+  })
+  function chooseOrganization(id){
+    setOrganization(id)
+    try{sessionStorage.setItem(organizationKey,id)}catch{/* The choice still applies in this view. */}
+  }
+  const [editor, setEditor] = useState(null)
+  const [dragged, setDragged] = useState('')
+  const [target, setTarget] = useState(null)
+  const [notice, setNotice] = useState('')
+  const [storageError, setStorageError] = useState(false)
+  const days = calendarDays(anchor, view)
+  const organizationPosts = posts.filter((post) => organization === 'all' || organization === post.organization || (post.organization === 'both' && ['parks','ministry'].includes(organization)))
+  const rubrics=[...new Set([...categories,...posts.map(post=>post.tag).filter(Boolean)])]
+  const search=query.trim().toLocaleLowerCase('ru')
+  const hasFilters=Boolean(needsVerification || search || rubric || status || format || platform!=='all')
+  const filtered = organizationPosts.filter(post =>
+    (!needsVerification || reviewReasons(post).length>0) &&
+    (!search || [post.title,post.body,post.tag,post.hashtags,...postPlatforms(post).map(key=>post.versions?.[key])]
+      .some(value=>value?.toLocaleLowerCase('ru').includes(search))) &&
+    (platform === 'all' || postPlatforms(post).includes(platform)) &&
+    (!rubric || post.tag===rubric) && (!status || post.status===status) &&
+    (!format || (post.format || 'none')===format))
+  const milestones=new Map()
+  if(showDeadlines) {
+    for(const post of filtered) {
+      for(const [field,label] of [['preparationDue','Подготовка'],['approvalDue','Согласование'],['eventDate','Событие']]) {
+        const date=post[field]
+        if(!date) continue
+        if(!milestones.has(date)) milestones.set(date,[])
+        milestones.get(date).push({post,field,label})
+      }
+    }
+  }
+  const scheduled = filtered.filter((post) => post.date)
+  const firstVisible=keyFromDate(days[0])
+  const lastVisible=keyFromDate(days[days.length-1])
+  const otherDates=search ? scheduled.filter(post=>post.date<firstVisible || post.date>lastVisible)
+    .sort((a,b)=>a.date.localeCompare(b.date) || (a.time||'').localeCompare(b.time||'')) : []
+  const ideas = filtered.filter((post) => !post.date)
+  const count = scheduled.filter((post) => days.some((day) =>
+    keyFromDate(day) === post.date && (view === 'week' || day.getUTCMonth() === anchor.getUTCMonth()))).length
+  const postCount = new Intl.PluralRules('ru').select(count)
+  const exampleCount = posts.filter((post) => post.id.startsWith('example-')).length
+
+  useEffect(() => {
+    function navigate() { setSection(location.hash) }
+    function searchShortcut(event){
+      if((event.ctrlKey||event.metaKey) && event.key.toLowerCase()==='k' && !document.querySelector('[role=dialog],dialog[open]')){
+        event.preventDefault()
+        if(location.hash==='#search')document.getElementById('global-search-query')?.focus()
+        else location.hash='#search'
+      }
+    }
+    window.addEventListener('hashchange',navigate)
+    window.addEventListener('keydown',searchShortcut)
+    return ()=>{window.removeEventListener('hashchange',navigate);window.removeEventListener('keydown',searchShortcut)}
+  }, [])
+
+
+
+  useEffect(() => {
+    if (!notice) return
+    const timeout = setTimeout(() => setNotice(''), 3200)
+    return () => clearTimeout(timeout)
+  }, [notice])
+
+  function createPost(date = '') {
+    const preferred=platform==='all'?'telegram':platform
+    const channels=workspace.channels.filter(channel=>organization==='all'||channel.org_id===organization)
+    const selected=channels.find(channel=>channel.platform===preferred) ?? channels[0]
+    setEditor({ title: '', body: '', tag: '', date, time: '', status: 'draft',
+      organization: selected?.org_id ?? (organization==='all'?workspace.organizations[0].id:organization),
+      platforms: selected?[selected.platform]:[] })
+  }
+
+  async function savePost(post, background = false) {
+    const saved = { ...post, id: post.id || crypto.randomUUID() }
+    const result = await api('/posts/' + saved.id, 'PUT', saved)
+    saved.placed = []
+    saved.revision = result.revision
+    setPosts(items => items.some(item => item.id === saved.id) ? items.map(item => item.id === saved.id ? saved : item) : [...items, saved])
+    if (background) return saved
+    if (saved.date) setAnchor(dateFromKey(saved.date))
+    setEditor(null)
+    setNotice(saved.date ? 'Пост сохранён в календаре' : 'Пост сохранён в банке идей')
+    return saved
+  }
+
+  function finishDrag() {
+    setDragged('')
+    setTarget(null)
+  }
+
+  function startDrag(event, id) {
+    event.dataTransfer.setData('text/plain', id)
+    event.dataTransfer.effectAllowed = 'move'
+    setDragged(id)
+  }
+
+  function dropZone(date) {
+    return {
+      onDragOver: (event) => {
+        if (!dragged) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        setTarget(date)
+      },
+      onDragLeave: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setTarget((value) => value === date ? null : value)
+      },
+      onDrop: async (event) => {
+        event.preventDefault()
+        const id = event.dataTransfer.getData('text/plain')
+        const post = posts.find((item) => item.id === id)
+        if (dragged === id && post && post.date !== date) {
+          try{await moveCalendarPost(post,date)}catch(error){setNotice(error.message)}
+        }
+        finishDrag()
+      },
+    }
+  }
+
+  function canMove(post){
+    return post.status!=='published' && !post.placed?.length &&
+      workspace.organizations.some(org=>org.id===post.organization && ['editor','approver','admin'].includes(org.role))
+  }
+
+  async function moveCalendarPost(post,date){
+    const returnToDraft=post.status==='ready'
+    if(returnToDraft && !window.confirm('Перенести материал и вернуть его в черновики? Перед публикацией потребуется новое согласование.'))return false
+    try{
+      const updated=await api('/posts/'+post.id+'/calendar-date','PUT',{revision:post.revision,date,returnToDraft})
+      setPosts(items=>items.map(item=>item.id===updated.id?updated:item))
+      setNotice(date?'Дата публикации изменена':'Материал возвращён в банк идей')
+      return true
+    }catch(error){
+      if(error.status===409){
+        try{const updated=await api('/posts/'+post.id);setPosts(items=>items.map(item=>item.id===updated.id?updated:item))}
+        catch{/* Preserve the original calendar conflict message. */}
+      }
+      throw error
+    }
+  }
+
+  function movePeriod(direction) {
+    setAnchor((date) => view === 'day' ? addDays(date,direction) : view === 'week' ? addDays(date, direction * 7) : firstOfMonth(date, direction))
+  }
+
+  const organizationNames=new Map(workspace.organizations.map(org=>[org.id,org.name]))
+  const card = (post) => <PostCard key={post.id} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Оба учреждения':post.organization)} movable={canMove(post)} onEdit={setEditor} onDrag={startDrag} onEnd={finishDrag} />
+
+  return (
+    <>
+      <header className="topbar">
+        <div className="shell flex items-center justify-between gap-3">
+          <div className="brand"><WorkspaceMenu section={section} admin={workspace.organizations.some(row=>row.role==='admin'&&(organization==='all'||row.id===organization))}/><span className="brand-icon"><CalendarDays size={19} aria-hidden="true" /></span>Пресс-служба</div>
+          <button onClick={logout}>Выйти</button><nav className="workspace-nav" aria-label="Разделы">
+            <a href="#calendar" aria-current={!showDesk && !showAnalytics && route !== '#templates' && route !== '#settings' ? 'page' : undefined}>Календарь</a>
+            <a href="#overview" aria-current={route==='#overview'?'page':undefined}>Обзор</a>
+            <a href="#search" aria-keyshortcuts="Control+k Meta+k" aria-current={route==='#search'?'page':undefined}>Поиск</a>
+            <a href="#analytics" aria-current={showAnalytics ? 'page' : undefined}>Аналитика</a>
+            <a href="#settings" aria-current={route === "#settings" ? "page" : undefined}>Настройки</a>
+          </nav>
+          <select className="org-select" aria-label="Учреждение" value={organization} onChange={event=>{
+            const next=event.target.value
+            chooseOrganization(next)
+            if(next!=='all' && !workspace.channels.some(channel=>channel.org_id===next && channel.platform===platform)) setPlatform('all')
+          }}>
+            <option value="all">Все организации</option>
+            {workspace.organizations.map(o => [o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+      </header>
+      {route==='#templates' ? <TemplateLibrary workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={async id=>{
+        try{
+          const current=await api('/posts/'+encodeURIComponent(id))
+          setPosts(items=>[...items.filter(post=>post.id!==current.id),current])
+          setEditor(current)
+        }catch(error){setNotice(error.message)}
+      }}/> : route === '#settings' ? <OrganizationSettings onCreated={({organization:added,channels})=>{
+        setWorkspace(old=>({...old,organizations:[...old.organizations.filter(org=>org.id!==added.id),added],
+          channels:[...old.channels.filter(channel=>channel.org_id!==added.id),...channels]}))
+        chooseOrganization(added.id);setPlatform('all')
+      }} onReuse={async id=>{
+        const current=await api('/posts')
+        setPosts(current)
+        const material=current.find(row=>row.id===id)
+        if(material)setEditor(material)
+      }} workspace={workspace} selected={organization} onSaved={(group,result)=>
+        setWorkspace(old=>({...old,[group]:old[group].some(item=>item.id===result.id)
+          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /> : showAnalytics ? <Analytics organization={organization} posts={organizationPosts} /> : <main className="shell page">
+        <div className="page-heading flex flex-wrap items-end justify-between gap-4">
+          <div><h1>Контент-план</h1><p>Календарь публикаций пресс-службы</p></div>
+          <button type="button" className="primary" onClick={() => createPost()}><Plus size={17} aria-hidden="true" />Новый пост</button>
+        </div>
+        <QuickIntake workspace={workspace} organization={organization} onSave={savePost}/>
+        <div className="filters flex flex-wrap items-center gap-2" role="group" aria-label="Фильтры контент-плана">
+          <button type="button" className="filter" aria-pressed={showDeadlines} onClick={()=>setShowDeadlines(value=>!value)}>События и сроки</button>
+          <input className="filter" type="search" aria-label="Поиск по материалам" placeholder="Поиск по материалам" value={query} onChange={event=>setQuery(event.target.value)} />
+          <button className="filter" type="button" aria-pressed={platform === 'all'} onClick={() => setPlatform('all')}>Все площадки</button>
+          {Object.entries(platforms).filter(([key])=>workspace.channels.some(c=>c.platform===key && (organization==='all'||c.org_id===organization))).map(([key, label]) => (
+            <button key={key} className="filter" type="button" aria-pressed={platform === key} onClick={() => setPlatform(key)}>
+              <i className={key} />{label}
+            </button>
+          ))}
+          <select className="filter" aria-label="Фильтр по рубрике" value={rubric} onChange={event=>setRubric(event.target.value)}>
+            <option value="">Все рубрики</option>{rubrics.map(tag=><option key={tag}>{tag}</option>)}
+          </select>
+          <button type="button" className="filter" aria-pressed={needsVerification}
+            onClick={()=>setNeedsVerification(previous=>!previous)}>Требуют сверки</button>
+          <select className="filter" aria-label="Фильтр по статусу" value={status} onChange={event=>setStatus(event.target.value)}>
+            <option value="">Все статусы</option>{Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+          </select>
+          <select className="filter" aria-label="Фильтр по формату" value={format} onChange={event=>setFormat(event.target.value)}>
+            <option value="">Все форматы</option><option value="none">Без формата</option>
+            {[...new Set([...materialFormats,...posts.map(post=>post.format).filter(Boolean)])].map(value=><option key={value}>{value}</option>)}
+          </select>
+        </div>
+        <div data-workspace-target="series"><WeeklySeries workspace={workspace} organization={organization} from={firstVisible} to={lastVisible} onApplied={async()=>setPosts(await api('/posts'))}/></div>
+        <div data-workspace-target="matrix"><ContentMatrix workspace={workspace} organization={organization} platform={platform} from={firstVisible} to={lastVisible}/></div>
+        <div data-workspace-target="ecology"><EcologyCalendar organizations={workspace.organizations} scope={organization} today={today} onOpen={async id=>{
+          const material=(await api('/posts')).find(item=>item.id===id)
+          if(!material) throw new Error('Материал недоступен')
+          setPosts(items=>[...items.filter(item=>item.id!==id),material])
+          setEditor(material)
+        }}/></div>
+        {otherDates.length>0 && <section className="analysis-panel mb-3" aria-label="Совпадения в других периодах">
+          <h2>В других периодах · {otherDates.length}</h2>
+          <ul className="max-h-60 overflow-auto">{otherDates.map(post=><li key={post.id}>
+            <button type="button" className="w-full rounded px-2 py-2 text-left hover:bg-slate-50"
+              onClick={()=>{setAnchor(dateFromKey(post.date));setView('week')}}>
+              <time dateTime={post.date}>{formatDay(dateFromKey(post.date))} {post.date.slice(0,4)}</time>
+              {' · '}{post.title}{' · '}{organizationNames.get(post.organization)}
+            </button>
+          </li>)}</ul>
+        </section>}
+        {storageError && <p className="storage-error" role="alert">Браузер не сохранил изменения. Они доступны до закрытия страницы.</p>}
+        <div className="workspace">
+          <section className="calendar" aria-labelledby="period-title">
+            <div className="calendar-toolbar">
+              <div className="flex items-center gap-2">
+                <button className="icon-button" aria-label="Предыдущий период" onClick={() => movePeriod(-1)}><ChevronLeft size={18} /></button>
+                <button className="icon-button" aria-label="Следующий период" onClick={() => movePeriod(1)}><ChevronRight size={18} /></button>
+                <label className="text-xs">К дате <input className="filter" type="date" aria-label="Перейти к дате"
+                  value={keyFromDate(anchor)} onChange={event=>{
+                    const value=event.target.value
+                    if(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) setAnchor(dateFromKey(value))
+                  }}/></label>
+                <CalendarMove materials={filtered.filter(canMove)} organizationNames={organizationNames} onMove={moveCalendarPost}/>
+                <button className="secondary today" onClick={() => setAnchor(dateFromKey(todayKey()))}>Сегодня</button>
+              </div>
+              <h2 id="period-title" aria-live="polite">{periodLabel(days, anchor, view)}</h2>
+              <div className="segmented flex" aria-label="Вид календаря">
+                <button aria-pressed={view === 'day'} onClick={() => setView('day')}>День</button>
+                <button aria-pressed={view === 'list'} onClick={() => setView('list')}>Список</button>
+                <button aria-pressed={view === 'week'} onClick={() => setView('week')}>Неделя</button>
+                <button aria-pressed={view === 'month'} onClick={() => setView('month')}>Месяц</button>
+              </div>
+            </div>
+            <div className="calendar-scroll" tabIndex={0} aria-label="Сетка календаря">
+              <div className={`calendar-grid ${view}`}>
+                {['month','week'].includes(view) && weekdays.map((day, index) =>
+                  <div className={`weekday ${index > 4 ? 'weekend' : ''}`} key={day}>{day}</div>)}
+                {days.map((day, index) => {
+                  const date = keyFromDate(day)
+                  const daily = scheduled.filter((post) => post.date === date)
+                    .sort((first, second) => (first.time || '99:99').localeCompare(second.time || '99:99'))
+                  const outside = view === 'month' && day.getUTCMonth() !== anchor.getUTCMonth()
+                  return (
+                    <div key={date} {...dropZone(date)}
+                      className={`day ${(day.getUTCDay()+6)%7 > 4 ? 'weekend' : ''} ${outside ? 'outside' : ''} ${date === today ? 'current' : ''} ${target === date ? 'drop-active' : ''}`}>
+                      <div className="day-head">
+                        <time dateTime={date} aria-label={formatDay(day)}>{['day','list'].includes(view) ? weekdays[(day.getUTCDay()+6)%7]+' '+formatDay(day) : day.getUTCDate()}</time>
+                        <button className="day-add" aria-label={`Новый пост на ${formatDay(day)}`} onClick={() => createPost(date)}><Plus size={15} /></button>
+                      </div>
+                      <div className="day-posts">{daily.map(card)}
+                        {milestones.get(date)?.map(({post,field,label})=><button type="button" key={post.id+field}
+                          className="w-full rounded border-l-2 border-amber-500 bg-amber-50 px-2 py-1 text-left text-xs hover:bg-amber-100"
+                          onClick={()=>setEditor(post)} aria-label={label+' · '+post.title}>
+                          <strong className="block">{label}</strong><span>{post.title}</span>
+                        </button>)}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+            <footer className="calendar-footer"><span>{count} {{ one: 'публикация', few: 'публикации', many: 'публикаций' }[postCount]}</span><span>Время · МСК</span></footer>
+          </section>
+          <aside data-workspace-target="bank" className={`ideas ${target === '' ? 'drop-active' : ''}`} {...dropZone('')} aria-labelledby="ideas-title">
+            <div className="ideas-heading">
+              <span className="idea-icon"><Lightbulb size={17} aria-hidden="true" /></span>
+              <h2 id="ideas-title">Банк идей</h2>
+              <span className="idea-count">{ideas.length}</span>
+            </div>
+            <p>Темы без даты публикации</p>
+            <div className="idea-list">
+              {ideas.length ? ideas.map(card) : <div className="empty"><Archive size={20} aria-hidden="true" />{hasFilters?'Нет идей по выбранным условиям':'Здесь пока нет идей'}</div>}
+            </div>
+            <button className="add-idea" onClick={() => createPost()}><Plus size={15} aria-hidden="true" />Добавить идею</button>
+            {myTasks.length>0 && <section aria-label="Мои доработки"><h3>Мои доработки · {myTasks.length}</h3>
+              {myTasks.map(task=><button type="button" className="secondary" key={task.material_id} onClick={async()=>{
+                try {
+                  const current=(await api('/posts')).find(item=>item.id===task.material_id)
+                  if(!current) throw new Error('Материал недоступен')
+                  setPosts(items=>[...items.filter(item=>item.id!==current.id),current])
+                  setEditor(current)
+                } catch(error){setNotice(error.message)}
+              }}>{task.title} · до {task.due}</button>)}
+            </section>}
+            {taskError && <small role="alert">Задачи недоступны · {taskError}</small>}
+            <div className="idea-help"><GripVertical size={15} aria-hidden="true" />Перетащите идею на нужный день</div>
+          </aside>
+        </div>
+        {exampleCount > 0 && <div className="sample-note">В календаре есть примеры. <button onClick={() => { setPosts((items) => items.filter((item) => !item.id.startsWith('example-'))); setNotice('Примеры удалены') }}>Убрать примеры</button></div>}
+      </main>}
+      <div className="toast" role="status">{notice && <span>{notice}</span>}</div>
+      {editor && <Editor revisionTask={tasks.find(task=>task.material_id===editor.id)} materials={posts} key={editor.id + ":" + editor.revision + ":" + editor.status + ":" + editor.placed?.length} onWorkflow={async action => {
+        const result = await api("/posts/"+editor.id+"/workflow","POST",{...action,revision:editor.revision})
+        window.dispatchEvent(new Event('revision-tasks-changed'))
+        const updated = {...editor,...result}
+        setPosts(items => items.map(item => item.id === updated.id ? updated : item))
+        setEditor(updated)
+      }} workspace={workspace} onTemplateSaved={templateSaved} post={editor} onClose={() => setEditor(null)} onSave={savePost}
+        onDelete={async (id,revision) => { await api("/posts/"+id+"?revision="+revision,"DELETE"); setPosts((items) => items.filter((post) => post.id !== id)); setEditor(null); setNotice('Пост удалён') }} />}
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')).render(<Access>{props => <App {...props} />}</Access>)
+
+
+
+
+
+
+
+
+
+

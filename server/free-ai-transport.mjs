@@ -1,0 +1,116 @@
+import {lookup as dnsLookup} from 'node:dns/promises'
+import {request as httpsRequest} from 'node:https'
+import {request as httpRequest} from 'node:http'
+import {isIP} from 'node:net'
+import ipaddr from 'ipaddr.js'
+import {editorialRequestBody,parseEditorialCompletion} from '../ai-server.js'
+
+const hosts=new Map([
+  ['groq',['api.groq.com']],['zai',['api.z.ai','open.bigmodel.cn']],
+  ['openrouter',['openrouter.ai']],['gemini',['generativelanguage.googleapis.com']],['cloudflare',['api.cloudflare.com']]
+])
+const globalV6=ipaddr.parse('2000::')
+const limit=1024*1024
+
+function route(config){
+  const url=new URL(config.baseUrl)
+  if(url.username||url.password||url.search||url.hash||!config.model?.trim())throw new Error()
+  const local=['ollama','llama.cpp'].includes(config.kind)
+  let access='public'
+  if(local){
+    if(!['http:','https:'].includes(url.protocol))throw new Error()
+    access=['127.0.0.1','[::1]'].includes(url.hostname)?'loopback':'private'
+    if(access==='private' && config.localModelOrigin!==url.origin)throw new Error()
+  }else{
+    if(url.protocol!=='https:'||config.freeConfirmed!==true||config.allowExternal!==true)throw new Error()
+    if(config.apiKey||config.kind==='openai-compatible'){
+      const pin=new URL(config.allowedOrigin)
+      if(pin.href!==pin.origin+'/'||pin.origin!==url.origin||isIP(pin.hostname.replace(/^\[|\]$/g,''))||!pin.hostname.includes('.'))throw new Error()
+    }
+    if(config.kind!=='openai-compatible' && (!hosts.get(config.kind)?.includes(url.hostname)||url.port))throw new Error()
+    if(config.kind==='openrouter'&&config.model!=='openrouter/free'&&!config.model.endsWith(':free'))throw new Error()
+  }
+  url.pathname=url.pathname.replace(/\/$/,'')+'/chat/completions'
+  return {url,local,access}
+}
+
+async function pinnedAddress(hostname,lookup,ms,access){
+  let timer
+  try{
+    const literal=hostname.replace(/^\[|\]$/g,'')
+    const rows=isIP(literal)?[{address:literal,family:isIP(literal)}]:await Promise.race([
+      lookup(hostname,{all:true,verbatim:true}),
+      new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error()),ms)})
+    ])
+    if(!rows.length||!rows.every(({family,address})=>{
+      if(![4,6].includes(family)||isIP(address)!==family)return false
+      const ip=ipaddr.parse(address)
+      if(access==='loopback')return ip.range()==='loopback'
+      if(access==='private')return ['private','uniqueLocal','loopback'].includes(ip.range())
+      return ip.range()==='unicast' && (family===4||ip.match(globalV6,3))
+    }))throw new Error()
+    return rows[0]
+  }finally{clearTimeout(timer)}
+}
+
+async function postJson(url,request,options,body){
+  return new Promise((resolve,reject)=>{
+    const req=request(url,options,async res=>{
+      if(res.statusCode!==200){
+        const retryAfter=res.headers?.['retry-after']
+        let retryAfterSeconds
+        if(typeof retryAfter==='string'){
+          const seconds=/^\d+$/.test(retryAfter)?Number(retryAfter):Math.ceil((Date.parse(retryAfter)-Date.now())/1000)
+          if(Number.isSafeInteger(seconds) && seconds>0)retryAfterSeconds=seconds
+        }
+        resolve({httpStatus:res.statusCode,retryAfterSeconds})
+        res.destroy()
+        return
+      }
+      try{
+        if(Number(res.headers['content-length'])>limit)throw new Error()
+        let bytes=0
+        const chunks=[]
+        for await(const chunk of res){
+          bytes+=chunk.length
+          if(bytes>limit)throw new Error()
+          chunks.push(chunk)
+        }
+        if(!res.complete)throw new Error()
+        resolve({httpStatus:200,completion:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)))})
+      }catch{res.destroy();resolve({httpStatus:200,completion:null})}
+    })
+    req.on('error',reject)
+    req.end(body)
+  })
+}
+
+export async function requestGatewayJson(url,{access='public',method='POST',headers={},body},{lookup=dnsLookup,request,dnsMs=3000,requestMs=60000}={}){
+  let pinned
+  try{pinned=await pinnedAddress(url.hostname,lookup,dnsMs,access)}
+  catch{return {status:503,error:'Не удалось подтвердить разрешённый адрес поставщика.'}}
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),requestMs)
+  try{
+    const options={method,agent:false,signal:controller.signal,headers:{'accept-encoding':'identity',...headers},
+      family:pinned.family,autoSelectFamily:false,
+      lookup:(_host,opts,done)=>opts.all?done(null,[pinned]):done(null,pinned.address,pinned.family)}
+    const result=await postJson(url,request??(url.protocol==='https:'?httpsRequest:httpRequest),options,body)
+    if(result.httpStatus===200)return {status:200,json:result.completion}
+    if(result.httpStatus===429)return {status:429,retryable:true,retryAfterSeconds:result.retryAfterSeconds,error:'Поставщик ограничил число запросов.'}
+    return {status:502,retryable:[408,500,502,503,504].includes(result.httpStatus),error:'Поставщик не вернул ответ.'}
+  }catch{return {status:503,retryable:true,error:'Не удалось связаться с поставщиком.'}}
+  finally{clearTimeout(timer)}
+}
+
+export async function requestFreeEditorial(input,config,deps){
+  let target
+  try{target=route(config)}catch{return {status:503,error:'Маршрут модели запрещён или настроен не полностью.'}}
+  const {url,local}=target,headers={'content-type':'application/json'}
+  if(!local && config.apiKey)headers.authorization='Bearer '+config.apiKey
+  let body
+  try{body=JSON.stringify(editorialRequestBody(input,config.model))}
+  catch{return {status:422,error:'Проверьте параметры операции.'}}
+  const result=await requestGatewayJson(url,{access:target.access,headers,body},deps)
+  return result.status===200?parseEditorialCompletion(input,result.json):result
+}

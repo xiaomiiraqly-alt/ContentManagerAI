@@ -1,0 +1,42 @@
+FROM node:24-bookworm-slim AS dependencies
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+
+FROM dependencies AS frontend
+COPY index.html vite.config.js ./
+COPY src/ ./src/
+RUN npm run build
+
+FROM dependencies AS application
+COPY --from=frontend /app/dist/ ./dist/
+COPY src/*.js ./src/
+COPY ai-server.js ./
+COPY server/ ./server/
+RUN mkdir -p var/private && chown -R node:node var
+USER node
+CMD ["node","server/app.ts"]
+
+FROM application AS media
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER node
+RUN ffmpeg -nostdin -loglevel error -f lavfi -i color=size=32x32:rate=5 -t 1 -c:v libx264 -threads 1 /tmp/contentmanager-sample.mp4 \
+    && node --input-type=module -e "import {exportVideo} from './server/video-export.mjs'; for (const kind of ['cover','clip']) { const bytes=await exportVideo('/tmp/contentmanager-sample.mp4',{start:0,end:0.6,kind}); if (!bytes.length) throw Error(kind); }" \
+    && rm /tmp/contentmanager-sample.mp4
+
+FROM media AS worker
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends clamav clamav-freshclam && rm -rf /var/lib/apt/lists/* && chown clamav:clamav /var/lib/clamav
+USER node
+CMD ["node","server/scan-quarantine.mjs"]
+
+FROM media AS api
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libimage-exiftool-perl tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+USER node
+RUN exiftool -ver && tesseract --list-langs | grep -Fx rus \
+    && tesseract --list-langs | grep -Fx eng

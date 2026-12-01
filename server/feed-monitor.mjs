@@ -177,6 +177,14 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
       WHERE s.org_id=${req.params.id} AND s.id=${sourceId}`)).rows[0]
     if(!source?.enabled)fail(409,'Источник отключён или недоступен')
     if(!source.url.startsWith('https://'))fail(422,'Для сетевого чтения нужен адрес HTTPS')
+    if(!(await db.execute(sql`SELECT automation_allowed('monitoring',${req.params.id}) AS ok`)).rows[0].ok)fail(409,'Мониторинг выключен')
+    if(req.body?.background===true)return write(req,async(tx,currentActor)=>{
+      const change=await tx.execute(sql`UPDATE feed_sources SET poll_requested=true,poll_actor=${currentActor.id},next_poll_at=now(),
+        poll_state=CASE WHEN poll_lease IS NULL THEN 'queued' ELSE poll_state END
+        WHERE id=${sourceId} AND org_id=${req.params.id} AND enabled RETURNING id`)
+      if(!change.rowCount)fail(409,'Источник отключён или недоступен')
+      return {id:sourceId,deferred:true}
+    })
     const xml=await readFeed(source.url)
     return write(req,(tx,currentActor)=>storeFeedItems(tx,req.params.id,currentActor.id,source.url,parseFeed(xml,source.url)))
   })

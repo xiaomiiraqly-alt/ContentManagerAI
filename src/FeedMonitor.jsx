@@ -45,8 +45,8 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
           <label><input type="checkbox" name="enabled" defaultChecked={row.enabled}/> Источник включён</label>
           <button className="secondary" disabled={busy}>Сохранить источник</button>
         </form>{row.enabled && row.url.startsWith('https://') && <button className="secondary" disabled={busy} onClick={()=>perform(async()=>{
-          const data=await api(base+'/sources/'+row.id+'/refresh','POST')
-          onImported(data)
+          const data=await api(base+'/sources/'+row.id+'/refresh','POST',{background:true})
+          if(data.deferred)onChanged('Опрос добавлен в фоновые задания');else onImported(data)
         })}>Получить свежие записи</button>}</>}
       </details>)}
     </section>)}
@@ -83,7 +83,7 @@ function CandidateReview({row,organizationId,busy,onReview,onQueued}){
     if(allowExternal && !confirmPublicAi('feed-topics','исходный заголовок, выдержка из записи ленты и площадка Telegram'))return
     setLoading(true);setNotice('')
     try{
-      const data=await api('/editor-ai','POST',{organization:organizationId,action:'feed-topics',title:row.title,
+      const data=await api('/editor-ai','POST',{organization:organizationId,action:'feed-topics',background:true,title:row.title,
         body:'',category:'',channels:['telegram'],candidateId:row.id,...(allowExternal?{allowExternal:true}:{})})
       if(data.deferred && data.id){onQueued({organization:organizationId,id:data.id});setNotice('Подбор тем отложен. Ответ появится в очереди.');return}
       const options=Array.isArray(data.suggestions)?data.suggestions.filter(option=>

@@ -1,3 +1,4 @@
+import {researchFeedCandidate,planFeedDrafts} from './autonomous-feed.mjs'
 import {randomUUID} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {drizzle} from 'drizzle-orm/node-postgres'
@@ -7,7 +8,7 @@ const defaults={enabled:false,intervalHours:24,horizonDays:7,dailyTarget:1,actio
 const fields=sql`enabled,interval_hours AS "intervalHours",horizon_days AS "horizonDays",daily_target AS "dailyTarget",action,revision`
 const runFields=sql`id,started_at AS "startedAt",trigger,action,status,reason,days`
 const settings=z.object({enabled:z.boolean(),intervalHours:z.number().int().min(1).max(168),horizonDays:z.number().int().min(1).max(31),
-  dailyTarget:z.number().int().min(1).max(20),action:z.enum(['observe','schedule-drafts','event-drafts']),revision:z.number().int().nonnegative()})
+  dailyTarget:z.number().int().min(1).max(20),action:z.enum(['observe','schedule-drafts','event-drafts','feed-drafts']),revision:z.number().int().nonnegative()})
 
 async function role(tx,org,id){
   return (await tx.execute(sql`SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
@@ -70,6 +71,7 @@ async function applyRule(tx,org,trigger,actor=null){
           materials.push(id)
         }
       }
+      if(needed && rule.action==='feed-drafts')materials=await planFeedDrafts(tx,org,rule.owner_id,date,needed)
       days.push({date,planned,assigned:materials.length,remaining:needed-materials.length,materials})
     }
   }
@@ -119,6 +121,9 @@ export function registerAutonomousPlans(app,db,user,fail){
 
 export async function registerAutonomousWorker(boss,pool){
   const queue='autonomous-plans',db=drizzle(pool)
+  await boss.createQueue('feed-source-research')
+  await boss.work('feed-source-research',{batchSize:1},()=>researchFeedCandidate(db))
+  await boss.schedule('feed-source-research','* * * * *')
   await boss.createQueue(queue)
   await boss.work(queue,{batchSize:1},async()=>{
     const due=(await db.execute(sql`SELECT org_id FROM autonomous_plan_rules WHERE enabled

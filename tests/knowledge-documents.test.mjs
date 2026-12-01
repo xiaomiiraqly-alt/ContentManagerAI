@@ -33,7 +33,7 @@ test('База знаний выдаёт только текущие прове�
   await migrate('001')
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
   for(const version of ['004','064','071'])await migrate(version)
-  await editorialMigration(pool,['knowledge_documents','editorial_reference_entries'])
+  await editorialMigration(pool,['knowledge_documents','knowledge_versions','editorial_reference_entries'])
   const actors={}
   for(const [key,org,role] of [['writer','parks','editor'],['reader','parks','viewer'],['other','ministry','editor']]){
     actors[key]=randomUUID()

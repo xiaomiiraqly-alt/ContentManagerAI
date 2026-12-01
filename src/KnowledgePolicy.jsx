@@ -11,12 +11,13 @@ export function DocumentPolicy({document,organization,organizations,onSaved}){
     setBusy(true);setMessage('')
     try{
       await api('/organizations/'+encodeURIComponent(organization.id)+'/knowledge-documents/'+document.id+'/policy','PUT',
-        {revision:document.policyRevision,note:values.note,validUntil:values.validUntil||null,state:values.state,sharedWith:values.sharedWith})
+        {revision:document.policyRevision,sourceDate:values.sourceDate||null,note:values.note,validUntil:values.validUntil||null,state:values.state,sharedWith:values.sharedWith})
       onSaved()
     }catch(error){setMessage(error.message)}finally{setBusy(false)}
   }
   return <details><summary>Действие документа и доступ учреждений</summary><fieldset disabled={busy}>
     <label>Сведения об источнике<input value={values.note} maxLength={1000} onChange={e=>field('note',e.target.value)}/></label>
+    <label>Дата документа<input type="date" value={values.sourceDate||''} onChange={e=>field('sourceDate',e.target.value)}/></label>
     <label>Действует по<input type="date" value={values.validUntil||''} onChange={e=>field('validUntil',e.target.value)}/></label>
     <label>Статус<select value={values.state} onChange={e=>field('state',e.target.value)}><option value="current">Действует</option><option value="archived">Архив</option></select></label>
     {organizations.filter(o=>o.id!==organization.id && o.role==='admin').map(o=><label key={o.id}><input type="checkbox" checked={values.sharedWith.includes(o.id)}

@@ -5,7 +5,7 @@ import {externalSourceUrl} from './knowledge-citation-url.mjs'
 export const sharedDocument=org=>sql`(d.org_id=${org} OR ${org}=ANY(d.shared_with))`
 export const activeDocument=org=>sql`${sharedDocument(org)} AND d.document_state='current' AND (d.valid_until IS NULL OR d.valid_until>=current_date)`
 const policy=z.strictObject({revision:z.number().int().nonnegative(),sharedWith:z.array(z.string().min(1).max(128)).max(100),
-  validUntil:z.iso.date().nullable(),state:z.enum(['current','archived']),note:z.string().trim().max(1000)})
+  sourceDate:z.iso.date().nullable().optional(),validUntil:z.iso.date().nullable(),state:z.enum(['current','archived']),note:z.string().trim().max(1000)})
 const kinds=['species','protection','territory','law','position','organization','date']
 const entry=z.strictObject({revision:z.number().int().nonnegative(),kind:z.enum(kinds),name:z.string().trim().min(1).max(180),
   information:z.string().trim().min(1).max(3000),url:externalSourceUrl,checkedOn:z.iso.date(),validUntil:z.iso.date().nullable()})
@@ -22,7 +22,7 @@ export function registerKnowledgePolicy(app,db,user,member){
         AND (org_id=${org} OR org_id=ANY(ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(peers)}::jsonb)))) FOR SHARE`)
       if(!grants.rows.some(row=>row.org_id===org)||peers.some(id=>!grants.rows.some(row=>row.org_id===id)))reject(403,'Для изменения доступа нужны права администратора выбранных учреждений.')
       const result=await tx.execute(sql`UPDATE knowledge_documents SET shared_with=ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(peers)}::jsonb)),
-        valid_until=${v.validUntil},document_state=${v.state},source_note=${v.note},policy_revision=policy_revision+1
+        source_date=CASE WHEN ${v.sourceDate!==undefined} THEN ${v.sourceDate??null}::date ELSE source_date END,valid_until=${v.validUntil},document_state=${v.state},source_note=${v.note},policy_revision=policy_revision+1
         WHERE id=${doc} AND org_id=${org} AND policy_revision=${v.revision} RETURNING policy_revision AS revision`)
       if(!result.rowCount)reject(409,'Документ недоступен или его настройки изменились.')
       return result.rows[0]

@@ -103,7 +103,7 @@ function Library({organization,organizations}){
     <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button>
     {catalog && <>{catalog.documents.length===0?<p>Проиндексированных документов пока нет.</p>:<ul>
       {catalog.documents.map(row=><li key={row.id}><a href={'/api'+base+'/knowledge-documents/'+row.id+'/revisions/'+row.revision+'/pages/1/original'}>{row.title}</a>
-        {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}{row.state==='archived'?' · В архиве':''}{row.validUntil && ' · По '+row.validUntil}{row.note && <p>{row.note}</p>}
+        {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}{row.sourceDate && ' · Документ от '+row.sourceDate}{row.state==='archived'?' · В архиве':''}{row.validUntil && ' · По '+row.validUntil}{row.note && <p>{row.note}</p>}
         {row.owner===organization.id && organization.role==='admin' && <DocumentPolicy key={row.policyRevision} document={row} organization={organization} organizations={organizations} onSaved={()=>setRefresh(n=>n+1)}/>}</li>)}</ul>}
       {editors.includes(organization.role) && <details><summary>Добавить документ или редакцию</summary>
         <div className="fields"><label>Загрузить файл на проверку<input type="file" accept=".pdf,.docx,.xlsx,.txt,.htm,.html" disabled={uploading}

@@ -60,6 +60,17 @@ export async function runDeferredEditorAi(db,execute=runEditorialAi){
     FROM next WHERE j.id=next.id RETURNING j.*`)).rows[0]
   if(!job)return false
   let response
+  const controller=new AbortController()
+  let checking=false
+  const watch=setInterval(async()=>{
+    if(checking || controller.signal.aborted)return
+    checking=true
+    try{
+      const current=await db.execute(sql`SELECT 1 FROM deferred_editor_ai WHERE id=${job.id} AND lease=${token} AND state='running'`)
+      if(!current.rowCount)controller.abort()
+    }catch{controller.abort()}finally{checking=false}
+  },1000)
+  watch.unref()
   const heartbeat=setInterval(()=>{
     db.execute(sql`UPDATE deferred_editor_ai SET next_at=now()+interval '15 minutes'
       WHERE id=${job.id} AND lease=${token} AND state='running'`).catch(()=>{})
@@ -69,13 +80,14 @@ export async function runDeferredEditorAi(db,execute=runEditorialAi){
     const permitted=await db.execute(sql`SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
       WHERE m.org_id=${job.org_id} AND m.user_id=${job.actor_id} AND ${canEdit}`)
     if(!permitted.rowCount)response={status:403,error:'Доступ автора к операции отозван'}
+    else if(job.attempts>6)response={status:409,error:'Достигнут предел повторов после прерывания обработки.'}
     else if(job.payload.action==='feed-topics' && !(await db.execute(sql`SELECT 1 FROM feed_candidates WHERE id=${job.payload.candidateId}
       AND org_id=${job.org_id} AND decision='pending' AND title=${job.payload.title} AND source_excerpt IS NOT DISTINCT FROM ${job.payload.body}`)).rowCount)
       response={status:409,error:'Исходная запись изменилась или уже обработана'}
-    else if(['search','image-search'].includes(job.payload.action))response=await runSourceSearch(db,{id:job.actor_id},job.payload)
-    else response=await execute(db,{id:job.actor_id},job.payload)
+    else if(['search','image-search'].includes(job.payload.action))response=await runSourceSearch(db,{id:job.actor_id},job.payload,{signal:controller.signal})
+    else response=await execute(db,{id:job.actor_id},job.payload,{signal:controller.signal})
   }catch(error){response={status:error.statusCode??503,error:'Не удалось выполнить отложенное задание'}}
-  finally{clearInterval(heartbeat)}
+  finally{clearInterval(heartbeat);clearInterval(watch)}
   const retryable=[429,503].includes(response.status)||response.retryable
   const state=response.status===200?'done':retryable && job.attempts<6?'waiting':'failed'
   if(state==='failed' && retryable)response.error='После шести попыток задание остановлено. '+(response.error || 'Бесплатный маршрут недоступен.')

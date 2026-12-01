@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {searchDomain} from '../src/search-site.js'
 import {sql} from 'drizzle-orm'
-import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
+import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestFreeSearch,requestFreeImageSearch} from './free-search-transport.mjs'
 
 const enginesByAction=new Map([['search',new Set(['searxng','tavily','exa'])],['image-search',new Set(['searxng','tavily'])]])
@@ -25,7 +25,7 @@ async function canSend(tx){
   return result.rowCount===1
 }
 
-export async function runSourceSearch(db,actor,input,{env=process.env,transport}={}){
+export async function runSourceSearch(db,actor,input,{env=process.env,transport,signal}={}){
   const org=input?.organization,query=typeof input?.query==='string'?input.query.trim():''
   const operation=input?.action,engines=enginesByAction.get(operation)
   const namespace=operation==='image-search'?'image-search':'source-search'
@@ -71,8 +71,8 @@ export async function runSourceSearch(db,actor,input,{env=process.env,transport}
           JOIN users u ON u.id=m.user_id WHERE p.id=${route.id} AND p.org_id=${org} AND p.revision=${route.revision}
           AND p.enabled AND u.id=${actor.id} AND NOT u.disabled AND m.role IN ('editor','approver','admin') FOR SHARE OF p,m,u`)
         if(!current.rowCount)return {status:403,error:'Доступ или настройки поиска изменились.'}
-        return execute(searchPhrase,reservation.route,{env})
-      })
+        return execute(searchPhrase,reservation.route,{env,signal})
+      }).finally(()=>finishFreeAiRoute(db,reservation))
       if(response===recoveryStop)return response
       if(response.status===200 && Array.isArray(response.data?.results)){
         const results=site?response.data.results.filter(result=>withinSite(result,site)):response.data.results

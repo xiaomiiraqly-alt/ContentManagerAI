@@ -4,9 +4,13 @@ import { api } from './Access'
 const kinds = {
   'openai-compatible': 'OpenAI-совместимый API', groq: 'Groq', zai: 'Z.AI',
   openrouter: 'OpenRouter', gemini: 'Gemini', cloudflare: 'Cloudflare Workers AI',
-  ollama: 'Ollama', 'llama.cpp': 'llama.cpp', searxng: 'SearXNG', tavily: 'Tavily', exa: 'Exa',
+  comfyui:'ComfyUI', 'local-cli':'Локальный обработчик', ollama: 'Ollama', 'llama.cpp': 'llama.cpp', searxng: 'SearXNG', tavily: 'Tavily', exa: 'Exa',
 }
+const modelControls={temperature:['Температура',0,2,0.1],contextTokens:['Контекст, токенов',128,2000000,1],outputTokens:['Ответ, до токенов',1,131072,1],
+  concurrency:['Одновременных запросов',1,1000,1],requestsMinute:['Запросы за минуту',0,1000000000,1],requestsDay:['Запросы за сутки',0,1000000000,1],
+  tokensMinute:['Токены за минуту',0,1000000000,1],tokensDay:['Токены за сутки',0,1000000000,1]}
 const operations = {
+  vision:'Анализ фото и видео',ocr:'Распознавание текста',asr:'Распознавание речи','image-generation':'Синтез изображений','video-generation':'Синтез видео',
   generate: 'Генерация текста', adapt: 'Адаптация', hashtags: 'Хештеги', revise: 'Правка',
   embeddings: 'Смысловой поиск по документам', review: 'Рецензия', 'process-step': 'Этап сценария', 'feed-topics': 'Подбор тем', search: 'Поиск', 'image-search': 'Поиск фотографий',
 }
@@ -57,6 +61,7 @@ function ProviderEditor({ initial, save, close, busy }) {
     setError('')
     await save(initial.id, { name: name.trim(), kind, baseUrl: baseUrl.trim(), local, enabled, freeConfirmed,
       keyAlias: local ? '' : keyAlias.trim(), revision, requestLimit: Number(form.requestLimit), windowSeconds: Number(form.windowSeconds),
+      modelOptions:Object.fromEntries(Object.entries(form.modelOptions||{}).filter(([,v])=>v!=='').map(([k,v])=>[k,Number(v)])),
       routes: routes.map(route => ({ operation: route.operation.trim(), model: route.model.trim(), priority: Number(route.priority),
         allowExternal: (!local || kind === 'searxng') && route.allowExternal, freeConfirmed: route.freeConfirmed })) })
   }
@@ -87,6 +92,10 @@ function ProviderEditor({ initial, save, close, busy }) {
     {initial.originRef && form.baseUrl === initial.baseUrl && form.kind === initial.kind && form.local === initial.local && <p>
       Разрешение серверного адреса — {initial.originApproved ? 'подтверждено' : 'ожидает настройки на VPS'}.
       {' '}Переменная <code style={{overflowWrap:'anywhere'}}>{initial.originRef}</code>.</p>}
+    <details><summary>Параметры модели и дополнительные лимиты</summary>
+      {Object.entries(modelControls).map(([key,[label,min,max,step]])=><label key={key}>{label}<input type="number" min={min} max={max} step={step}
+        value={form.modelOptions?.[key]??''} onChange={e=>field('modelOptions',{...form.modelOptions,[key]:e.target.value})}/></label>)}
+    </details>
     <h4>Операции и модели</h4>
     <p>Сначала используются локальные модели. В каждой группе меньший номер означает более высокий приоритет.</p>
     {routes.map(route => <fieldset key={route.uiKey}><legend>{operations[route.operation] || route.operation || 'Операция'}</legend>
@@ -111,6 +120,7 @@ function ProviderEditor({ initial, save, close, busy }) {
 }
 
 function ProviderSettings({ organization }) {
+  const [diagnostics,setDiagnostics]=useState({})
   const [rows, setRows] = useState(null)
   const [initial, setInitial] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -143,6 +153,16 @@ function ProviderSettings({ organization }) {
     {rows?.map(row => <section key={row.id}><h4>{row.name}</h4>
       <p>{kinds[row.kind]} · {row.local ? 'Локальный сервер' : 'Внешний сервис'} · {row.enabled ? 'Включён' : 'Выключен'}</p>
       <Quota row={row}/>
+      <button type="button" className="secondary" disabled={busy} onClick={async()=>{
+        setBusy(true);setError('')
+        try{const response=await api(base+'/'+row.id+'/models','POST',{});setDiagnostics(old=>({...old,[row.id]:response}))}
+        catch(e){setError(e.message)}finally{setBusy(false)}
+      }}>Проверить подключение и доступные модели</button>
+      {diagnostics[row.id] && <details open><summary>Каталог поставщика · {new Date(diagnostics[row.id].checkedAt).toLocaleString('ru-RU')}</summary>
+        <p>{diagnostics[row.id].models.join(', ')||'Пустой каталог'}</p>
+        <p>{diagnostics[row.id].missing.length?'Назначенные модели отсутствуют: '+diagnostics[row.id].missing.join(', '):'Все назначенные модели присутствуют.'}</p>
+        {diagnostics[row.id].account?<p>Бесплатный аккаунт: {String(diagnostics[row.id].account.freeTier??'неизвестно')}. Остаток лимита ключа, USD: {diagnostics[row.id].account.remainingUsd??'не задан'}. Расход, USD: {diagnostics[row.id].account.spentUsd??'неизвестен'}.</p>:<p>Поставщик не подтвердил тариф или денежный остаток этим API.</p>}
+      </details>}
       <button type="button" className="secondary" disabled={busy || !!initial} onClick={() => {setNotice(''); setInitial(row)}}>Настроить {row.name}</button>
     </section>)}
     {rows && !initial && <button type="button" className="secondary" disabled={busy} onClick={() => {setNotice(''); setInitial(newProvider())}}>Добавить поставщика</button>}

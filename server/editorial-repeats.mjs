@@ -1,6 +1,6 @@
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
-import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
+import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestLocalEmbeddings} from './local-embeddings.mjs'
 
 const pageSize=24
@@ -34,11 +34,11 @@ async function vectorScores(db,org,actor,query,rows) {
   const key={org,actor,operation:'embeddings'}
   const {routes}=await listFreeAiRoutes(db,key)
   for(const route of routes.filter(row=>row.local)){
-    const held=await reserveFreeAiRoute(db,{...key,id:route.id,revision:route.revision,model:route.model})
+    const held=await reserveFreeAiRoute(db,{...key,id:route.id,revision:route.revision,model:route.model,tokens:4800*(relevant.length+1)})
     if(!held.ok)continue
     // Compare representations prepared by the same model with the same passage prefix.
     const input=[query,...relevant.map(row=>row.title+' '+row.body)].map(text=>text.slice(0,1200))
-    const result=await requestLocalEmbeddings(input,held.route,{purpose:'passage'})
+    const result=await requestLocalEmbeddings(input,held.route,{purpose:'passage'}).finally(()=>finishFreeAiRoute(db,held))
     if(result.status===429)await recordFreeAiRateLimit(db,{org,id:route.id,revision:route.revision,retryAfterSeconds:result.retryAfterSeconds})
     if(result.status!==200)continue
     const [base,...vectors]=result.vectors

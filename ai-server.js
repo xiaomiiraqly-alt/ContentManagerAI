@@ -31,7 +31,7 @@ export function localModelTimeout(env=process.env) {
   return Number.isInteger(seconds) && seconds>=1 && seconds<=300 ? seconds*1000 : 60000
 }
 
-export async function requestModel(input,env) {
+export async function requestModel(input,env,{signal}={}) {
   const {action}=input
   if(!env.EDITOR_AI_MODEL && action==='feed-topics') return {status:503,error:'Локальная модель подбора тем не подключена.'}
   if(!env.EDITOR_AI_MODEL) return {status:503,error:'Модель не подключена. Доступно применение шаблонов.'}
@@ -44,7 +44,7 @@ export async function requestModel(input,env) {
       const result = await fetch(base.href.replace(/\/$/, '') + '/chat/completions', {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(localModelTimeout(env)),
+        signal: signal?AbortSignal.any([signal,AbortSignal.timeout(localModelTimeout(env))]):AbortSignal.timeout(localModelTimeout(env)),
         headers: {
           'Content-Type': 'application/json',
           ...(env.EDITOR_AI_API_KEY ? { Authorization: 'Bearer ' + env.EDITOR_AI_API_KEY } : {}),

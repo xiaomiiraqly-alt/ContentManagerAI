@@ -34,6 +34,9 @@ test('семантический поиск постепенно индекси�
   await pool.query(await readFile(new URL('../server/071.sql',import.meta.url),'utf8'))
   await pool.query(await readFile(new URL('../server/095.sql',import.meta.url),'utf8'))
   await editorialMigration(pool,['knowledge_documents','free_ai_providers','free_ai_reservations'])
+  // The index handler claims work with the same controls introduced for all queues in 104.sql.
+  await pool.query('ALTER TABLE knowledge_index_jobs ADD COLUMN priority smallint NOT NULL DEFAULT 0 CHECK(priority BETWEEN -1 AND 1), ADD COLUMN on_hold boolean NOT NULL DEFAULT false')
+  await pool.query("ALTER TABLE knowledge_index_jobs ADD COLUMN on_hold boolean DEFAULT false, ADD COLUMN priority smallint DEFAULT 0; CREATE TABLE process_worker_control(singleton boolean primary key,paused boolean); INSERT INTO process_worker_control VALUES(true,false)")
   const actor=randomUUID(),other=randomUUID(),provider=randomUUID()
   for(const [id,org] of [[actor,'parks'],[other,'ministry']]){
     await pool.query('INSERT INTO users(id,login,hash) VALUES($1,$2,$3)',[id,org,'fixture'])

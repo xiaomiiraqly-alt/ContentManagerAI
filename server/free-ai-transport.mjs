@@ -86,14 +86,14 @@ async function postJson(url,request,options,body){
   })
 }
 
-export async function requestGatewayJson(url,{access='public',method='POST',headers={},body},{lookup=dnsLookup,request,dnsMs=3000,requestMs=60000}={}){
+export async function requestGatewayJson(url,{access='public',method='POST',headers={},body},{lookup=dnsLookup,request,dnsMs=3000,requestMs=60000,signal}={}){
   let pinned
   try{pinned=await pinnedAddress(url.hostname,lookup,dnsMs,access)}
   catch{return {status:503,error:'Не удалось подтвердить разрешённый адрес поставщика.'}}
   const controller=new AbortController()
   const timer=setTimeout(()=>controller.abort(),requestMs)
   try{
-    const options={method,agent:false,signal:controller.signal,headers:{'accept-encoding':'identity',...headers},
+    const options={method,agent:false,signal:signal?AbortSignal.any([signal,controller.signal]):controller.signal,headers:{'accept-encoding':'identity',...headers},
       family:pinned.family,autoSelectFamily:false,
       lookup:(_host,opts,done)=>opts.all?done(null,[pinned]):done(null,pinned.address,pinned.family)}
     const result=await postJson(url,request??(url.protocol==='https:'?httpsRequest:httpRequest),options,body)
@@ -122,6 +122,26 @@ function editorialFormat({action,channels,evidence,resultSections}) {
   return schema && {type:'json_schema',json_schema:{name:'editorial_'+action,strict:true,schema}}
 }
 
+export async function inspectFreeModels(config,deps){
+  let target
+  try{target=route(config)}catch{return {status:422,error:'Маршрут не поддерживает проверку списка моделей или запрещён политикой.'}}
+  const {url,access,local}=target,headers={}
+  url.pathname=url.pathname.replace(/chat\/completions$/,'models')
+  if(!local && config.apiKey)headers.authorization='Bearer '+config.apiKey
+  const response=await requestGatewayJson(url,{access,method:'GET',headers},deps)
+  if(response.status!==200)return response
+  if(!Array.isArray(response.json?.data))return {status:502,error:'Поставщик не вернул каталог моделей.'}
+  const models=response.json.data.map(row=>row?.id).filter(id=>typeof id==='string' && id.length<=300).slice(0,10000)
+  let account=null
+  if(config.kind==='openrouter' && headers.authorization){
+    const keyUrl=new URL(url);keyUrl.pathname='/api/v1/key'
+    const key=await requestGatewayJson(keyUrl,{access,method:'GET',headers},deps)
+    const v=key.json?.data
+    if(key.status===200 && v)account={freeTier:typeof v.is_free_tier==='boolean'?v.is_free_tier:null,
+      remainingUsd:Number.isFinite(v.limit_remaining)?v.limit_remaining:null,spentUsd:Number.isFinite(v.usage)?v.usage:null}
+  }
+  return {status:200,data:{models,account,checkedAt:new Date().toISOString()}}
+}
 export async function requestFreeEditorial(input,config,deps){
   let target
   try{target=route(config)}catch{return {status:503,error:'Маршрут модели запрещён или настроен не полностью.'}}
@@ -130,6 +150,12 @@ export async function requestFreeEditorial(input,config,deps){
   let body
   try{
     const payload=editorialRequestBody(input,config.model)
+    const options=config.modelOptions||{}
+    if(options.temperature!==undefined)payload.temperature=options.temperature
+    if(options.outputTokens)payload.max_tokens=options.outputTokens
+    // UTF-8 bytes conservatively bound input tokens without a model-specific tokenizer.
+    if(options.contextTokens && Buffer.byteLength(JSON.stringify(payload.messages))+(payload.max_tokens||0)>options.contextTokens)
+      return {status:422,error:'Запрос превышает настроенный контекст модели.'}
     if(config.kind==='llama.cpp')payload.response_format=editorialFormat(input)
     body=JSON.stringify(payload)
   }

@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import {productionContext} from './editorial-catalog.mjs'
 import {sql} from 'drizzle-orm'
-import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
+import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestFreeEditorial} from './free-ai-transport.mjs'
 import {generateEditorialText,requestModel} from '../ai-server.js'
 
@@ -25,7 +25,7 @@ export function monthlyAiLimit(org,env=process.env) {
     return limit
 }
 
-export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,previewPrompt,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
+export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,previewPrompt,signal,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
   if(!(await db.execute(sql`SELECT automation_allowed('generation',${input.organization}) AS allowed`)).rows[0]?.allowed)
     return {status:409,error:'Генерация отключена в центре автоматизации'}
   await verifyKnowledgeCitations(db,input.organization,input.evidence??[])
@@ -100,7 +100,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
         if(!guard.rowCount)return {ok:false,reason:'policy'}
       }
       const reserved=provider?await reserveFreeAiRoute(tx,{org:input.organization,actor:actor.id,operation:input.action,
-        id:provider.id,revision:provider.revision,model:provider.model,env}):null
+        id:provider.id,revision:provider.revision,model:provider.model,tokens:reserve,env}):null
       if(reserved && !reserved.ok)return reserved
       await tx.execute(sql`INSERT INTO ai_operations(id,org_id,actor_id,action,model,reserved_tokens,rules_revision,prompt_revision)
         VALUES(${id},${input.organization},${actor.id},${input.action},${config.EDITOR_AI_MODEL || null},${reserve},${rule?.revision ?? null},${input.action==='process-step'?null:revision})`)
@@ -111,7 +111,9 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
       if(reservation.reason==='quota')return {status:429,retryable:true,retryAt:reservation.retryAt,error:'Бесплатная квота исчерпана'}
       return {status:503,retryable:true,error:'Бесплатный маршрут недоступен для этой операции'}
     }
-    const attempt=reservation?await providerTransport(payload,reservation.route):await transport(payload,config)
+    let attempt
+    try{attempt=reservation?await providerTransport(payload,reservation.route,{signal}):await transport(payload,config,{signal})}
+    finally{if(reservation)await finishFreeAiRoute(db,reservation,attempt?.tokens)}
     if(provider && attempt.status===429)attempt.retryAt=await recordFreeAiRateLimit(db,{org:input.organization,id:provider.id,revision:provider.revision,retryAfterSeconds:attempt.retryAfterSeconds})
     await db.execute(sql`UPDATE ai_operations SET response_status=${attempt.status},tokens=${attempt.tokens ?? null},reserved_tokens=CASE WHEN ${attempt.status}::integer=503 OR ${Boolean(attempt.retryable)} THEN 0 ELSE reserved_tokens END,finished_at=now() WHERE id=${id}`)
     if(attempt.status===200 && attempt.data) {

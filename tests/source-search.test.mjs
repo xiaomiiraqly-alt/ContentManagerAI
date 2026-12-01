@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -23,6 +24,7 @@ test('поиск источников соблюдает разрешения, �
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
   for(const name of ['001','016','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  await editorialMigration(pool,['free_ai_reservations','free_ai_providers'])
   await pool.query('CREATE TABLE restore_delivery_guard(singleton boolean primary key,recovery_id uuid); INSERT INTO restore_delivery_guard VALUES(true,NULL)')
   const first={id:randomUUID()},second={id:randomUUID()}
   for(const actor of [first,second]){

@@ -25,7 +25,7 @@ function Pages({page,setPage,more}){
     <span> Страница {page+1} </span><button type="button" className="secondary" disabled={!more} onClick={()=>setPage(page+1)}>Далее</button></nav>
 }
 
-function AssetPreview({id}){
+function ImagePreview({id}){
   const [result,setResult]=useState(null)
   useEffect(()=>{
     const controller=new AbortController()
@@ -51,6 +51,15 @@ function AssetPreview({id}){
     <p role="status">{result?.error ?? 'Загружаем изображение…'}</p>
 }
 
+function AssetPreview({asset}){
+  const endpoint='/api/assets/'+asset.id+'/preview',document=/\.(pdf|docx|xlsx|txt|html?)$/i.test(asset.name)
+  const {data,error}=useCatalogPage(document?endpoint.slice(4):null)
+  if(document)return <pre className="whitespace-pre-wrap">{error || data?.text || 'Загружаем страницы…'}</pre>
+  if(/\.(mp4|m4v|mov)$/i.test(asset.name))return <video controls preload="metadata" className="max-w-full" src={endpoint}/>
+  if(/\.(ogg|opus|mp3|wav)$/i.test(asset.name))return <audio controls preload="metadata" src={endpoint}/>
+  return <ImagePreview id={asset.id}/>
+}
+
 function Details({asset,base,editable,refresh,onMaterial,onSelect}){
   const [folder,setFolder]=useState(asset.folder)
   const [tags,setTags]=useState(asset.tags.join('\n')),[collections,setCollections]=useState(asset.collections.join('\n'))
@@ -68,11 +77,11 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
   return <section aria-label={'Сведения о файле '+asset.name}>
     {asset.state==='clean' && <div className="flex flex-wrap gap-2">
       <a className="secondary" href={'/api/assets/'+asset.id+'/download'} download>Скачать оригинал</a>
-      {asset.bytes<=20*1024*1024 && /\.(png|jpe?g|webp)$/i.test(asset.name) &&
-        <button type="button" className="secondary" onClick={()=>setPreview(!preview)}>{preview?'Скрыть изображение':'Показать изображение'}</button>}
+      {(/\.(mp4|m4v|mov|ogg|opus|mp3|wav)$/i.test(asset.name) || asset.bytes<=20*1024*1024 && /\.(png|jpe?g|webp|pdf|docx|xlsx|txt|html?)$/i.test(asset.name)) &&
+        <button type="button" className="secondary" onClick={()=>setPreview(!preview)}>{preview?'Скрыть предпросмотр':'Открыть предпросмотр'}</button>}
       {onSelect && <button type="button" className="secondary" onClick={()=>onSelect(asset)}>Выбрать оригинал</button>}
     </div>}
-    {preview && <AssetPreview id={asset.id}/>}
+    {preview && <AssetPreview asset={asset}/>}
     <form onSubmit={store}><fieldset className="fields" disabled={!editable || busy}>
       <label>Папка<input value={folder} onChange={e=>setFolder(e.target.value)} maxLength={180}/></label>
       <label>Коллекции, по одной в строке<textarea rows={2} value={collections} onChange={e=>setCollections(e.target.value)}/></label>
@@ -81,6 +90,8 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
     </fieldset></form>
     {message && <p role="alert">{message}</p>}
     <AssetRights id={asset.id}/>
+    {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&
+      <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/documentary','POST',{});refresh()}catch(e){setMessage(e.message)}}}>Подтверждаю документальное происхождение оригинала</button>}
     <details onToggle={e=>setHistory(e.currentTarget.open)}><summary>История использования</summary>
       {history && (uses.error?<p role="alert">{uses.error}</p>:!uses.data?<p role="status">Загрузка…</p>:<>
         {uses.data.rows.length===0?<p>Файл пока не прикреплён к материалам.</p>:<ul>{uses.data.rows.map(item=><li key={[item.materialId,item.revision,item.kind].join('/')}>

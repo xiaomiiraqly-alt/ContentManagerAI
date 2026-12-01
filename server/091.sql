@@ -6,3 +6,4 @@ CREATE TABLE local_image_jobs (
  asset_id uuid REFERENCES assets(id), error text, created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX local_image_jobs_pending ON local_image_jobs(created_at) WHERE state='queued';
+ALTER TABLE assets ADD COLUMN origin_confirmed_by uuid REFERENCES users(id);

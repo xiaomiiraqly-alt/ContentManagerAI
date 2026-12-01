@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {VideoTimeline} from './VideoTimeline'
 import {api} from './Access'
 
 const products={
@@ -7,7 +8,8 @@ const products={
   captions:{label:'Встроенные субтитры WebVTT',extension:'vtt'}
 }
 
-export default function VideoExport({id}) {
+export default function VideoExport({id,organization,onAttach}) {
+  const [options,setOptions]=useState({})
   const [kind,setKind]=useState('clip')
   const [start,setStart]=useState('0')
   const [end,setEnd]=useState('10')
@@ -54,7 +56,7 @@ export default function VideoExport({id}) {
       setMessage('Укажите начало и конец фрагмента длительностью до 120 секунд.')
       return
     }
-    await enqueue({kind,start:from,end:kind==='cover'?from:to})
+    await enqueue({kind,start:from,end:kind==='cover'?from:to,options})
   }
   return <details onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>Подготовить видео</summary>
@@ -64,6 +66,7 @@ export default function VideoExport({id}) {
       </select></label>
       <label>{kind==='cover'?'Время кадра, с':'Начало фрагмента, с'}<input type="number" min="0" step="0.001" value={start} onChange={event=>setStart(event.target.value)}/></label>
       {kind!=='cover' && <label>Конец фрагмента, с<input type="number" min="0" step="0.001" value={end} onChange={event=>setEnd(event.target.value)}/></label>}
+      <VideoTimeline id={id} organization={organization} options={options} setOptions={setOptions} start={start} end={end} onStart={s=>{setStart(String(s));setEnd(String(s+5))}}/>
       <button type="button" className="secondary" onClick={download}>{busy?'Сохранение…':'Поставить в очередь'}</button>
     </fieldset>
     {listError && <small role="alert">{listError}</small>}
@@ -72,9 +75,13 @@ export default function VideoExport({id}) {
       return <li key={job.id}>
         {products[job.kind].label} · {from}{job.kind==='cover'?'':'–'+to} с · {' '}
         {job.state==='ready'
-          ? <a href={'/api'+path+'/'+job.id+'/download'} download>Скачать</a>
+          ? <><button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{
+              const asset=await api(path+'/'+job.id+'/attach','POST',{})
+              if(asset.state==='clean' && onAttach){onAttach({id:asset.id,name:asset.name,caption:''});setMessage('Результат выбран для вложения.')}
+              else setMessage(asset.state==='quarantine'?'Экспорт сохранён в медиатеку. Повторите после проверки карантина.':'Результат доступен в медиатеке.')
+            }catch(e){setMessage(e.message)}finally{setBusy(false)}}}>В медиатеку и вложения</button> <a href={'/api'+path+'/'+job.id+'/download'} download>Скачать</a></>
           : job.state==='queued' ? 'В очереди или обработке'
-          : <>{job.error} <button type="button" disabled={busy} onClick={()=>enqueue({kind:job.kind,start:from,end:to})}>Повторить</button></>}
+          : <>{job.error} <button type="button" disabled={busy} onClick={()=>enqueue({kind:job.kind,start:from,end:to,options:job.options??{}})}>Повторить</button></>}
       </li>
     })}</ul>}
     {message && <small role="status">{message}</small>}

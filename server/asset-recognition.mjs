@@ -6,24 +6,38 @@ import {execFile} from 'node:child_process'
 import {sql} from 'drizzle-orm'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {z} from 'zod'
+import {fileDigest} from './file-digest.mjs'
+import {speechSegments} from './speech-segments.mjs'
 import {withMediaInput} from './media-input.mjs'
 
 const kindType=z.enum(['ocr','transcript']),maxBytes=25*1024*1024,run=promisify(execFile)
 const editors=['editor','approver','admin']
 const fields=sql`id,kind,state,attempts,detail,next_at,updated_at`
 const failure=(statusCode,message)=>Object.assign(new Error(message),{statusCode})
-function requireClean(asset){
+function requireClean(asset,kind){
   if(asset.state!=='clean' || !asset.sha256)throw failure(409,'Оригинал должен пройти проверку')
-  if(asset.bytes>maxBytes)throw failure(413,'Выберите оригинал размером до 25 МБ')
+  if(asset.bytes>(kind==='transcript'?500*1024*1024:maxBytes))throw failure(413,'Оригинал превышает предел размера для выбранной обработки')
 }
 async function cached(db,asset,kind){
   const query=kind==='ocr'
     ? sql`SELECT recognized_text AS text FROM asset_ocr WHERE asset_id=${asset.id} AND source_hash=${asset.sha256}`
-    : sql`SELECT transcript AS text FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} AND btrim(transcript)<>''`
+    : sql`SELECT transcript AS text,segments FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} AND btrim(transcript)<>''`
   return (await db.execute(query)).rows[0] ?? null
 }
 async function recognize(db,root,asset,kind){
-  requireClean(asset)
+  requireClean(asset,kind)
+  if(kind==='transcript'){
+    const existing=await cached(db,asset,kind)
+    if(existing?.segments?.length)return existing
+    return withMediaInput(join(root,asset.id),async path=>{
+      if(await fileDigest(path)!==asset.sha256)throw failure(409,'Контрольная сумма оригинала не совпадает.')
+      const result=await speechSegments(path)
+      await db.execute(sql`INSERT INTO asset_transcripts(asset_id,source_hash,transcript,segments)
+        VALUES(${asset.id},${asset.sha256},${result.text},${JSON.stringify(result.segments)}::jsonb)
+        ON CONFLICT(asset_id) DO UPDATE SET transcript=excluded.transcript,segments=excluded.segments,source_hash=excluded.source_hash,created_at=now()`)
+      return result
+    })
+  }
   const file=await open(join(root,asset.id),'r')
   let bytes
   try{
@@ -41,19 +55,7 @@ async function recognize(db,root,asset,kind){
   const existing=await cached(db,asset,kind)
   if(existing)return existing
   let text
-  if(kind==='transcript'){
-    if(!process.env.WHISPER_MODEL_PATH)throw failure(503,'Локальная модель Whisper.cpp не настроена.')
-    if(bytes.toString('ascii',0,4)!=='RIFF' || bytes.toString('ascii',8,12)!=='WAVE')throw failure(422,'Для расшифровки выберите запись WAV')
-    try{
-      const result=await withMediaInput(bytes,path=>run(process.env.WHISPER_CLI_PATH || 'whisper-cli',
-        ['-m',process.env.WHISPER_MODEL_PATH,'-f',path,'-l','ru','-nt','-np'],{timeout:300000,killSignal:'SIGKILL',maxBuffer:2*1024*1024,windowsHide:true}))
-      text=result.stdout.trim()
-    }catch{throw failure(503,'Whisper.cpp не завершил расшифровку. Проверьте программу, модель и формат WAV.')}
-    if(!text)throw failure(422,'Речь не распознана. Проверьте аудиозапись и формат WAV.')
-    await db.execute(sql`INSERT INTO asset_transcripts(asset_id,source_hash,transcript) VALUES(${asset.id},${asset.sha256},${text})
-      ON CONFLICT(asset_id) DO UPDATE SET transcript=excluded.transcript,source_hash=excluded.source_hash,created_at=now()
-      WHERE asset_transcripts.source_hash<>excluded.source_hash OR btrim(asset_transcripts.transcript)=''`)
-  }else{
+  {
     const png=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
     if(!png && bytes.subarray(0,3).toString('hex')!=='ffd8ff')throw failure(422,'Распознавание поддерживает изображения PNG и JPEG')
     try{
@@ -84,8 +86,8 @@ export function registerAssetRecognition(app,db,user,fail,root){
       return {result:asset.state==='clean'?await cached(db,asset,kind):null}
     })
     app.post(base+'/'+kind,async(req,res)=>{
-      const actor=await user(req),asset=await access(db,req,actor,false)
-      requireClean(asset)
+      const actor=await user(req),asset=await access(db,req,actor,true)
+      requireClean(asset,kind)
       if(active[kind]>=(kind==='ocr'?2:1))fail(429,'Обработка занята. Повторите позже.')
       active[kind]++
       try{
@@ -101,10 +103,13 @@ export function registerAssetRecognition(app,db,user,fail,root){
     const actor=await user(req),{kind}=z.strictObject({kind:kindType}).parse(req.body)
     const job=await db.transaction(async tx=>{
       const asset=await access(tx,req,actor,true)
-      requireClean(asset)
+      requireClean(asset,kind)
       const inserted=await tx.execute(sql`INSERT INTO asset_recognition_jobs(id,asset_id,actor_id,kind,source_hash,state)
         VALUES(${randomUUID()},${asset.id},${actor.id},${kind},${asset.sha256},'queued')
-        ON CONFLICT(asset_id,source_hash,kind) DO NOTHING RETURNING ${fields}`)
+        ON CONFLICT(asset_id,source_hash,kind) DO UPDATE SET state='queued',next_at=now(),attempts=0,actor_id=excluded.actor_id
+        WHERE asset_recognition_jobs.kind='transcript' AND asset_recognition_jobs.state='done'
+          AND NOT EXISTS(SELECT 1 FROM asset_transcripts t WHERE t.asset_id=excluded.asset_id AND jsonb_array_length(t.segments)>0)
+        RETURNING ${fields}`)
       return inserted.rows[0] ?? (await tx.execute(sql`SELECT ${fields} FROM asset_recognition_jobs
         WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} AND kind=${kind}`)).rows[0]
     })
@@ -123,7 +128,7 @@ export function registerAssetRecognition(app,db,user,fail,root){
     const actor=await user(req),id=z.uuid().parse(req.params.job),action=z.enum(['retry','cancel']).parse(req.params.action)
     return db.transaction(async tx=>{
       const asset=await access(tx,req,actor,true)
-      if(action==='retry')requireClean(asset)
+      if(action==='retry')requireClean(asset,'transcript')
       const job=(await tx.execute(sql`SELECT ${fields} FROM asset_recognition_jobs WHERE asset_id=${asset.id} AND id=${id}
         AND source_hash=${asset.sha256} FOR UPDATE`)).rows[0]
       if(!job)fail(404,'Задание недоступно.')

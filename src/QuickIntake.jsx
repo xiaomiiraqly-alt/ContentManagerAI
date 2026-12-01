@@ -6,7 +6,7 @@ import {originalSizeHint,uploadOriginal} from './original-upload'
 export default function QuickIntake({workspace,organization,onSave}){
   const available=workspace.channels.filter(channel=>organization==='all' || channel.org_id===organization)
   const key='contentmanager.intake.'+workspace.user.id+'.'+organization
-  const blank=()=>({id:crypto.randomUUID(),title:'',body:'',eventDate:'',channel:available[0]?.id ?? '',names:[],assetIds:[]})
+  const blank=()=>({id:crypto.randomUUID(),title:'',body:'',eventDate:'',place:'',participants:'',result:'',reference:'',comment:'',channel:available[0]?.id ?? '',names:[],assetIds:[]})
   const [draft,setDraft]=useState(()=>{
     try{
       const cached=JSON.parse(sessionStorage.getItem(key))
@@ -58,6 +58,7 @@ export default function QuickIntake({workspace,organization,onSave}){
       const intakeAssetIds=Array.from(ids)
       remember({...draft,assetIds:intakeAssetIds})
       await onSave({id:draft.id,title,intakeAssetId:intakeAssetIds[0] ?? null,intakeAssetIds,body:draft.body.trim(),eventDate:draft.eventDate,
+        intakeDetails:Object.fromEntries(['place','participants','result','reference','comment'].map(k=>[k,draft[k]?.trim() || ''])),
         organization:channel.org_id,platforms:[channel.platform],date:'',time:'',status:'draft',tag:'',intake:true},true)
       fileInput.current.value=''
       uploaded.current.clear()
@@ -66,7 +67,7 @@ export default function QuickIntake({workspace,organization,onSave}){
     }catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
-  const field=name=>({value:draft[name],onChange:event=>remember({...draft,[name]:event.target.value})})
+  const field=name=>({value:draft[name] ?? '',onChange:event=>remember({...draft,[name]:event.target.value})})
   return <details className="analysis-panel mb-3"><summary>Быстро добавить тему</summary>
     <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
       <label>Вложение<input type="file" ref={fileInput} name="attachment" multiple onChange={event=>{
@@ -86,6 +87,10 @@ export default function QuickIntake({workspace,organization,onSave}){
         {workspace.organizations.find(org=>org.id===channel.org_id)?.name} · {channelLabel(channel)}</option>)}</select></label>
       <label>Что известно<textarea name="body" rows={3} placeholder="Что произошло, где и кто участвовал" {...field('body')}/></label>
       <label>Дата события<input type="date" name="eventDate" {...field('eventDate')}/></label>
+      <details><summary>Подробности события и источник</summary>
+        {[['place','Место'],['participants','Участники'],['result','Результат'],['comment','Комментарий']].map(([key,label])=><label key={key}>{label}<input maxLength={500} {...field(key)}/></label>)}
+        <label>Ссылка на источник<input type="url" maxLength={2048} {...field('reference')}/></label>
+      </details>
       <button className="primary" disabled={!available.length}>В банк идей</button>
     </fieldset></form>
     {storageError && <p role="alert">Браузер не смог сохранить копию формы. Оставьте вкладку открытой до отправки.</p>}

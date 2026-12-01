@@ -1,3 +1,4 @@
+import {EventMaterial,IntakeProposal} from './IntakeProduction'
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {todayKey} from './calendar'
@@ -126,7 +127,7 @@ function FocusedEvent({path,organization,eventId,legacy,onMaterial}){
   if(result.error)return <section><p role="alert">{result.error}</p><a href={list}>К списку поводов</a></section>
   if(!result.value)return <p role="status">Загружаем повод…</p>
   if(legacy)return <LegacyEvent draft={result.value} onMaterial={onMaterial} onClose={close}/>
-  return <EventForm path={path} initial={result.value} onClose={close} onSaved={close}/>
+  return <><EventForm path={path} initial={result.value} onClose={close} onSaved={close}/><EventMaterial path={path} organization={organization} event={result.value} onMaterial={onMaterial}/></>
 }
 
 function Events({organization,path}){
@@ -167,6 +168,7 @@ function IntakeRow({row,people,path,onSaved,onClose}){
   const dirty=status!==row.status || assignee!==(row.assignee ?? '') || note!==row.requestedDetails
   return <section><h3>{row.title}</h3>
     {row.body && <p className="whitespace-pre-wrap">{row.body}</p>}
+    <IntakeProposal path={path} row={row} onNeed={value=>{setStatus('waiting');setNote(value)}}/>
     <form onSubmit={save}><fieldset disabled={busy} className="grid gap-2">
       <label>Статус обработки<select value={status} onChange={e=>setStatus(e.target.value)}>{Object.entries(intakeStates).map(([v,s])=><option value={v} key={v}>{s}</option>)}</select></label>
       <label>Ответственный<select value={assignee} onChange={e=>setAssignee(e.target.value)}><option value="">Не назначен</option>

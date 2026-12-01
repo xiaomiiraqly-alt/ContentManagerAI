@@ -1,3 +1,4 @@
+import {registerIntakeProduction} from './intake-production.mjs'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -36,6 +37,7 @@ export function registerProductionEvents(app,db,user,fail){
       WHERE org_id=${org} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
     if(!row || (write && !['editor','approver','admin'].includes(row.role)))fail(403,'Недостаточно прав в организации.')
   }
+  registerIntakeProduction(app,db,user,access,fail)
   app.get(events,async req=>{
     const actor=await user(req),org=req.params.org,{q,offset}=list.parse(req.query)
     return db.transaction(async tx=>{

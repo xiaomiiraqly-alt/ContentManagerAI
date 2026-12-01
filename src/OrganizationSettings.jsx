@@ -11,6 +11,7 @@ import {ProcessBatches} from './ProcessBatches'
 import {AutonomousPlan} from './AutonomousPlan'
 import {ProcessBuilder} from './ProcessBuilder'
 import {FeedMonitor} from './FeedMonitor'
+import {taskLabels} from './editorial-tasks'
 import {DeliveryControl} from './Delivery'
 import { findStyleExamples } from './style-examples'
 import React, { useRef, useState } from 'react'
@@ -321,7 +322,7 @@ function ModelRoutes({org}) {
     } catch(error){setMessage(error.message)}
   }
   return <details onToggle={e=>{if(e.currentTarget.open && !rows) load()}}><summary>Локальные модели по операциям</summary>
-    {rows && Object.entries({'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',generate:'Генерация',adapt:'Адаптация',hashtags:'Хештеги',revise:'Правка фрагмента',review:'Рецензия'}).map(([action,label])=>
+    {rows && Object.entries({...taskLabels,'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',generate:'Генерация',adapt:'Адаптация',hashtags:'Хештеги',revise:'Правка фрагмента',review:'Рецензия'}).map(([action,label])=>
       <form className="fields" key={action} onSubmit={event=>save(event,action)}>
         <label>{label}<input name="model" defaultValue={rows.find(item=>item.action===action)?.model || ''} maxLength={200} placeholder="Модель сервера по умолчанию"/></label>
         {action!=='review' && <label>Резервная локальная модель<input name="fallback" defaultValue={rows.find(item=>item.action===action)?.fallback || ''} maxLength={200} placeholder="Резерв сервера по умолчанию"/></label>}

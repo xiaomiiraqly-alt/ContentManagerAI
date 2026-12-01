@@ -1,4 +1,5 @@
 import {LinkedProductionFacts} from './ProductionEvents'
+import {editorialTasks,taskLabels} from './editorial-tasks'
 import {EditorialRepeats} from './EditorialRepeats'
 import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
@@ -591,6 +592,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       renderTemplate(seriesLayout(draft,key) ?? templateFor(templates, key, draft.tag), draft.title.trim(), versions[key] ?? source, draft.tag, hashtags, draft.rubricSignature)]))
   }
 
+  const [task,setTask]=useState(post.intake?'intake':post.eventDate?'occasion':post.archiveOrigin?'archive-analysis':'news'),[taskResult,setTaskResult]=useState(null)
   const [review,setReview]=useState(null)
   const [suggestion,setSuggestion]=useState(null)
   const targetVersion=editing==='base'?'base':current
@@ -638,6 +640,10 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       }
       if(latestDraft.current!==draft) {
         tell('Материал изменился во время запроса. Для текущей версии запросите ответ ещё раз.')
+        return
+      }
+      if(editorialTasks[action]){
+        setTaskResult({action,title:draft.title,org:draft.organization,sections:result.sections,context:result.editorialContext})
         return
       }
       const attribution=result.editorialContext?{lastEditorialContext:result.editorialContext}:{}
@@ -837,6 +843,14 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             </div>
             <LinkedProductionFacts organization={draft.organization} materialId={post.id} sources={draft.sources ?? []}
               onAttach={source=>setDraft(previous=>({...previous,sources:[...(previous.sources ?? []),source]}))}/>
+            <details className="wide"><summary>Редакционные операции</summary>
+              <label>Задача<select value={task} onChange={e=>{setTask(e.target.value);setTaskResult(null)}}>{Object.entries(taskLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
+              <p>{editorialTasks[task][1]}</p>
+              <button type="button" className="secondary" disabled={!draft.title.trim()||Boolean(busy)} onClick={()=>assist(task)}>Подготовить предложение</button>
+              {taskResult?.org===draft.organization && taskResult.action===task && <><EditorialContext value={taskResult.context}/>
+                {Object.entries(taskResult.sections).map(([heading,value])=><section key={heading}><strong>{heading}</strong><p className="whitespace-pre-wrap">{value}</p>
+                  <button type="button" className="secondary" onClick={()=>setDraft(prev=>({...prev,body:[prev.body,value].filter(Boolean).join('\n\n')}))}>Добавить раздел в общий текст</button></section>)}</>}
+            </details>
             <EditorialRepeats draft={draft} onExceptions={items=>update('repeatExceptions',items)}/>
             <MaterialFacts facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
             {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>

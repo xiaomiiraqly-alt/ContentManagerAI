@@ -1,4 +1,6 @@
+import {taskInstructions} from './editorial-tasks.js'
 export const operationInstructions = {
+  ...taskInstructions,
   'process-step': 'Выполни указанный этап и верни только его текстовый результат.',
   'feed-topics': 'Предложи темы и ракурсы на основе данных источника в title и body.',
   review: 'Найди требующие проверки утверждения, расхождения и редакционные проблемы в данном тексте.',

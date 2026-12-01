@@ -1,8 +1,9 @@
+import {taskLabels,contextLabels,editorialTasks} from './editorial-tasks'
 import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
 
-const actions={generate:'Генерация текста',adapt:'Адаптация для площадок',revise:'Правка фрагмента',review:'Рецензия',hashtags:'Хештеги','feed-topics':'Темы по источнику'}
+const actions={...taskLabels,generate:'Генерация текста',adapt:'Адаптация для площадок',revise:'Правка фрагмента',review:'Рецензия',hashtags:'Хештеги','feed-topics':'Темы по источнику'}
 
 export function EditorPrompts({organization}){
   const [open,setOpen]=useState(false),[action,setAction]=useState('generate')
@@ -11,11 +12,12 @@ export function EditorPrompts({organization}){
     <label>Операция<select value={action} onChange={event=>setAction(event.target.value)}>
       {Object.entries(actions).map(([id,label])=><option key={id} value={id}>{label}</option>)}
     </select></label>
-    {open && <PromptVersions key={organization+'/'+action} path={'/organizations/'+encodeURIComponent(organization)+'/editor-prompts/'+action}/>}
+    {open && <PromptVersions action={action} key={organization+'/'+action} path={'/organizations/'+encodeURIComponent(organization)+'/editor-prompts/'+action}/>}
   </details>
 }
 
-function PromptVersions({path}){
+function PromptVersions({path,action}){
+  const [required,setRequired]=useState([]),[sections,setSections]=useState('')
   const [base,setBase]=useState(''),[rows,setRows]=useState([]),[more,setMore]=useState(false)
   const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const [reload,setReload]=useState(0)
@@ -24,14 +26,14 @@ function PromptVersions({path}){
     let active=true
     setBusy(true)
     api(path).then(value=>{
-      if(active){setBase(value.base);setRows(value.rows);setMore(value.rows.length===20);setText(value.rows[0]?.instruction??value.base)}
+      if(active){setBase(value.base);setRows(value.rows);setMore(value.rows.length===20);setText(value.rows[0]?.instruction??value.base);setRequired(value.rows[0]?.required_context??[]);setSections((value.rows[0]?.result_sections??[]).join('\n'))}
     }).catch(e=>{if(active)setMessage(e.message)}).finally(()=>{if(active)setBusy(false)})
     return ()=>{active=false}
   },[path,reload])
   async function save(){
     setBusy(true)
     try{
-      const saved=await api(path,'PUT',{revision:current?.revision??0,instruction:text})
+      const saved=await api(path,'PUT',{revision:current?.revision??0,instruction:text,required_context:required,result_sections:sections.split('\n').map(s=>s.trim()).filter(Boolean)})
       setMessage('Утверждена версия '+saved.revision)
       setReload(value=>value+1)
     }catch(e){setMessage(e.message);setBusy(false)}
@@ -46,20 +48,22 @@ function PromptVersions({path}){
   return <div>
     <p>{base && (current?'Действует версия '+current.revision:'Действует встроенный промт')}</p>
     <label>Инструкция для модели<textarea rows={4} maxLength={4000} value={text} disabled={busy || !base} onChange={e=>setText(e.target.value)}/></label>
-    <button type="button" className="secondary" disabled={busy || !base || !text.trim() || text.trim()===(current?.instruction??base)} onClick={save}>Утвердить промт</button>
+    <fieldset><legend>Обязательные входы промта</legend>{Object.entries(contextLabels).map(([key,label])=><label key={key}><input type="checkbox" checked={required.includes(key)} onChange={e=>setRequired(previous=>e.target.checked?[...previous,key]:previous.filter(v=>v!==key))}/>{label} · {'{'+key+'}'}</label>)}</fieldset>
+    {editorialTasks[action] && <label>Разделы ответа, по одному в строке<textarea value={sections} placeholder={editorialTasks[action][2].join('\n')} onChange={e=>setSections(e.target.value)}/></label>}
+    <button type="button" className="secondary" disabled={busy || !base || !text.trim()} onClick={save}>Утвердить промт</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Загрузить текущий промт</button>
     {rows.length>0 && <details><summary>Предыдущие версии промта</summary>
       <ul>{rows.slice(1).map(row=><li key={row.revision}><details><summary>Версия {row.revision} · {row.login}</summary><p>{row.instruction}</p>
-        <button type="button" className="secondary" disabled={busy} onClick={()=>setText(row.instruction)}>Взять текст этой версии</button></details></li>)}</ul>
+        <button type="button" className="secondary" disabled={busy} onClick={()=>{setText(row.instruction);setRequired(row.required_context??[]);setSections((row.result_sections??[]).join('\n'))}}>Взять текст этой версии</button></details></li>)}</ul>
       {more && <button type="button" className="secondary" disabled={busy} onClick={older}>Более ранние версии</button>}
       <button type="button" className="secondary" disabled={busy} onClick={()=>setText(base)}>Взять встроенный промт</button>
     </details>}
-    {base && <ComparePrompts key={current?.revision??0} path={path} rows={rows} draft={text}/>}
+    {base && <ComparePrompts key={current?.revision??0} path={path} rows={rows} draft={text} required={required} sections={sections}/>}
     <p role="status">{message}</p>
   </div>
 }
 
-function ComparePrompts({path,rows,draft}){
+function ComparePrompts({path,rows,draft,required,sections}){
   const [title,setTitle]=useState(''),[body,setBody]=useState('')
   const [first,setFirst]=useState(0),[second,setSecond]=useState(rows[0]?.revision??-1)
   const [results,setResults]=useState([]),[busy,setBusy]=useState(false)
@@ -72,7 +76,7 @@ function ComparePrompts({path,rows,draft}){
       for(const revision of [first,second]){
         let value
         try{
-          const {editorialContext,...answer}=await api(path+'/preview','POST',{...(revision===-1?{instruction:draft}:{revision}),title,body})
+          const {editorialContext,...answer}=await api(path+'/preview','POST',{...(revision===-1?{instruction:draft,required_context:required,result_sections:sections.split('\n').map(s=>s.trim()).filter(Boolean)}:{revision}),title,body})
           value=JSON.stringify(answer,null,2)
         }catch(e){value=e.message}
         setResults(previous=>[...previous,{revision,value}])

@@ -1,3 +1,4 @@
+import {editorialTasks} from '../src/editorial-tasks.js'
 import {lookup as dnsLookup} from 'node:dns/promises'
 import {request as httpsRequest} from 'node:https'
 import {request as httpRequest} from 'node:http'
@@ -104,12 +105,13 @@ export async function requestGatewayJson(url,{access='public',method='POST',head
 }
 
 // llama.cpp compiles this schema to a grammar, including the actual platform keys.
-function editorialFormat({action,channels,evidence}) {
+function editorialFormat({action,channels,evidence,resultSections}) {
   const string={type:'string',minLength:1}
   const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false})
   const channelsObject=()=>object(Object.fromEntries(channels.map(channel=>[channel,string])))
   const hashtags={type:'array',items:string,minItems:1,maxItems:8}
   let schema
+  if(editorialTasks[action])schema=object({sections:object(Object.fromEntries((resultSections?.length?resultSections:editorialTasks[action][2]).map(key=>[key,string])))})
   if(action==='generate'){
     const citations={type:'array',minItems:1,maxItems:30,items:object({quote:string,source:{type:['integer','null'],minimum:1,maximum:evidence?.length??8}})}
     schema=object({body:string,versions:channelsObject(),hashtags,...(evidence?.length?{citations}:{})})

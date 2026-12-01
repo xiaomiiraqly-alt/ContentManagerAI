@@ -1,4 +1,5 @@
 import {operationInstructions} from '../src/editor-prompts.js'
+import {taskContext,contextLabels} from '../src/editorial-tasks.js'
 import {verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -33,8 +34,12 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const config={...env}
   if(route?.fallback) config.EDITOR_AI_FALLBACK_MODEL=String(route.fallback)
   if(chosen) config[input.action==='review'?'EDITOR_AI_REVIEW_MODEL':'EDITOR_AI_MODEL']=String(chosen)
-  const prompt=input.action==='process-step'?null:previewPrompt??(await db.execute(sql`SELECT revision,instruction FROM editorial_prompt_versions
+  const prompt=input.action==='process-step'?null:previewPrompt??(await db.execute(sql`SELECT revision,instruction,required_context,result_sections FROM editorial_prompt_versions
     WHERE org_id=${input.organization} AND action=${input.action} ORDER BY revision DESC LIMIT 1`)).rows[0]
+  for(const key of prompt?.required_context??[]){
+    const value=taskContext(input)[key]
+    if(!value?.length)return {status:422,error:'Для этой версии промта требуется поле «'+contextLabels[key]+'».'}
+  }
   const styleExamples=rule?.rule_text && ['generate','adapt','revise','review'].includes(input.action)
     ? (await db.execute(sql`SELECT DISTINCT ON (c.platform) c.platform,a.source_url AS url,
         left(a.original_text,600) AS excerpt,sp.rule_text AS rule
@@ -44,7 +49,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
           AND strpos(chr(10)||${rule.rule_text}||chr(10),chr(10)||sp.rule_text||chr(10))>0
         ORDER BY c.platform,sp.decided_at DESC,sp.id DESC`)).rows : []
   const profileRules=await productionContext(db,input.organization,input.category,input.channels)
-  const payload={...input,...(styleExamples.length?{styleExamples}:{}),editorialRules:[rule?.rule_text,profileRules].filter(Boolean).join('\n'),operationInstruction:prompt?.instruction??operationInstructions[input.action]}
+  const payload={...input,...(prompt?.result_sections?.length?{resultSections:prompt.result_sections}:{}),...(styleExamples.length?{styleExamples}:{}),editorialRules:[rule?.rule_text,profileRules].filter(Boolean).join('\n'),operationInstruction:prompt?.instruction??operationInstructions[input.action]}
   const revision=prompt?.draft?null:(prompt?.revision??0)
   const context=input.action==='process-step'?null:{
     promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:rule?.rule_text??''

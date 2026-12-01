@@ -1,5 +1,6 @@
 import {registerMediaAcquisition} from './media-acquisition.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
+import {editorialTasks} from '../src/editorial-tasks.js'
 import {registerEditorialRepeats} from './editorial-repeats.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
@@ -396,7 +397,7 @@ for(const action of ['search','image-search']){
 }
 app.post('/api/editor-ai',{bodyLimit:300000},async(req,res)=>{
   const input=z.object({
-    organization:z.string().min(1),action:z.enum(['generate','adapt','hashtags','revise','review','feed-topics']),
+    organization:z.string().min(1),action:z.enum(['generate','adapt','hashtags','revise','review','feed-topics',...Object.keys(editorialTasks)]),
     title:z.string().trim().min(1).max(180),category:z.string().max(120),body:z.string().max(30000),
     evidence:z.array(z.object({date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000),knowledgeRef:knowledgeRef.optional()})).max(8).default([]),
     materialContext:z.strictObject({brief:z.string().max(4000),signature:z.string().max(4000),
@@ -579,7 +580,7 @@ app.get('/api/organizations/:id/model-routes',async req=>{
 })
 app.put('/api/organizations/:id/model-routes',async req=>{
   const org=z.string().parse(req.params.id),actor=await user(req)
-  const {action,model,revision,fallback}=z.object({action:z.enum(['process-step','generate','adapt','hashtags','revise','review','feed-topics']),model:z.string().trim().max(200),fallback:z.string().trim().max(200).optional(),revision:z.number().int().nonnegative()}).parse(req.body)
+  const {action,model,revision,fallback}=z.object({action:z.enum(['process-step','generate','adapt','hashtags','revise','review','feed-topics',...Object.keys(editorialTasks)]),model:z.string().trim().max(200),fallback:z.string().trim().max(200).optional(),revision:z.number().int().nonnegative()}).parse(req.body)
   return db.transaction(async tx=>{
     const auth=await tx.execute(sql`SELECT role FROM memberships WHERE org_id=${org} AND user_id=${actor.id} FOR SHARE`)
     if(auth.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')

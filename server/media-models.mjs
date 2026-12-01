@@ -2,7 +2,7 @@ import {randomUUID,createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
-import * as gateway from './free-ai-providers.mjs'
+import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute} from './free-ai-providers.mjs'
 const problem=(statusCode,message)=>Object.assign(Error(message),{statusCode})
 const kinds={vision:['ollama','llama.cpp'],ocr:['local-cli','ollama','llama.cpp'],asr:['local-cli'],'image-generation':['local-cli','comfyui'],'video-generation':['comfyui']}
 const defaults=[['ocr','tesseract-rus-eng'],['asr','whisper-ru'],['image-generation','sd-default']]
@@ -16,7 +16,7 @@ export async function mediaRoutes(db,org,actor,operation){
       if(provider)for(const [op,model] of defaults)await tx.execute(sql`INSERT INTO free_ai_routes(provider_id,operation,model,priority,allow_external,free_confirmed) VALUES(${provider.id},${op},${model},10000,false,true)`)
     })
   }
-  const {routes}=await gateway.listFreeAiRoutes(db,{org,actor,operation})
+  const {routes}=await listFreeAiRoutes(db,{org,actor,operation})
   return routes.filter(r=>r.local && kinds[operation]?.includes(r.kind))
 }
 export async function selectedRecognitionKey(db,org,kind,key){
@@ -30,16 +30,16 @@ export async function withMediaRoute(db,org,actor,operation,execute){
   let failure
   for(const route of routes){
     if(route.exhausted)continue
-    const reservation=await gateway.reserveFreeAiRoute(db,{org,actor,operation,...route})
+    const reservation=await reserveFreeAiRoute(db,{org,actor,operation,...route,tokens:['ollama','llama.cpp'].includes(route.kind)?Math.min(4096,route.modelOptions?.contextTokens||4096):0})
     if(!reservation.ok)continue
     try{return {value:await execute(reservation.route),model:route.model}}catch(e){failure=e}
-    finally{if(gateway.finishFreeAiRoute)await gateway.finishFreeAiRoute(db,reservation,null)}
+    finally{await finishFreeAiRoute(db,reservation,null)}
   }
   throw failure || problem(429,'Квоты доступных локальных моделей исчерпаны.')
 }
 const profile=z.object({operation:z.enum(['asr','ocr','image-generation','video-generation']),modelPath:z.string().optional(),language:z.string().regex(/^[a-z]{2,3}(\+[a-z]{2,3})*$/).optional(),graph:z.record(z.string(),z.object({class_type:z.string(),inputs:z.record(z.string(),z.unknown())})).optional(),promptNode:z.string().optional(),promptField:z.string().optional(),outputNode:z.string().optional()})
 export async function mediaProfile(route){
-  const entries=process.env.MEDIA_MODEL_PROFILES?JSON.parse(await readFile(process.env.MEDIA_MODEL_PROFILES,'utf8')):{}
+  const entries=JSON.parse(await readFile(process.env.MEDIA_MODEL_PROFILES || new URL('./media-model-profiles.json',import.meta.url),'utf8'))
   const defaultProfiles={'whisper-ru':{operation:'asr',modelPath:process.env.WHISPER_MODEL_PATH,language:'ru'},'tesseract-rus-eng':{operation:'ocr',language:'rus+eng'},'sd-default':{operation:'image-generation',modelPath:process.env.SD_MODEL_PATH}}
   const value=profile.safeParse(Object.hasOwn(entries,route.model)?entries[route.model]:defaultProfiles[route.model])
   if(!value.success||value.data.operation!==route.operation)throw problem(503,'Для модели не настроен серверный профиль указанной операции.')
@@ -54,6 +54,7 @@ async function request(route,path,body,signal,maxBytes=1024*1024){
   return Buffer.concat(chunks)
 }
 export async function vision(route,prompt,images){
+  if(/(?:^|[-:])cloud(?:$|[:/])/i.test(route.model))throw problem(403,'Для обработки медиа требуется локальная модель.')
   const ollama=route.kind==='ollama',base64=images.map(b=>b.toString('base64'))
   const body=ollama?{model:route.model,stream:false,format:'json',messages:[{role:'user',content:prompt,images:base64}]}:
     {model:route.model,stream:false,max_tokens:1600,response_format:{type:'json_object'},messages:[{role:'user',content:[{type:'text',text:prompt},...base64.map(b=>({type:'image_url',image_url:{url:'data:image/png;base64,'+b}}))]}]}
@@ -62,6 +63,8 @@ export async function vision(route,prompt,images){
 }
 export async function comfyGenerate(route,prompt){
   const p=await mediaProfile(route),graph=p.graph
+  const offlineNodes=new Set(['CheckpointLoaderSimple','UNETLoader','CLIPLoader','VAELoader','CLIPTextEncode','EmptyHunyuanLatentVideo','EmptyLatentImage','ModelSamplingSD3','KSampler','VAEDecode','CreateVideo','SaveVideo','SaveImage'])
+  if(!graph || Object.values(graph).some(node=>!offlineNodes.has(node.class_type)))throw problem(422,'В локальном графе разрешены только узлы загрузки локальных весов, выборки и сохранения.')
   const inputs=graph?.[p.promptNode]?.inputs
   if(!inputs||typeof inputs[p.promptField]!=='string'||!graph[p.outputNode])throw problem(503,'Проверьте вход текста и узел результата графа ComfyUI.')
   inputs[p.promptField]=prompt

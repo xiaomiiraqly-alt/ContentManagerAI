@@ -1,3 +1,4 @@
+import {CalendarContext,useCalendarContext} from './CalendarContext'
 import {CalendarBatch} from './CalendarBatch'
 import {MediaLibrary} from './MediaLibrary'
 import {PersonalPassword} from './AccountAccess'
@@ -35,7 +36,7 @@ function reviewReasons(post) {
   if(post.sourceConflict?.trim()) reasons.push('Расхождение источников')
   return reasons
 }
-function PostCard({ post, organizationName, channels, onEdit, onDrag, onEnd, movable }) {
+function PostCard({ post, context, organizationName, channels, onEdit, onDrag, onEnd, movable }) {
   const selected=postPlatforms(post)
   const confirmed=new Set(channels.filter(channel=>channel.org_id===post.organization && post.placed?.includes(channel.id)).map(channel=>channel.platform))
   const partial=confirmed.size>0 && confirmed.size<selected.length
@@ -50,6 +51,7 @@ function PostCard({ post, organizationName, channels, onEdit, onDrag, onEnd, mov
         {movable && <GripVertical size={14} className="grip shrink-0" aria-hidden="true" />}
       </span>
       <span className="post-title">{title}</span>
+      <CalendarContext value={context}/>
       {post.seriesTitle && <small className="block">Серия · {post.seriesTitle}{post.sequencePart && ' · '+post.sequencePart}</small>}
       {post.seriesAssigneeLogin && <small className="block">Ответственный · {post.seriesAssigneeLogin}</small>}
       {post.eventTitle && <small className="block">Повод · {post.eventTitle}</small>}
@@ -111,6 +113,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   const {tasks,error:taskError}=useRevisionTasks()
   const myTasks=tasks.filter(task=>task.assignee===workspace.user.id)
   const [posts, setPosts] = useState(initialPosts)
+  const calendarContext=useCalendarContext(posts)
   const organizationKey='contentmanager.organization.'+workspace.user.id
   const [organization,setOrganization]=useState(()=>{
     try{
@@ -171,7 +174,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
       .some(value=>value?.toLocaleLowerCase('ru').includes(search))) &&
     (platform === 'all' || postPlatforms(post).includes(platform)) &&
     (!rubric || post.tag===rubric) && (!status || post.status===status) &&
-    (!calendar.assignee || post.seriesAssigneeLogin===calendar.assignee || tasks.some(t=>t.material_id===post.id && t.login===calendar.assignee)) &&
+    (!calendar.assignee || calendarContext[post.id]?.people.includes(calendar.assignee) || post.seriesAssigneeLogin===calendar.assignee || tasks.some(t=>t.material_id===post.id && t.login===calendar.assignee)) &&
     (!format || (post.format || 'none')===format))
   const milestones=new Map()
   if(showDeadlines) {
@@ -321,7 +324,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   }
 
   const organizationNames=new Map(workspace.organizations.map(org=>[org.id,org.name]))
-  const card = (post) => <PostCard key={post.id} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Оба учреждения':post.organization)} movable={canMove(post)} onEdit={setEditor} onDrag={startDrag} onEnd={finishDrag} />
+  const card = (post) => <PostCard key={post.id} context={calendarContext[post.id]} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Оба учреждения':post.organization)} movable={canMove(post)} onEdit={setEditor} onDrag={startDrag} onEnd={finishDrag} />
 
   return (
     <>
@@ -391,7 +394,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           </select>
         </div>
         <div className="flex flex-wrap gap-2"><label>Фильтр по исполнителю<select value={calendar.assignee} onChange={e=>fieldSetter('assignee')(e.target.value)}>
-          <option value="">Все исполнители</option>{[...new Set([...posts.map(p=>p.seriesAssigneeLogin),...tasks.map(t=>t.login)].filter(Boolean))].sort().map(name=><option key={name}>{name}</option>)}</select></label>
+          <option value="">Все исполнители</option>{[...new Set([...Object.values(calendarContext).flatMap(c=>c.people),...posts.map(p=>p.seriesAssigneeLogin),...tasks.map(t=>t.login)].filter(Boolean))].sort().map(name=><option key={name}>{name}</option>)}</select></label>
           <label>Группировка карточек<select value={calendar.groupBy} onChange={e=>fieldSetter('groupBy')(e.target.value)}>
             <option value="">По дате</option><option value="org">По организациям</option><option value="platform">По площадкам</option></select></label></div>
         <CalendarBatch materials={filtered.filter(p=>p.revision)} onUpdated={async()=>setPosts(await api('/posts'))}/>

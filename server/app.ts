@@ -1342,7 +1342,7 @@ app.post('/api/posts/:id/workflow', async req => {
       return {status:post.status,revision:action.revision+1,placed:[]}
     } else if (action.kind === 'approve' || action.kind === 'mark_ready') {
       const rubricFrequency=await checkRubricFrequency(tx,record.org_id,id,record.content,fail)
-      checkPreparation(record.content,fail)
+      await checkPreparation(record.content,fail,tx,id)
       await checkRubricRelease(tx,record.org_id,record.content,action.kind,fail)
       const transfer=(await tx.execute(sql`SELECT platforms FROM interagency_release_windows WHERE target_material_id=${id}`)).rows[0]
       if(transfer && post.platforms.some(platform=>!transfer.platforms.includes(platform)))fail(409,'В версии получателя выбрана площадка вне условий передачи')

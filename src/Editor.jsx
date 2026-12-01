@@ -275,20 +275,26 @@ async function copyFormatted(text) {
   })])
 }
 
-function MaterialFacts({facts,sources,onChange}) {
+function MaterialFacts({facts,sources,onChange,materials}) {
   const [claim,setClaim]=useState('')
   function change(id,fields) {
     onChange(facts.map(fact=>fact.id===id?{...fact,...fields}:fact))
   }
   return <details className="wide"><summary>Факты материала · {facts.length}</summary>
     {facts.map(fact=><fieldset key={fact.id} className="my-2 grid gap-2 rounded border p-2">
-      <label>Утверждение<textarea value={fact.claim} maxLength={1000} onChange={event=>change(fact.id,{claim:event.target.value,verified:false})}/></label>
-      <label>Подтверждающий источник<select value={fact.sourceId || ''} onChange={event=>change(fact.id,{sourceId:event.target.value,verified:false})}>
+      <label>Утверждение<textarea value={fact.claim} maxLength={1000} onChange={event=>change(fact.id,{claim:event.target.value,verified:false,state:'pending'})}/></label>
+      <label>Подтверждающий источник<select value={fact.sourceId || ''} onChange={event=>change(fact.id,{sourceId:event.target.value,verified:false,state:'pending'})}>
         <option value="">Не выбран</option>
         {sources.map(item=><option key={item.id} value={item.id}>{item.date} · {item.excerpt.slice(0,100)}</option>)}
       </select></label>
       <label><input type="checkbox" checked={fact.verified} disabled={!fact.claim.trim() || !fact.sourceId}
-        onChange={event=>change(fact.id,{verified:event.target.checked})}/> Факт сверен с источником</label>
+        onChange={event=>change(fact.id,{verified:event.target.checked,state:event.target.checked?'confirmed':'pending'})}/> Факт сверен с источником</label>
+      <label>Состояние утверждения<select value={fact.state||(fact.verified?'confirmed':'pending')} onChange={e=>change(fact.id,{state:e.target.value,verified:e.target.value==='confirmed'})}>
+        <option value="pending">На проверке</option><option value="confirmed" disabled={!fact.claim.trim()||!fact.sourceId}>Подтверждено</option>
+        <option value="disputed">Спорное</option><option value="outdated">Устарело</option></select></label>
+      <label>Ответственный за проверку<input maxLength={180} value={fact.assignee||''} onChange={e=>change(fact.id,{assignee:e.target.value})}/></label>
+      <label>Следующая проверка<input type="date" value={fact.due||''} onChange={e=>change(fact.id,{due:e.target.value})}/></label>
+      <small>Связанные карточки: {(materials||[]).filter(p=>p.facts?.some(f=>f.id===fact.id)).map(p=>p.title+' · ред. '+p.revision).join(', ')||'текущая'}</small>
       <button type="button" className="secondary" onClick={()=>onChange(facts.filter(item=>item.id!==fact.id))}>Убрать факт</button>
     </fieldset>)}
     <label>Новое утверждение<input value={claim} maxLength={1000} onChange={event=>setClaim(event.target.value)}/></label>
@@ -881,7 +887,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                   <button type="button" className="secondary" onClick={()=>setDraft(prev=>({...prev,body:[prev.body,value].filter(Boolean).join('\n\n')}))}>Добавить раздел в общий текст</button></section>)}</>}
             </details>
             <EditorialRepeats draft={draft} onExceptions={items=>update('repeatExceptions',items)}/>
-            <MaterialFacts facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
+            <MaterialFacts materials={materials} facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
             {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>
               <p>Исходная версия {post.transferSchedule.sourceRevision} · {post.transferSchedule.platforms.map(key=>platforms[key]??key).join(', ')}</p>
               <p>{post.transferSchedule.releaseAt?'Размещение с '+new Date(post.transferSchedule.releaseAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК':

@@ -12,7 +12,7 @@ export async function extractPdfPages(bytes,{execute=run}={}){
   if(Buffer.from(bytes.buffer,bytes.byteOffset,Math.min(bytes.length,5)).toString('latin1')!=='%PDF-')throw fail(422,'Файл не содержит заголовок PDF.')
   const stdout=await withMediaInput(bytes,async path=>{
     try{
-      const result=await execute('pdftotext',['-enc','UTF-8','-f','1','-l',String(maxPages+1),path,'-'],
+      const result=await execute('pdftotext',['-layout','-enc','UTF-8','-f','1','-l',String(maxPages+1),path,'-'],
         {encoding:'buffer',timeout:30000,maxBuffer:maxText,windowsHide:true})
       return result.stdout
     }catch(error){

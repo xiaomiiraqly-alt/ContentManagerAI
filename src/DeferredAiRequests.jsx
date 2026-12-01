@@ -1,3 +1,4 @@
+import {compareSources} from './source-comparison'
 import {EditorialContext} from './EditorPrompts'
 import {taskLabels} from './editorial-tasks'
 import {knowledgePageUrl} from './KnowledgeSourcePicker'
@@ -35,6 +36,9 @@ export function SearchResults({organization, value, onSelect, selectionBlocked})
   return <section aria-label="Результаты поиска источников">
     {value.provider && <p>Поставщик · {value.provider}</p>}
     {!value.results?.length && <p>Источников по этой фразе не найдено.</p>}
+    {compareSources(value.results||[]).map((hit,i)=><details key={i}><summary>Возможное расхождение · {hit.reason}</summary>
+      <blockquote>{hit.left}</blockquote><a href={value.results[hit.first].url} target="_blank" rel="noreferrer">Первый источник</a>
+      <blockquote>{hit.right}</blockquote><a href={value.results[hit.second].url} target="_blank" rel="noreferrer">Второй источник</a></details>)}
     <ul>{value.results?.map((row, index) => {
       const href = safeLink(row.url)
       return <li key={String(row.url)+index} className="my-2">

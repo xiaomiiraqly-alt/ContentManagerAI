@@ -9,6 +9,7 @@ import {registerAccounts} from './account-management.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
 import {registerEditorialRepeats} from './editorial-repeats.mjs'
+import {independentReleaseReview} from './material-release-review.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
 import {registerEditorialCatalog,rubricSchema,checkRubricRelease} from './editorial-catalog.mjs'
@@ -940,7 +941,7 @@ app.put('/api/posts/:id',async req=>{
  const imageReference=z.object({id:z.uuid(),title:z.string().trim().max(500),imageUrl,url:z.union([imageUrl,z.literal('')]),
    author:z.string().trim().max(500),terms:z.string().trim().max(4000),verified:z.boolean()})
    .refine(row=>!row.verified || (row.url && row.author && row.terms))
- const fact=z.object({id:z.uuid(),claim:z.string().max(1000),sourceId:z.union([z.uuid(),z.literal('')]),verified:z.boolean()})
+ const fact=z.object({id:z.uuid(),state:z.enum(['pending','confirmed','disputed','outdated']).optional(),assignee:z.string().trim().max(180).optional(),due:z.union([z.iso.date(),z.literal('')]).optional(),claim:z.string().max(1000),sourceId:z.union([z.uuid(),z.literal('')]),verified:z.boolean()})
  const channelFile=z.object({id:z.uuid(),variantOf:z.uuid().optional(),name:z.string().min(1).max(200),caption:z.string().max(2000)})
  const aiContext=z.object({org:z.string(),action:z.enum(['generate','adapt','revise','review','hashtags']),model:z.string().max(500),
    styleExamples:z.array(z.object({platform:z.string().max(64),url:z.url({protocol:/^https?$/}).max(2048),
@@ -1312,6 +1313,7 @@ app.post('/api/posts/:id/workflow', async req => {
         return !url.username && !url.password
       }).optional()}),
   ]).parse(req.body)
+  const releaseReview=['approve','mark_ready'].includes(action.kind)?await independentReleaseReview(db,id,action.revision,actor):null
   return db.transaction(async tx => {
     const record = (await tx.execute(sql`SELECT p.*,m.role FROM materials p
       JOIN memberships m ON m.org_id=p.org_id AND m.user_id=${actor.id}
@@ -1369,7 +1371,7 @@ app.post('/api/posts/:id/workflow', async req => {
             fail(409,'Укажите «ИИ-иллюстрация» в подписи или тексте версии '+platform+'.')
         }
       }
-      const approvalSnapshot={...post,approvedFiles:Object.fromEntries(media.map(file=>[file.id,{name:file.name,origin:file.origin,sha256:file.sha256,...(file.rights?{rights:file.rights}:{})}]))}
+      const approvalSnapshot={...post,releaseReview,approvedFiles:Object.fromEntries(media.map(file=>[file.id,{name:file.name,origin:file.origin,sha256:file.sha256,...(file.rights?{rights:file.rights}:{})}]))}
       await tx.execute(sql`INSERT INTO material_approvals(material_id,revision,snapshot,approved_by)
         VALUES(${id},${action.revision},${JSON.stringify(approvalSnapshot)}::jsonb,${actor.id})`)
       await tx.execute(sql`UPDATE revision_tasks SET closed=true,revision=revision+1 WHERE material_id=${id} AND NOT closed`)

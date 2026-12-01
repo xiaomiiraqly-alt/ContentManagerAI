@@ -5,7 +5,7 @@ import {archiveFile} from './archive-formats'
 import {ArchiveImports} from './ArchiveImports'
 import {CatalogSettings} from './EditorialCatalog'
 import {RubricCatalog} from './RubricCatalog'
-import {EditorPrompts,CorrectionRule} from './EditorPrompts'
+import {EditorPrompts,CorrectionRule,memoryKinds} from './EditorPrompts'
 import {ProcessWorkerControl} from './ProcessWorkerControl'
 
 import {ProcessBatches} from './ProcessBatches'
@@ -384,7 +384,7 @@ function AiRules({org}) {
           {history.map(row=><option key={row.revision} value={row.revision}>v{row.revision} · {row.login} · {new Date(row.approved_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</option>)}
         </select></label>}
       {more && <button className="secondary" disabled={busy} onClick={()=>loadHistory(true)}>Более ранние версии</button>}
-      {selected && <div>{selected.correction && <><strong>Утверждённая правка</strong>
+      {selected && <div>{selected.correction && <><strong>{memoryKinds[selected.correction.category]||'Утверждённая правка'}</strong>{selected.correction.reason && <p>Основание · {selected.correction.reason}</p>}
         <p>Было · {selected.correction.before}</p><p>Стало · {selected.correction.after}</p><p>Правило · {selected.correction.rule}</p></>}
         <p className="whitespace-pre-wrap">{selected.rule_text || 'Правила пусты'}</p>
         <button className="secondary" disabled={busy} onClick={()=>{

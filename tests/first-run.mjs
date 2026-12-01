@@ -3,6 +3,8 @@ import {verifyPlacementStatistics,verifyStatisticsReport} from './placement-stat
 import {verifyTelegramPhoto} from './telegram-photo.mjs'
 import {verifyTelegram} from './telegram-delivery.mjs'
 import {verifyDeliveries} from './deliveries.mjs'
+import {verifyEditorSaveReplay} from './editor-save-replay.mjs'
+import {verifyMobileUploads} from './mobile-uploads.mjs'
 import {verifyChannelFiles} from './channel-files.mjs'
 import {verifySeriesWeek} from './series-week.mjs'
 import EmbeddedPostgres from 'embedded-postgres'
@@ -79,6 +81,7 @@ try {
  await page.getByRole('button',{name:'Создать администратора'}).click()
  await page.getByRole('heading',{name:'Контент-план'}).waitFor()
  assert.equal((await (await page.request.get(url+'/api/workspace')).json()).channels.length,6)
+ await verifyEditorSaveReplay(page,url)
  await page.getByRole('link',{name:'Настройки'}).click()
  const setup=page.getByRole('region',{name:'Первичная настройка каналов'})
  await setup.getByRole('button',{name:'Начать настройку'}).click()
@@ -513,6 +516,10 @@ try {
  await page.getByLabel('Текст поста',{exact:true}).fill('Первая вкладка')
  await page.getByText('Сохранено на сервере',{exact:true}).waitFor()
  await second.getByLabel('Текст поста',{exact:true}).fill('Вторая вкладка')
+ await second.getByRole('button',{name:'Сохранить отдельную копию'}).waitFor()
+ await second.reload()
+ await second.getByRole('button',{name:'Сохранить отдельную копию'}).waitFor()
+ assert.equal(await second.getByLabel('Текст поста',{exact:true}).inputValue(),'Вторая вкладка')
  await second.getByRole('button',{name:'Сохранить отдельную копию'}).click()
  await second.getByRole('dialog').waitFor({state:'hidden'})
  const copies=await (await page.request.get(url+'/api/posts')).json()
@@ -532,6 +539,9 @@ try {
  assert.deepEqual(remaining.map(p=>p.id),[post.id])
  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
  await page.getByLabel('Текст поста',{exact:true}).fill('Пока без заголовка')
+ await page.reload()
+ await page.getByRole('dialog',{name:'Новый пост'}).waitFor()
+ assert.equal(await page.getByLabel('Текст поста',{exact:true}).inputValue(),'Пока без заголовка')
  await page.getByRole('button',{name:'Закрыть редактор'}).click()
  await page.getByRole('button',{name:'Продолжить правку'}).click()
  assert.equal(await page.getByLabel('Текст поста',{exact:true}).inputValue(),'Пока без заголовка')
@@ -641,8 +651,8 @@ try {
    await page.getByText('photo.png · Оригинал в карантине',{exact:true}).waitFor()
    assert.equal((await page.request.get(download)).status(),409)
    const {scanPass,registerScanWorker}=await import('../server/scan-quarantine.mjs')
-   const {Pool}=await import('pg')
-   const scannerPool=new Pool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
+   const {testDatabasePool}=await import('./test-database-pool.mjs')
+   const {pool:scannerPool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
    try {
      await assert.rejects(scanPass(scannerPool,fileRoot,async()=>{throw new Error('Сканер недоступен')}),/непроверенные файлы/)
      assert.equal((await page.request.get(download)).status(),409)
@@ -660,7 +670,7 @@ try {
        assert.equal(state,'completed')
      } finally {await boss.stop()}
      assert.equal((await page.request.get(url+'/api/assets/'+asset.id+'/download')).status(),409)
-   } finally { await scannerPool.end() }
+   } finally { await closePool() }
    const link=page.getByRole('link',{name:'Скачать оригинал · photo.png'})
    await link.waitFor()
    const response=await page.request.get(new URL(await link.getAttribute('href'),url).href)
@@ -1009,6 +1019,29 @@ try {
  await picker.selectOption(lastId)
  await ownerTab.reload()
  assert.equal(await picker.inputValue(),lastId)
+ if(process.env.MEASURE_OWNER_LOAD==='1'){
+   // Measure the seeded instance through the authenticated owner entry points.
+   const routes=['/workspace','/posts','/operations/overview?organization=all&section=week']
+   for(const route of routes){
+     const durations=[]
+     for(let i=0;i<20;i++){
+       const start=performance.now()
+       const response=await ownerTab.request.get(url+'/api'+route)
+       assert.equal(response.status(),200)
+       await response.body()
+       durations.push(performance.now()-start)
+       await response.dispose()
+     }
+     durations.sort((a,b)=>a-b)
+     console.log('MEASURE GET '+route+' p95='+Math.round(durations[18])+' ms (20 reads)')
+   }
+   await picker.selectOption('all')
+   const start=performance.now()
+   await ownerTab.goto(url+'/#calendar')
+   await ownerTab.locator('.calendar-toolbar').waitFor()
+   console.log('MEASURE owner calendar ready='+Math.round(performance.now()-start)+' ms')
+ }
+ await verifyMobileUploads(ownerTab,url,Buffer.from(testPng,'base64'),{databaseUrl:restoreUrl})
  console.log('PASS: one owner, 20 additional organizations, 60 channels and persistent selection')
  console.log('PASS: PostgreSQL, bootstrap, browser login, channels, draft persistence, conflict, revoked session')
 } finally {

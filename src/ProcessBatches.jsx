@@ -19,11 +19,13 @@ function BatchResults({batch,busy,editable,command,makeDraft}){
   const tokens=batch.items.reduce((sum,item)=>sum+Number(item.tokens ?? 0),0)
   const incompleteUsage=batch.items.some(item=>Boolean(Number(item.unknownUsage)))
   const failed=batch.items.some(item=>Object.values(item.state).some(step=>step.status==='failed'))
-  return <details className="rounded border p-3"><summary>{batch.name} · {completed} из {batch.items.length} готово{batch.cancelled?' · Остановлен':''}</summary>
+  return <details className="rounded border p-3"><summary>{batch.name} · {completed} из {batch.items.length} готово{batch.cancelled?' · Остановлен':batch.paused?' · На паузе':''}</summary>
     <p>Учтено токенов · {countFormat.format(tokens)}. Лимит пакета · {batch.tokenLimit==null?'без отдельного лимита':countFormat.format(batch.tokenLimit)}.</p>
     {incompleteUsage && <p>Для части операций модель не сообщила расход токенов.</p>}
     {editable && !batch.cancelled && completed<batch.items.length && <div className="flex flex-wrap gap-2">
-      {failed && <button className="secondary" disabled={busy} onClick={()=>command(batch,'retry')}>Повторить этапы с ошибками</button>}
+      <button className="secondary" disabled={busy} onClick={()=>command(batch,batch.paused?'resume':'pause')}>{batch.paused?'Продолжить пакет':'Приостановить пакет'}</button>
+      {batch.paused && <p>Начатые этапы могут завершиться. Новые этапы ждут продолжения.</p>}
+      {failed && !batch.paused && <button className="secondary" disabled={busy} onClick={()=>command(batch,'retry')}>Повторить этапы с ошибками</button>}
       <button className="secondary" disabled={busy} onClick={()=>command(batch,'cancel')}>Окончательно остановить пакет</button>
     </div>}
     <ul>{batch.items.map(item=>{
@@ -65,7 +67,7 @@ function BatchPanel({organization,open,onDraft}){
   },[base,pageUrl,editable,organization.id,refreshVersion])
 
   const polling=open && !busy && batches?.some(batch=>!batch.cancelled && batch.items.some(item=>!item.paused && Object.values(item.state)
-    .some(step=>['queued','running','deferred'].includes(step.status))))
+    .some(step=>step.status==='running' || (!batch.paused && ['queued','deferred'].includes(step.status)))))
   useEffect(()=>{
     if(!polling)return
     let active=true,timer
@@ -100,7 +102,7 @@ function BatchPanel({organization,open,onDraft}){
     perform(async()=>{
       await api(collection+'/'+batch.id,'POST',{action,revision:batch.revision})
       setRefreshVersion(value=>value+1)
-      setNotice(action==='cancel'?'Пакет остановлен':'Этапы с ошибками отправлены на повтор')
+      setNotice({cancel:'Пакет остановлен',retry:'Этапы с ошибками отправлены на повтор',pause:'Пакет приостановлен',resume:'Пакет продолжен'}[action])
     })
   }
   const definition=definitions.find(row=>row.id+'/'+row.revision===definitionKey)

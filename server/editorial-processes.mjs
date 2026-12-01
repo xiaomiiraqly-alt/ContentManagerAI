@@ -89,8 +89,9 @@ export function registerEditorialProcesses(app,db,user,fail){
       const run=(await tx.execute(sql`SELECT * FROM editorial_process_runs WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
       if(!run)fail(404,'Запуск недоступен')
       if(run.batch_id){
-        const batch=(await tx.execute(sql`SELECT cancelled FROM editorial_process_batches WHERE id=${run.batch_id}`)).rows[0]
+        const batch=(await tx.execute(sql`SELECT cancelled,paused FROM editorial_process_batches WHERE id=${run.batch_id}`)).rows[0]
         if(!batch || batch.cancelled)fail(409,'Пакет отменён')
+        if(batch.paused)fail(409,'Сначала продолжите пакет')
       }
       if(run.revision!==action.revision)fail(409,'Состояние запуска изменилось')
       let state=run.state,paused=run.paused

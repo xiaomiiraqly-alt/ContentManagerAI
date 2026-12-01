@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {registerKnowledgeDocuments} from '../server/knowledge-documents.mjs'
 import {extractKnowledgePages} from '../server/knowledge-extract.mjs'
@@ -23,10 +23,10 @@ test('База знаний выдаёт только текущие прове�
   const pg=new EmbeddedPostgres({databaseDir:join(directory,'db'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
   const root=join(directory,'files')
-  t.after(async()=>{await app.close();await pool.end();await pg.stop();await rm(root,{recursive:true,force:true})})
+  t.after(async()=>{await app.close();await closePool();await pg.stop();await rm(root,{recursive:true,force:true})})
   await mkdir(root)
   async function migrate(version){await pool.query(await readFile(new URL('../server/'+version+'.sql',import.meta.url),'utf8'))}
   await migrate('001')
@@ -91,6 +91,13 @@ test('База знаний выдаёт только текущие прове�
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM knowledge_versions WHERE document_id=$1',[created.id])).rows[0].n,2)
   await json(index({...newInput,assetId:old,title:'Конфликтующая редакция'}),409)
   await json(request(page(1,2)),404)
+  const original=page(1,2)+'/original'
+  const historical=await request(original,'GET',undefined,'reader')
+  const oldHash=createHash('sha256').update('Архивный подсчёт\fПолярная сова').digest('hex')
+  assert.equal(historical.statusCode,302)
+  assert.equal(historical.headers.location,'/api/assets/'+old+'/download?sha256='+oldHash)
+  await json(request(original,'GET',undefined,'other'),403)
+  await json(request(page(1,3)+'/original'),404)
   await json(request(page(2,3)),404)
   assert.deepEqual((await search('сова')).rows,[])
   const hits=(await search('Маркер')).rows
@@ -109,6 +116,7 @@ test('База знаний выдаёт только текущие прове�
   await pool.query("UPDATE assets SET state='quarantine' WHERE id=$1",[fresh])
   assert.deepEqual((await search('Маркер')).rows,[])
   await json(request(page(2,2)),404)
+  await json(request(page(2,2)+'/original'),404)
   const catalog=await json(request(base,'GET',undefined,'reader'))
   assert.deepEqual(catalog.documents.map(row=>row.id),[appendix.id])
   assert.deepEqual(catalog.assets.map(row=>row.id).sort(),[old,pdf].sort())

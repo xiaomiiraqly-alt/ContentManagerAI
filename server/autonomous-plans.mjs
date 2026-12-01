@@ -23,6 +23,10 @@ async function applyRule(tx,org,trigger,actor=null){
   const reason=allowed!=='admin'?'У владельца правила нет прав администратора':gate?.paused!==false?'Включена общая пауза':''
   const days=[]
   if(!reason){
+    if(rule.action==='schedule-drafts') {
+      // The reserve and weekly-series writers take this same organization lock.
+      await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
+    }
     const schedule=await tx.execute(sql`SELECT day::text AS date,count(m.id)::int AS planned
       FROM (SELECT (now() AT TIME ZONE 'Europe/Moscow')::date+n AS day FROM generate_series(0,${rule.horizon_days}::int-1) n) span
       LEFT JOIN materials m ON m.org_id=${org} AND m.planned_on=span.day GROUP BY day ORDER BY day`)
@@ -37,6 +41,15 @@ async function applyRule(tx,org,trigger,actor=null){
           AND coalesce(p.content->>'eventDate','') IN ('',${date})
           AND p.content->>'planningLocked' IS DISTINCT FROM 'true' AND coalesce(trim(p.content->>'sourceConflict'),'')=''
           AND NOT EXISTS(SELECT 1 FROM material_approvals a WHERE a.material_id=p.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(coalesce(p.content->'platforms',
+              jsonb_build_array(coalesce(p.content->>'platform','telegram')))) target(platform)
+            WHERE EXISTS (SELECT 1 FROM planning_reserves r WHERE r.org_id=p.org_id
+              AND r.day=${date}::date AND r.platform=target.platform)
+            OR EXISTS (SELECT 1 FROM materials fixed WHERE fixed.org_id=p.org_id AND fixed.planned_on=${date}::date
+              AND (fixed.content->>'planningLocked'='true' OR fixed.content->>'status' IN ('ready','published'))
+              AND coalesce(fixed.content->'platforms',jsonb_build_array(coalesce(fixed.content->>'platform','telegram'))) ? target.platform)
+          )
           ORDER BY p.id LIMIT ${needed} FOR UPDATE OF p SKIP LOCKED)
           UPDATE materials m SET planned_on=${date}::date,revision=m.revision+1,
             content=jsonb_set(m.content,'{date}',to_jsonb(${date}::text)) FROM available a

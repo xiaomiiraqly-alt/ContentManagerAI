@@ -22,6 +22,7 @@ export async function verifyChannelFiles(page,url,secret,original) {
   await panel.getByRole('button',{name:'Скачать комплект для Telegram'}).click()
   await panel.getByRole('alert').getByText(/two.txt/).waitFor()
   await dialog.getByRole('button',{name:'Закрыть редактор'}).click()
+  await dialog.waitFor({state:'hidden'})
   await open()
   await dialog.getByRole('button',{name:'Telegram',exact:true}).click()
   await panel.locator(':scope > details > summary').click()

@@ -11,7 +11,9 @@ import { createRoot } from 'react-dom/client'
 import { Archive, CalendarDays, ChevronLeft, ChevronRight, Clock3, GripVertical, Image as ImageIcon, Lightbulb, Plus } from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
-import Editor, {uploadOriginal} from './Editor'
+import Editor from './Editor'
+import QuickIntake from './QuickIntake'
+import { readRecovery } from './editor-recovery'
 import { Access, api } from './Access'
 import Analytics from './Analytics.jsx'
 import {TemplateLibrary} from './TemplateLibrary'
@@ -54,53 +56,6 @@ function PostCard({ post, organizationName, channels, onEdit, onDrag, onEnd, mov
       </span>
     </button>
   )
-}
-
-function QuickIntake({workspace,organization,onSave}) {
-  const available=workspace.channels.filter(channel=>organization==='all' || channel.org_id===organization)
-  const [busy,setBusy]=useState(false)
-  const [message,setMessage]=useState('')
-  const [uploaded,setUploaded]=useState(null)
-  const [id,setId]=useState(()=>crypto.randomUUID())
-  async function submit(event) {
-    event.preventDefault()
-    if(busy) return
-    const form=event.currentTarget
-    const fields=new FormData(form)
-    const channel=available.find(item=>item.id===fields.get('channel'))
-    const title=String(fields.get('title')).trim()
-    if(!channel || !title) {setMessage('Укажите тему и канал учреждения.');return}
-    setBusy(true)
-    try {
-      const file=form.elements.attachment.files[0]
-      let intakeAssetId=null
-      if(file) {
-        const original=uploaded?.file===file && uploaded.org===channel.org_id
-          ? uploaded.asset : await uploadOriginal(file,channel.org_id)
-        setUploaded({file,org:channel.org_id,asset:original})
-        intakeAssetId=original.id
-      }
-      await onSave({id,title,intakeAssetId,body:String(fields.get('body')).trim(),eventDate:String(fields.get('eventDate')),
-        organization:channel.org_id,platforms:[channel.platform],date:'',time:'',status:'draft',tag:'',intake:true},true)
-      form.reset()
-      setUploaded(null)
-      setId(crypto.randomUUID())
-      setMessage('Тема сохранена в банке идей.')
-    } catch(error) {setMessage(error.message)}
-    finally {setBusy(false)}
-  }
-  return <details className="analysis-panel mb-3"><summary>Быстро добавить тему</summary>
-    <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
-      <label>Вложение (до 20 МБ)<input type="file" name="attachment"/></label>
-      <label>Тема сообщения<input name="title" required maxLength={180}/></label>
-      <label>Учреждение и площадка<select name="channel" required>{available.map(channel=>
-        <option key={channel.id} value={channel.id}>{workspace.organizations.find(org=>org.id===channel.org_id)?.name} · {platforms[channel.platform]}</option>)}</select></label>
-      <label>Что известно<textarea name="body" rows={3} placeholder="Что произошло, где и кто участвовал"/></label>
-      <label>Дата события<input type="date" name="eventDate"/></label>
-      <button className="primary" disabled={!available.length}>В банк идей</button>
-    </fieldset></form>
-    <p role="status">{message}</p>
-  </details>
 }
 
 function App({ workspace: initialWorkspace, initialPosts, logout }) {
@@ -152,7 +107,9 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
     setOrganization(id)
     try{sessionStorage.setItem(organizationKey,id)}catch{/* The choice still applies in this view. */}
   }
-  const [editor, setEditor] = useState(null)
+  const [recovery, setRecovery] = useState(() => readRecovery(workspace, initialPosts))
+  const [editor, setEditor] = useState(recovery?.post ?? null)
+  useEffect(() => { if (!editor) setRecovery(null) }, [editor])
   const [dragged, setDragged] = useState('')
   const [target, setTarget] = useState(null)
   const [notice, setNotice] = useState('')
@@ -222,9 +179,10 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
       platforms: selected?[selected.platform]:[] })
   }
 
-  async function savePost(post, background = false) {
+  async function savePost(post, background = false, saveRequestId) {
     const saved = { ...post, id: post.id || crypto.randomUUID() }
-    const result = await api('/posts/' + saved.id, 'PUT', saved)
+    const result = await api('/posts/' + saved.id, 'PUT', saveRequestId ? {...saved, saveRequestId} : saved)
+    if(saveRequestId)saved.lastEditorSaveId=saveRequestId
     saved.placed = []
     saved.revision = result.revision
     setPosts(items => items.some(item => item.id === saved.id) ? items.map(item => item.id === saved.id ? saved : item) : [...items, saved])
@@ -355,7 +313,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           <div><h1>Контент-план</h1><p>Календарь публикаций пресс-службы</p></div>
           <button type="button" className="primary" onClick={() => createPost()}><Plus size={17} aria-hidden="true" />Новый пост</button>
         </div>
-        <QuickIntake workspace={workspace} organization={organization} onSave={savePost}/>
+        <QuickIntake key={organization} workspace={workspace} organization={organization} onSave={savePost}/>
         <div className="filters flex flex-wrap items-center gap-2" role="group" aria-label="Фильтры контент-плана">
           <button type="button" className="filter" aria-pressed={showDeadlines} onClick={()=>setShowDeadlines(value=>!value)}>События и сроки</button>
           <input className="filter" type="search" aria-label="Поиск по материалам" placeholder="Поиск по материалам" value={query} onChange={event=>setQuery(event.target.value)} />
@@ -477,7 +435,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
         {exampleCount > 0 && <div className="sample-note">В календаре есть примеры. <button onClick={() => { setPosts((items) => items.filter((item) => !item.id.startsWith('example-'))); setNotice('Примеры удалены') }}>Убрать примеры</button></div>}
       </main>}
       <div className="toast" role="status">{notice && <span>{notice}</span>}</div>
-      {editor && <Editor revisionTask={tasks.find(task=>task.material_id===editor.id)} materials={posts} key={editor.id + ":" + editor.revision + ":" + editor.status + ":" + editor.placed?.length} onWorkflow={async action => {
+      {editor && <Editor recovery={recovery?.post === editor ? recovery : null} revisionTask={tasks.find(task=>task.material_id===editor.id)} materials={posts} key={editor.id + ":" + editor.revision + ":" + editor.status + ":" + editor.placed?.length} onWorkflow={async action => {
         const result = await api("/posts/"+editor.id+"/workflow","POST",{...action,revision:editor.revision})
         window.dispatchEvent(new Event('revision-tasks-changed'))
         const updated = {...editor,...result}

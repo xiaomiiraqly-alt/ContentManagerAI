@@ -8,26 +8,18 @@ import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './Deferre
 import {PlacementStatistics} from './PlacementStatistics'
 import {PlacementEdits} from './PlacementEdits'
 import {PostDeliveries} from './Delivery'
-import ChannelFiles,{makePackage} from './ChannelFiles'
+import ChannelFiles,{makePackage,PackageOriginals} from './ChannelFiles'
 import {AssignmentFields,RevisionTask} from './RevisionTasks'
 import VideoExport from './VideoExport'
 import CoverExport from './CoverExport'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { pendingSave, replaySave, writeRecovery } from './editor-recovery'
 import { api } from './Access'
 import { Bold, ImagePlus, Italic, List, Settings2, Sparkles, X } from 'lucide-react'
 import { platforms, statuses, todayKey } from './calendar'
 import { effectivePlatformFiles, categories, materialFormats, telegramCaption, plainText, publicationText, postPlatforms, renderTemplate, resizeImage, seriesLayout, templateFor, templateKey } from './editor-data'
 
-export async function uploadOriginal(file,organization) {
-  if(file.size>20*1024*1024) throw new Error('Максимальный размер файла — 20 МБ')
-      const encoded=await new Promise((resolve,reject)=>{
-        const reader=new FileReader()
-        reader.onload=()=>resolve(reader.result.split(',')[1])
-        reader.onerror=()=>reject(reader.error)
-        reader.readAsDataURL(file)
-      })
-      return api('/assets','POST',{org:organization,name:file.name,base64:encoded})
-}
+import {uploadOriginal} from './original-upload'
 function IntakeRecognition({id,onAppend}) {
   const [mode,setMode]=useState('ocr')
   return <div><label>Обработка вложения<select value={mode} onChange={event=>setMode(event.target.value)}>
@@ -65,7 +57,7 @@ function RecognitionResult({id,mode,onAppend}) {
     <small role="status">{message}</small></div>
 }
 
-function OriginalFile({id,references}) {
+function OriginalFile({id,references,channel,channelFiles,onAttach,disabled}) {
   const [asset,setAsset]=useState(null)
   const [error,setError]=useState('')
   useEffect(()=>{
@@ -89,7 +81,13 @@ function OriginalFile({id,references}) {
   },[id])
   if(error) return <small role="alert">{error}</small>
   if(!asset) return null
-  return asset.state==='clean'?<><a href={'/api/assets/'+id+'/download'} download>Скачать оригинал · {asset.name}</a><AssetRights key={id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={id} id={id} name={asset.name}/>}</>:
+  return asset.state==='clean'?<><a href={'/api/assets/'+id+'/download'} download>Скачать оригинал · {asset.name}</a>
+    {channel && onAttach && <button type="button" className="secondary"
+      disabled={disabled || channelFiles.length>=10 || channelFiles.some(file=>file.id===id)}
+      onClick={()=>onAttach(channel,{id,name:asset.name,caption:''})}>
+      {channelFiles.some(file=>file.id===id)?'Добавлено во вложения':'Добавить во вложения'} · {platforms[channel]}
+    </button>}
+    <AssetRights key={id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={id} id={id} name={asset.name}/>}</>:
     <><small>{asset.name} · {asset.state==='quarantine'?'Оригинал в карантине':'Оригинал недоступен для скачивания'}</small><AssetRights key={id} id={id} references={references}/></>
 }
 
@@ -99,6 +97,7 @@ function SourceCitation({item}) {
       {item.knowledgeRef?'Открыть документ базы знаний · редакция '+item.knowledgeRef.revision+' · страница или часть '+item.knowledgeRef.page:item.url}</a>
     {item.knowledgeRef?' · Дата сверки ':' · '}<time dateTime={item.date}>{item.date}</time>
     <blockquote className="whitespace-pre-wrap">{item.excerpt}</blockquote>
+    {item.knowledgeRef && <a href={item.url+'/original'}>Скачать оригинал редакции {item.knowledgeRef.revision}</a>}
   </div>
 }
 function FactSummary({material,title}) {
@@ -119,6 +118,7 @@ function FactSummary({material,title}) {
 
 function ApprovalSnapshot({postId,revision}) {
   const [snapshot,setSnapshot]=useState(null)
+  const [manual,setManual]=useState(null)
   const [error,setError]=useState('')
   const [loading,setLoading]=useState(false)
   const includedIds=new Set(snapshot?.platforms.flatMap(platform=>effectivePlatformFiles(snapshot,platform).map(file=>file.id)))
@@ -146,10 +146,15 @@ function ApprovalSnapshot({postId,revision}) {
             </li>)}</ol>}
           <button type="button" className="secondary" disabled={loading} onClick={async()=>{
             setLoading(true);setError('')
-            try{await makePackage(snapshot,platform,{approved:true})}
+            try{
+              setManual(null)
+              const files=await makePackage(snapshot,platform,{approved:true})
+              if(files)setManual({platform,files})
+            }
             catch(e){setError(e.message)}
             finally{setLoading(false)}
           }}>Скачать согласованный комплект для {platforms[platform]}</button>
+          <PackageOriginals platform={platform} files={manual?.platform===platform?manual.files:null}/>
         </div>
       })}
       {credits.length>0 &&
@@ -328,34 +333,72 @@ function MaterialSources({organization,items,note,onItems,onNote}) {
     {note.trim() && <p className="text-amber-800">Есть расхождение в источниках</p>}
   </details>
 }
-export default function Editor({revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
+export default function Editor({recovery, revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
   const dialog = useRef(null)
   const textArea = useRef(null)
   const request = useRef(null)
-  const [draft, setDraft] = useState(() => ({ ...post, platforms: postPlatforms(post),
+  const [original] = useState(() => ({ ...post, platforms: postPlatforms(post),
     format:post.format ?? '',
     eventDate:post.eventDate ?? '',preparationDue:post.preparationDue ?? '',approvalDue:post.approvalDue ?? '',
     versions: post.versions ?? {}, hashtags: post.hashtags ?? '', image: post.image ?? '' }))
-  const initialDraft = useRef(draft)
-  const storage = useRef({ id: post.id || crypto.randomUUID(), revision: post.revision, snapshot: JSON.stringify(draft), tail: Promise.resolve(), pending: 0 })
+  const [draft, setDraft] = useState(recovery?.draft ?? original)
+  const latestDraft = useRef(draft)
+  const initialDraft = useRef(original)
+  const storage = useRef({ id: recovery?.id ?? post.id ?? crypto.randomUUID(), revision: recovery ? recovery.revision : post.revision, snapshot: JSON.stringify(original), attempt:replaySave(recovery), tail: Promise.resolve(), pending: 0 })
   const [saveState, setSaveState] = useState('')
-  const [conflict, setConflict] = useState(false)
+  const [conflict, setConflict] = useState(recovery?.conflict ?? false)
+  const [recoveryUnavailable, setRecoveryUnavailable] = useState(false)
   const [needsLogin,setNeedsLogin]=useState(false)
   const passwordInput=useRef(null)
   const [discardPrompt, setDiscardPrompt] = useState(false)
   const closing = useRef(false)
+  function checkpoint(value) {
+    const {id, revision, snapshot, attempt} = storage.current
+    const pending = Boolean(attempt) || JSON.stringify(value) !== snapshot
+    const ok = writeRecovery(workspace.user.id, pending ? {id, revision, draft:value, attempt:pendingSave(attempt,value)} : null)
+    setRecoveryUnavailable(pending && !ok)
+  }
+  useEffect(() => {
+    checkpoint(draft)
+  }, [draft])
   function persist(value, background) {
     const record = storage.current
     const snapshot = JSON.stringify(value)
     record.pending++
+    async function send(attempt, inBackground) {
+      const item=attempt.draft
+      let saved
+      try {
+        saved=await onSave({...item,id:record.id,revision:record.revision,
+          title:item.title.trim(),time:item.date ? item.time : '',
+          status:['ready','published'].includes(item.status) ? 'review' : item.status},inBackground,attempt.id)
+      } catch(error) {
+        if([400,413,422].includes(error.status)){
+          record.attempt=null
+          checkpoint(latestDraft.current)
+        }
+        throw error
+      }
+      record.revision=saved.revision
+      record.snapshot=JSON.stringify(item)
+      record.attempt=null
+      checkpoint(latestDraft.current)
+    }
     const operation = record.tail.then(async () => {
+      // Settle an earlier request with its original data before advancing the local revision.
+      if(record.attempt) {
+        await send(record.attempt,true)
+        if(snapshot===record.snapshot){
+          if(!background)onClose()
+          else setSaveState('Сохранено на сервере')
+          return
+        }
+      }
       if (background && snapshot === record.snapshot) return
       if (background) setSaveState('Сохраняем…')
-      const saved = await onSave({ ...value, id: record.id, revision: record.revision,
-        title: value.title.trim(), time: value.date ? value.time : '',
-        status: ['ready','published'].includes(value.status) ? 'review' : value.status }, background)
-      record.revision = saved.revision
-      record.snapshot = snapshot
+      record.attempt={id:crypto.randomUUID(),draft:value}
+      checkpoint(latestDraft.current)
+      await send(record.attempt,background)
       if (background) setSaveState('Сохранено на сервере')
     })
     const settled = operation.finally(() => { record.pending-- })
@@ -366,7 +409,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
     return settled
   }
   useEffect(() => {
-    if (!storage.current.pending && JSON.stringify(draft) === storage.current.snapshot) return
+    if (!storage.current.pending && !storage.current.attempt && JSON.stringify(draft) === storage.current.snapshot) return
     if (conflict || needsLogin || !draft.title.trim() || !draft.platforms.length) return
     setSaveState('Есть несохранённые изменения')
     const timer = setTimeout(() => {
@@ -374,6 +417,15 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
     }, 900)
     return () => clearTimeout(timer)
   }, [draft, conflict, needsLogin])
+  useEffect(() => {
+    function retry() {
+      const current = latestDraft.current
+      if (!closing.current && !conflict && !needsLogin && current.title.trim() && current.platforms.length)
+        persist(current, true).catch(error => setSaveState(error.message))
+    }
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [conflict, needsLogin])
   async function resumeSession() {
     setBusy('login')
     try {
@@ -385,17 +437,18 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
   }
   useEffect(() => {
     function warn(event) {
-      if (JSON.stringify(draft) !== storage.current.snapshot) { event.preventDefault(); event.returnValue = '' }
+      if (storage.current.attempt || JSON.stringify(draft) !== storage.current.snapshot) { event.preventDefault(); event.returnValue = '' }
     }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [draft])
   async function closeEditor() {
-    if (closing.current || uploading) return
+    if (closing.current || uploading || busy) return
     closing.current = true
+    setBusy('save')
     try {
       await storage.current.tail
-      if (JSON.stringify(draft) !== storage.current.snapshot) {
+      if (storage.current.attempt || JSON.stringify(draft) !== storage.current.snapshot) {
         if (conflict || !draft.title.trim() || !draft.platforms.length) {
           setDiscardPrompt(true)
           return
@@ -403,7 +456,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
         await persist(draft,true)
       }
       onClose()
-    } catch (error) { tell(error.message,true) } finally { closing.current = false }
+    } catch (error) { tell(error.message,true) } finally { closing.current = false; setBusy('') }
   }
   const role=workspace.organizations.find(org=>org.id===post.organization)?.role
   const canApprove=['admin','approver'].includes(role)
@@ -429,7 +482,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
   const [due,setDue]=useState('')
   const [returnReason,setReturnReason]=useState('')
   const [uploading, setUploading] = useState(false)
-  function attachVariant(channel,file) {
+  function attachChannelFile(channel,file) {
     setDraft(previous=>{
       const files=previous.channelFiles?.[channel] ?? []
       if(!previous.platforms.includes(channel) || files.length>=10 || files.some(item=>item.id===file.id))return previous
@@ -513,6 +566,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
   const [review,setReview]=useState(null)
   const [suggestion,setSuggestion]=useState(null)
   const targetVersion=editing==='base'?'base':current
+  useLayoutEffect(()=>{latestDraft.current=draft},[draft])
   const canApply=suggestion && suggestion.organization===draft.organization && suggestion.target===targetVersion && suggestion.original===text
   const [externalOrg,setExternalOrg]=useState(null)
   const [queuedAi,setQueuedAi]=useState(null)
@@ -541,7 +595,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
     try {
       const response = await fetch('/api/editor-ai', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1' },
-        body: JSON.stringify({ organization:draft.organization, action, ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:evidence.length ? draft.sourceConflict ?? '' : '' }),
+        body: JSON.stringify({ organization:draft.organization, action, ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
@@ -549,6 +603,10 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
       if(response.status===202 && result.deferred && result.id) {
         setQueuedAi({organization:draft.organization,id:result.id})
         tell('Запрос отложен. Ответ появится в очереди.')
+        return
+      }
+      if(latestDraft.current!==draft) {
+        tell('Материал изменился во время запроса. Для текущей версии запросите ответ ещё раз.')
         return
       }
       if(action==='review') {
@@ -625,10 +683,11 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
 
   async function submit(event) {
     event.preventDefault()
-    if (!draft.title.trim() || !draft.platforms.length || busy || uploading) return
+    if (conflict || !draft.title.trim() || !draft.platforms.length || busy || uploading) return
     if (closing.current) return
     closing.current = true
-    try { await persist(draft,false) } catch (error) { tell(error.message,true) } finally { closing.current=false }
+    setBusy('save')
+    try { await persist(draft,false) } catch (error) { tell(error.message,true) } finally { closing.current=false; setBusy('') }
   }
 
   return (
@@ -641,7 +700,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
         </header>
         <div className="editor-layout">
           <fieldset className="fields editor-fields" disabled={Boolean(busy)}>
-            <fieldset className="wide">
+            <fieldset className="wide" disabled={uploading}>
               <legend>Площадки</legend>
               <div className="flex flex-wrap gap-2">
                 {Object.entries(platforms).filter(([key])=>workspace.channels.some(c=>c.org_id===draft.organization && c.platform===key)).map(([key, label]) => <label key={key} className="channel-choice">
@@ -755,11 +814,14 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
               </label>}
               {draft.image && <CoverExport key={draft.organization} org={draft.organization} admin={workspace.organizations.find(o=>o.id===draft.organization)?.role==='admin'} image={draft.image} title={draft.title}/>}
               {draft.image && <button type="button" className="secondary" disabled={uploading} onClick={() => setDraft(previous=>({...previous,image:'',imageAssetId:null}))}>Убрать изображение</button>}
-              {draft.intakeAssetId && <div><strong>Вложение входящей темы</strong> <OriginalFile key={draft.intakeAssetId} id={draft.intakeAssetId} references={draft.imageReferences}/>
-                <IntakeRecognition key={draft.intakeAssetId} id={draft.intakeAssetId} onAppend={value=>setDraft(previous=>({...previous,body:[previous.body,value].filter(Boolean).join('\n\n')}))}/>
-              </div>}
+              {(draft.intakeAssetIds ?? (draft.intakeAssetId?[draft.intakeAssetId]:[])).map((id,index)=><section key={id} aria-label={'Вложение входящей темы '+(index+1)}>
+                <strong>Вложение входящей темы {index+1}</strong>
+                <OriginalFile id={id} references={draft.imageReferences} channel={current} channelFiles={draft.channelFiles?.[current] ?? []}
+                  onAttach={attachChannelFile} disabled={uploading || Boolean(busy)}/>
+                <IntakeRecognition id={id} onAppend={value=>setDraft(previous=>({...previous,body:[previous.body,value].filter(Boolean).join('\n\n')}))}/>
+              </section>)}
               {draft.imageAssetId && current && <PhotoVariant key={draft.imageAssetId+'/'+current} sourceId={draft.imageAssetId}
-                channel={current} files={draft.channelFiles?.[current] ?? []} onAttach={attachVariant} disabled={uploading || Boolean(busy)}/>}
+                channel={current} files={draft.channelFiles?.[current] ?? []} onAttach={attachChannelFile} disabled={uploading || Boolean(busy)}/>}
               {draft.imageAssetId && <OriginalFile key={draft.imageAssetId} id={draft.imageAssetId} references={draft.imageReferences}/>}
             </div>
             <label><input type="checkbox" checked={Boolean(draft.planningLocked)} disabled={['ready','published'].includes(post.status)}
@@ -780,9 +842,9 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
               <button type="button" className="icon-button" aria-pressed={templatePanel} aria-label="Настроить шаблоны" onClick={() => setTemplatePanel(!templatePanel)}><Settings2 size={18} /></button>
             </div>
             <div className="preview-tabs" aria-label="Площадка предпросмотра">
-              {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={Boolean(busy)} onClick={() => { setCurrent(key) }}>{platforms[key]}</button>)}
+              {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={uploading || Boolean(busy)} onClick={() => { setCurrent(key) }}>{platforms[key]}</button>)}
             </div>
-            {current && <ChannelFiles onAttachVariant={attachVariant} key={current} draft={draft} platform={current} upload={uploadOriginal}
+            {current && <ChannelFiles onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} upload={uploadOriginal}
               uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
               onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
             {current && templatePanel && <fieldset className="template-fields" disabled={Boolean(busy)}>
@@ -854,6 +916,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
             </section>}
           </aside>
         </div>
+        {recoveryUnavailable && <p role="alert">Браузер не смог сохранить копию правок для восстановления. Оставьте вкладку открытой до сохранения на сервере.</p>}
         {needsLogin && <section className="fields" aria-label="Продление сессии">
           <p className="wide">Сессия завершена. Войдите как {workspace.user.login}, чтобы сохранить открытый текст.</p>
           <label>Пароль для продолжения<input type="password" ref={passwordInput} autoComplete="current-password"
@@ -870,27 +933,28 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
               setBusy('copy')
               try {
                 await onSave({ ...draft, id:crypto.randomUUID(), revision:undefined, status:'draft', placed:[], date:'', time:'' })
+                writeRecovery(workspace.user.id, null)
               } catch (error) { tell(error.message,true) } finally { setBusy('') }
             }}>Сохранить отдельную копию</button>
         </section>}
         {discardPrompt && <section className="fields" aria-label="Несохранённые изменения">
           <p className="wide">Текущие изменения не сохранены. Закрыть редактор?</p>
           <button className="secondary" type="button" onClick={() => setDiscardPrompt(false)}>Продолжить правку</button>
-          <button className="delete" type="button" onClick={onClose}>Закрыть без сохранения</button>
+          <button className="delete" type="button" onClick={()=>{writeRecovery(workspace.user.id, null);onClose()}}>Закрыть без сохранения</button>
         </section>}
         <footer>
           {storage.current.revision && <button className="delete" type="button" disabled={Boolean(busy)} onClick={async () => {
             if(!confirmDelete) return setConfirmDelete(true)
             closing.current=true
             setBusy('delete')
-            try { await storage.current.tail; await onDelete(storage.current.id,storage.current.revision) }
+            try { await storage.current.tail; await onDelete(storage.current.id,storage.current.revision); writeRecovery(workspace.user.id, null) }
             catch(error) { closing.current=false; setBusy(''); setConfirmDelete(false); setFeedback({error:true,message:error.message}) }
           }}>
             {confirmDelete ? 'Подтвердить удаление' : 'Удалить пост'}
           </button>}
           <div className="ml-auto flex gap-2">
             <button className="secondary" type="button" onClick={closeEditor}>Закрыть редактор</button>
-            <button className="primary" type="submit" disabled={!draft.title.trim() || !current || Boolean(busy) || uploading || (post.id && !dirty)}>Сохранить</button>
+            <button className="primary" type="submit" disabled={conflict || !draft.title.trim() || !current || Boolean(busy) || uploading || (post.id && !dirty)}>Сохранить</button>
           </div>
         </footer>
       </form>

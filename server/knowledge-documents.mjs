@@ -25,7 +25,7 @@ async function cleanAsset(tx,org,id){
   if(!row)fail(404,'Файл недоступен.')
   if(row.state!=='clean')fail(409,'Дождитесь проверки файла.')
   if(!formats.has(formatOf(row.name)))fail(422,'Выберите PDF, DOCX, XLSX, TXT или HTML.')
-  if(!row.sha256 || row.bytes<=0 || row.bytes>20*1024*1024)fail(422,'Некорректный размер или контрольная сумма оригинала.')
+  if(!row.sha256 || row.bytes<=0 || row.bytes>25*1024*1024)fail(422,'Некорректный размер или контрольная сумма оригинала.')
   return row
 }
 
@@ -148,6 +148,19 @@ export function registerKnowledgeDocuments(app,db,user,{root,extract=extractKnow
     const actor=await user(req),input=publication.parse(req.body)
     try{return await indexDocument(db,actor.id,req.params.id,input,root,extract)}
     catch(error){if(error.statusCode===503)return res.code(503).send({error:error.message});throw error}
+  })
+  app.get(base+'/:doc/revisions/:rev/pages/:page/original',async(req,res)=>{
+    const actor=await user(req),org=req.params.id,doc=z.uuid().parse(req.params.doc)
+    const rev=z.coerce.number().int().positive().parse(req.params.rev),page=z.coerce.number().int().positive().parse(req.params.page)
+    const row=await db.transaction(async tx=>{
+      await member(tx,actor.id,org)
+      return (await tx.execute(sql`SELECT a.id,v.source_hash FROM knowledge_documents d
+        JOIN knowledge_versions v ON v.document_id=d.id
+        JOIN assets a ON a.id=v.asset_id AND a.org_id=d.org_id AND a.sha256=v.source_hash AND a.state='clean'
+        WHERE d.id=${doc} AND d.org_id=${org} AND v.revision=${rev} AND v.page_count>=${page}`)).rows[0]
+    })
+    if(!row)fail(404,'Оригинал этой редакции недоступен.')
+    return res.header('Cache-Control','private, no-store').redirect('/api/assets/'+row.id+'/download?sha256='+row.source_hash)
   })
   app.get(base+'/:doc/revisions/:rev/pages/:page',async(req,res)=>{
     const actor=await user(req),org=req.params.id,doc=z.uuid().parse(req.params.doc)

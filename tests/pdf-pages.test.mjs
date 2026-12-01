@@ -21,7 +21,7 @@ test('локальный PDF сохраняет номера пустых стр
 })
 test('некорректный PDF, лимиты и недоступность обработчика',async()=>{
   await assert.rejects(extractPdfPages(Buffer.from('text')),{statusCode:422})
-  await assert.rejects(extractPdfPages(Buffer.alloc(20*1024*1024+1)),{statusCode:413})
+  await assert.rejects(extractPdfPages(Buffer.alloc(25*1024*1024+1)),{statusCode:413})
   for(const [failure,statusCode] of [[{code:'ENOENT'},503],[{killed:true},503],[{code:1},422],[{code:'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'},413]]){
     await assert.rejects(extractPdfPages(bytes,{execute:async()=>{throw failure}}),{statusCode})
   }

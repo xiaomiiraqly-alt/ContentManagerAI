@@ -173,7 +173,7 @@ function logicalParts(value,html){
 
 export async function extractKnowledgePages(bytes,name){
   if(!(bytes instanceof Uint8Array)||!bytes.length)invalid()
-  if(bytes.length>20*MiB)limit()
+  if(bytes.length>25*MiB)limit()
   const extension=extname(String(name)).toLowerCase(),data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)
   if(extension==='.pdf'){
     const pages=await extractPdfPages(data)

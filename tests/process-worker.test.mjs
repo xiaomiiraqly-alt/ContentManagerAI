@@ -6,7 +6,7 @@ import {readFile,mkdtemp} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import Fastify from 'fastify'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {registerEditorialProcesses} from '../server/editorial-processes.mjs'
@@ -23,9 +23,9 @@ test('фоновый обработчик процессов',async t=>{
     user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
-  t.after(async()=>{await pool.end();await pg.stop()})
-  for(const name of ['001','053','054'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  t.after(async()=>{await closePool();await pg.stop()})
+  for(const name of ['001','009','053','054','055','074'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   const actor=randomUUID()
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'worker-owner','fixture')",[actor])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','editor')",[actor])

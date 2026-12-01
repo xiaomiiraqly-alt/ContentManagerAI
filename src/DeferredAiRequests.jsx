@@ -1,3 +1,4 @@
+import {knowledgePageUrl} from './KnowledgeSourcePicker'
 import {SourcePage} from './SourcePage'
 import {useEffect, useRef, useState} from 'react'
 import {api} from './Access'
@@ -64,6 +65,17 @@ export function ImageResults({value, onSelect, selectionBlocked}) {
   </section>
 }
 
+function ReviewEvidence({number,source,organization}) {
+  const ref=source?.knowledgeRef
+  const path=ref && knowledgePageUrl(organization,ref)
+  return <details>
+    <summary>Источник № {number}</summary>
+    {source ? <><time dateTime={source.date}>{source.date}</time><blockquote>{source.excerpt}</blockquote>
+      {path && <><a href={path} target="_blank" rel="noopener noreferrer">Открыть редакцию {ref.revision}, страницу или часть {ref.page}</a>{' · '}<a href={path+'/original'}>Скачать оригинал редакции {ref.revision}</a></>}</> :
+      <p>Выдержка отсутствует в сохранённом запросе.</p>}
+  </details>
+}
+
 function Result({organization, action, value, onSelect, selectionBlocked}) {
   if (!value) return <p>Результат пока недоступен.</p>
   if (action === 'image-search') return <ImageResults value={value} onSelect={onSelect} selectionBlocked={selectionBlocked}/>
@@ -75,7 +87,7 @@ function Result({organization, action, value, onSelect, selectionBlocked}) {
     {value.hashtags?.length > 0 && <p>{value.hashtags.join(' ')}</p>}
     {value.findings && (value.findings.length ? <ul>{value.findings.map((item, index) =>
       <li key={index}><blockquote>{item.quote}</blockquote><p>{item.comment}</p>
-        {item.source && <small>Источник № {item.source}</small>}</li>)}</ul> : <p>Замечаний нет.</p>)}
+        {item.source && <ReviewEvidence number={item.source} source={value.evidence?.[item.source-1]} organization={organization}/>}</li>)}</ul> : <p>Замечаний нет.</p>)}
     {value.suggestions && (value.suggestions.length ? <ul>{value.suggestions.map((item, index) =>
       <li key={index}><strong>{item.title}</strong><p>{item.angle}</p></li>)}</ul> : <p>Вариантов тем нет.</p>)}
   </div>

@@ -13,7 +13,8 @@ COPY --from=frontend /app/dist/ ./dist/
 COPY src/*.js ./src/
 COPY ai-server.js ./
 COPY server/ ./server/
-RUN mkdir -p var/private && chown -R node:node var
+RUN chmod -R a+rX server src dist && chmod a+r ai-server.js package.json \
+    && mkdir -p var/private && chown -R node:node var
 USER node
 CMD ["node","server/app.ts"]
 

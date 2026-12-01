@@ -63,7 +63,9 @@ export async function deliverText(db,platform,config,request=fetch) {
       AND m.role IN ('approver','admin') AND NOT u.disabled AND NOT coalesce((p.content->'placed') ? c.id,false)`)
     return Boolean(check.rowCount)
   }
-  const result=await adapter.send(job.target,config.token,job.text,request,job.id,job.attachments,canPost)
+  const result=await canPost()
+    ? await adapter.send(job.target,config.token,job.text,request,job.id,job.attachments,canPost)
+    : {state:'cancelled',detail:'Разрешение на отправку изменилось до обращения к площадке'}
   await db.transaction(async tx=>{
     const material=(await tx.execute(sql`SELECT revision,content FROM materials WHERE id=${job.material_id} FOR UPDATE`)).rows[0]
     const recorded=await tx.execute(sql`UPDATE channel_deliveries SET state=${result.state},detail=${result.detail ?? null},

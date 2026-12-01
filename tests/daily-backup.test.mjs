@@ -26,7 +26,10 @@ test('daily snapshot restores services on failure and rotates only after verific
     if(args.includes('--services'))return 'db\napi\nworker'
     if(args.includes('-q'))return 'a'.repeat(64)
     if(args[0]==='inspect')return exitStatus
-    if(args.includes('start'))starts.push(args.at(-1))
+    if(args[1]==='up'){
+      assert.deepEqual(args.slice(2,-1),['-d','--no-build','--no-recreate','--no-deps','--wait'])
+      starts.push(args.at(-1))
+    }
     if(args.includes('snapshot'))writeSync(fd,'snapshot fixture')
     return ''
   }

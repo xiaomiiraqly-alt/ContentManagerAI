@@ -1,5 +1,4 @@
-import {createHash} from 'node:crypto'
-import {readFile} from 'node:fs/promises'
+import {fileDigest} from './file-digest.mjs'
 import {resolve} from 'node:path'
 import {withMediaInput} from './media-input.mjs'
 import {exportVideo} from './video-export.mjs'
@@ -17,9 +16,10 @@ export async function processNextVideo(pool,root,render=exportVideo) {
       try {
         if(job.state!=='clean') throw new Error('Оригинал недоступен для обработки')
         const path=resolve(root,job.asset_id)
-        const bytes=await readFile(path)
-        if(createHash('sha256').update(bytes).digest('hex')!==job.sha256) throw new Error('Контрольная сумма оригинала не совпадает')
-        output=await withMediaInput(bytes, inputPath => render(inputPath,{kind:job.kind,start:Number(job.start_ms)/1000,end:Number(job.end_ms)/1000}))
+        output=await withMediaInput(path,async inputPath=>{
+          if(await fileDigest(inputPath)!==job.sha256) throw new Error('Контрольная сумма оригинала не совпадает')
+          return render(inputPath,{kind:job.kind,start:Number(job.start_ms)/1000,end:Number(job.end_ms)/1000})
+        })
       } catch(cause) {
         error=cause.code ? 'Не удалось прочитать оригинал.' : cause.message
       }

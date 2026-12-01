@@ -2,7 +2,7 @@ import {useRef,useState} from 'react'
 import {api} from './Access'
 import {todayKey} from './calendar'
 
-function pageUrl(organization,row){
+export function knowledgePageUrl(organization,row){
   return '/api/organizations/'+encodeURIComponent(organization)+'/knowledge-documents/'+encodeURIComponent(row.documentId)+
     '/revisions/'+encodeURIComponent(row.revision)+'/pages/'+encodeURIComponent(row.page)
 }
@@ -13,7 +13,7 @@ export function KnowledgeRevisionCheck({organization,reference}){
   async function check(){
     setBusy(true);setMessage('')
     try{
-      const response=await fetch(pageUrl(organization,reference),{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error'})
+      const response=await fetch(knowledgePageUrl(organization,reference),{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error'})
       if(response.ok)setMessage('Цитата относится к действующей редакции.')
       else if(response.status===404)setMessage('Эта редакция недоступна. Выберите выдержку из действующего документа.')
       else if(response.status===401 || response.status===403)setMessage('Проверьте вход и доступ к документам организации.')
@@ -50,7 +50,7 @@ export function KnowledgeSourcePicker({organization,items,onAttach}){
     {error && <p role="alert">{error}</p>}
     {rows?.length===0 && <p>Совпадений в документах учреждения нет.</p>}
     <ul>{rows?.map(row=>{
-      const url=pageUrl(organization,row)
+      const url=knowledgePageUrl(organization,row)
       const attached=items.some(item=>item.url===url && item.excerpt===row.snippet)
       return <li key={url} className="my-2"><a href={url} target="_blank" rel="noopener noreferrer">
         {row.title} · ред. {row.revision} · {row.format==='pdf'?'стр.':'часть'} {row.page}{row.pageLabel && ' · '+row.pageLabel}</a>

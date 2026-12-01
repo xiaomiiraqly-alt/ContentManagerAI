@@ -39,7 +39,9 @@ async function claim(pool){
     if(!gate || gate.paused)return null
     const {rows:[run]}=await client.query(`SELECT r.*,step.key AS step_id,clock_timestamp() AS db_now
       FROM editorial_process_runs r CROSS JOIN LATERAL jsonb_each(r.state) step
-      WHERE NOT r.paused AND (
+      WHERE NOT r.paused AND NOT EXISTS (
+        SELECT 1 FROM editorial_process_batches b WHERE b.id=r.batch_id AND (b.paused OR b.cancelled)
+      ) AND (
         step.value->>'status'='queued'
         OR (step.value->>'status'='deferred' AND (step.value->>'retryAt')::timestamptz<=clock_timestamp())
         OR (step.value->>'status'='running' AND (

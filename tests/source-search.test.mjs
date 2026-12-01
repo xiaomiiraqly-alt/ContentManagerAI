@@ -6,7 +6,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {runSourceSearch} from '../server/source-search.mjs'
 
@@ -19,9 +19,9 @@ test('поиск источников соблюдает разрешения, �
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'cm-source-search-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool)
-  t.after(async()=>{await pool.end();await pg.stop()})
+  t.after(async()=>{await closePool();await pg.stop()})
   for(const name of ['001','016','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   await pool.query('CREATE TABLE restore_delivery_guard(singleton boolean primary key,recovery_id uuid); INSERT INTO restore_delivery_guard VALUES(true,NULL)')
   const first={id:randomUUID()},second={id:randomUUID()}

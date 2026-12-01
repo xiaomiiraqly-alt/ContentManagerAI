@@ -2,7 +2,7 @@ import {useRef} from 'react'
 import {Menu,X} from 'lucide-react'
 
 const groups=[
-  ['Ежедневная работа',[['Обзор','#overview'],['Календарь','#calendar'],['Публикации','#search/publication'],['Банк идей','#calendar/bank']]],
+  ['Ежедневная работа',[['Обзор','#overview'],['Календарь','#calendar'],['Публикации','#search/publication'],['Банк идей','#calendar/bank'],['На согласовании','#overview/review']]],
   ['Анализ',[['Аналитика','#analytics'],['Отчёты','#analytics/reports']]],
   ['Ресурсы',[['Шаблоны','#templates'],['Информационные поводы','#overview/events'],['Экологический календарь','#calendar/ecology'],['Мониторинг источников','#settings/monitoring'],['Медиатека','#search/media'],['База знаний','#knowledge']]],
   ['Управление',[['Организации и каналы','#settings'],['Рубрики','#settings/rubrics',true],['Контент-матрица','#calendar/matrix'],['Регулярные публикации','#calendar/series'],['Производственные сценарии','#settings/processes'],['Пакетная подготовка','#settings/batches'],['Автономное планирование','#settings/planning'],['Сотрудники','#settings/staff',true],['Настройки ИИ','#settings/ai',true],['Управление доставкой','#settings/delivery']]]

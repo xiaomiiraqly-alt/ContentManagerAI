@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {registerFreeAiProviders,listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from '../server/free-ai-providers.mjs'
 
@@ -20,9 +20,9 @@ test('реестр проверяет права, бесплатность, об
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'cm-free-routes-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
   for(const name of ['001','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   const actors={}
   for(const [role,org] of [['admin','parks'],['editor','parks'],['other','ministry']]){

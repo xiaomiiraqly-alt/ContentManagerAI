@@ -39,7 +39,7 @@ export async function dailyBackup(directory,{run=command,now=new Date()}={}){
         await run('docker',['compose','run','--rm','--no-deps','-T','snapshot'],archive.fd)
         await archive.sync()
       }finally{
-        for(const service of services)await compose('start','--wait',service)
+        for(const service of services)await compose('up','-d','--no-build','--no-recreate','--no-deps','--wait',service)
       }
     }finally{await archive.close()}
     await run(process.execPath,[crypt,'encrypt',plain,sealed])

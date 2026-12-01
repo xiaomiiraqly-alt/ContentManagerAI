@@ -184,6 +184,8 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
     {ideas?.map(row=><label key={row.id} className="block">
         <input type="checkbox" checked={chosen.includes(row.id)} onChange={e=>setChosen(prev=>e.target.checked?[...prev,row.id]:prev.filter(id=>id!==row.id))}/>
         {' '+(row.previousDay?row.previousDay+' → ':'')+row.date+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
+        {[['eventDate','Событие'],['preparationDue','Срок подготовки'],['approvalDue','Срок согласования'],['taskDue','Срок задачи по замечанию']].map(([field,label])=>
+          row[field] && <small className="block" key={field}>{label} · <time dateTime={row[field]}>{row[field]}</time></small>)}
         {row.reasons.map(r=><small className="block" key={r.platform}>{platforms[r.platform]} · {r.group}: в плане {r.count} из {r.total}, цель {r.target}%</small>)}
       </label>)}
       {ideas?.length>0 && <button type="button" className="primary" disabled={!chosen.length || busy || chosen.length>500} onClick={scheduleIdeas}>Запланировать выбранные идеи ({chosen.length})</button>}

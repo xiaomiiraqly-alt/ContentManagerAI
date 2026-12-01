@@ -9,7 +9,7 @@ import {once} from 'node:events'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {chromium} from '@playwright/test'
 
 async function localPort(){
@@ -26,7 +26,7 @@ test('библиотека шаблонов соблюдает роли и со�
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const httpPort=await localPort(),url='http://127.0.0.1:'+httpPort
   const server=spawn(process.execPath,['server/app.ts'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,
     DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(httpPort),
@@ -35,7 +35,7 @@ test('библиотека шаблонов соблюдает роли и со�
   server.stderr.on('data',chunk=>{log=(log+chunk.toString()).slice(-4000)})
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
-    await pool.end();await pg.stop()
+    await closePool();await pg.stop()
   })
   let ready=false
   for(let i=0;i<120 && !ready && server.exitCode===null;i++){

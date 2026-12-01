@@ -9,7 +9,7 @@ import {once} from 'node:events'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {createServer as createHttpServer} from 'node:http'
 import {registerDeferredAiWorker} from '../server/deferred-editor-ai.mjs'
 
@@ -27,7 +27,7 @@ test('бесплатная локальная модель вызывается 
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const httpPort=await localPort(),url='http://127.0.0.1:'+httpPort
   // Only loopback endpoints are available to the isolated application, including on regressions.
   const networkGuard="import dns from 'node:dns/promises';import {syncBuiltinESMExports} from 'node:module';const lookup=dns.lookup.bind(dns);dns.lookup=(name,...args)=>{if(!['localhost','127.0.0.1','::1'].includes(name)){console.error('FORBIDDEN_FIXTURE_DNS');throw Error('offline fixture')}return lookup(name,...args)};syncBuiltinESMExports()"
@@ -39,7 +39,7 @@ test('бесплатная локальная модель вызывается 
   server.stderr.on('data',chunk=>{log=(log+chunk.toString()).slice(-4000)})
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
-    await pool.end();await pg.stop()
+    await closePool();await pg.stop()
   })
   let ready=false
   for(let i=0;i<120 && !ready && server.exitCode===null;i++){

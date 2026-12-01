@@ -7,7 +7,7 @@ const uuid=z.uuid(),revision=z.number().int().positive()
 const selection=z.array(z.object({id:uuid,revision})).min(1).max(50)
 const create=z.object({id:uuid,name:z.string().trim().min(1).max(180),definitionId:uuid,definitionRevision:revision,
   tokenLimit:z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().default(null),materials:selection})
-const command=z.object({action:z.enum(['cancel','retry']),revision})
+const command=z.object({action:z.enum(['cancel','retry','pause','resume']),revision})
 
 function materialInput(snapshot){
   return JSON.stringify({title:snapshot.title,body:snapshot.body,date:snapshot.date,tag:snapshot.tag,platforms:snapshot.platforms,
@@ -26,7 +26,7 @@ export function registerProcessBatches(app,db,user,fail){
     const {page}=z.object({page:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(req.query)
     return db.transaction(async tx=>{
       await access(tx,org,actor,false)
-      const records=(await tx.execute(sql`SELECT id,name,revision,cancelled,token_limit::float8 AS "tokenLimit" FROM editorial_process_batches
+      const records=(await tx.execute(sql`SELECT id,name,revision,cancelled,paused,token_limit::float8 AS "tokenLimit" FROM editorial_process_batches
         WHERE org_id=${org} ORDER BY created_at DESC,id LIMIT 21 OFFSET ${page*20}`)).rows
       const batches=records.slice(0,20).map(row=>({...row,items:[]}))
       if(batches.length){
@@ -95,7 +95,7 @@ export function registerProcessBatches(app,db,user,fail){
     const actor=await user(req),org=req.params.id,id=uuid.parse(req.params.batch),data=command.parse(req.body)
     return db.transaction(async tx=>{
       await access(tx,org,actor,true)
-      const batch=(await tx.execute(sql`SELECT revision,cancelled,last_action FROM editorial_process_batches
+      const batch=(await tx.execute(sql`SELECT revision,cancelled,paused,last_action FROM editorial_process_batches
         WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
       if(!batch)fail(404,'Пакет недоступен')
       if(batch.revision===data.revision+1 && batch.last_action===data.action)return {id,revision:batch.revision}
@@ -104,6 +104,14 @@ export function registerProcessBatches(app,db,user,fail){
         if(data.action==='cancel')return {id,revision:batch.revision}
         fail(409,'Отменённый пакет нельзя возобновить')
       }
+      if(data.action==='pause' || data.action==='resume'){
+        const paused=data.action==='pause'
+        if(batch.paused===paused)return {id,revision:batch.revision}
+        const updated=await tx.execute(sql`UPDATE editorial_process_batches
+          SET paused=${paused},revision=revision+1,last_action=${data.action} WHERE id=${id} RETURNING id,revision`)
+        return updated.rows[0]
+      }
+      if(batch.paused && data.action==='retry')fail(409,'Сначала продолжите пакет')
       const runs=(await tx.execute(sql`SELECT id,state,input,blueprint FROM editorial_process_runs WHERE org_id=${org} AND batch_id=${id} ORDER BY id FOR UPDATE`)).rows
       let retried=false
       for(const run of runs){
@@ -122,7 +130,7 @@ export function registerProcessBatches(app,db,user,fail){
         }
       }
       if(data.action==='retry'&&!retried)fail(409,'В пакете нет этапов с ошибкой')
-      const updated=await tx.execute(sql`UPDATE editorial_process_batches SET revision=revision+1,cancelled=${data.action==='cancel'},last_action=${data.action}
+      const updated=await tx.execute(sql`UPDATE editorial_process_batches SET revision=revision+1,paused=false,cancelled=${data.action==='cancel'},last_action=${data.action}
         WHERE id=${id} RETURNING id,revision`)
       return updated.rows[0]
     })

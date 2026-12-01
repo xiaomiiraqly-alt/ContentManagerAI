@@ -11,9 +11,9 @@ import {registerSeriesWorker} from './series-worker.mjs'
 import {registerVideoWorker} from './video-worker.mjs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import {fileDigest} from './file-digest.mjs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -22,7 +22,7 @@ import pg from 'pg'
 
 async function scan(path) {
   try {
-    await promisify(execFile)('clamscan',['--no-summary','--alert-exceeds-max=yes',path],{timeout:120000})
+    await promisify(execFile)('clamscan',['--no-summary','--alert-exceeds-max=yes','--max-filesize=500M','--max-scansize=1024M',path],{timeout:600000})
     return 'clean'
   } catch(error) {
     if(error.code===1) return 'rejected'
@@ -40,7 +40,7 @@ export async function scanPass(pool,root,inspect=scan) {
       const record=await client.query("SELECT sha256 FROM assets WHERE id=$1 AND state='quarantine' FOR UPDATE SKIP LOCKED",[id])
       if(record.rowCount) {
         const path=resolve(root,id)
-        const hash=createHash('sha256').update(await readFile(path)).digest('hex')
+        const hash=await fileDigest(path)
         const state=hash===record.rows[0].sha256?await inspect(path):'rejected'
         if(!['clean','rejected'].includes(state)) throw new Error('Неизвестный ответ сканера')
         await client.query('UPDATE assets SET state=$1 WHERE id=$2',[state,id])

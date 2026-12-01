@@ -19,7 +19,9 @@ export async function generateEditorialText(input,env=process.env,attempt=reques
   const primary=await attempt(input,env)
   const fallback=env.EDITOR_AI_FALLBACK_MODEL?.trim()
   if(!primary.retryable || !fallback || fallback===env.EDITOR_AI_MODEL) return primary
-  return attempt(input,{...env,EDITOR_AI_MODEL:fallback})
+  const secondary=await attempt(input,{...env,EDITOR_AI_MODEL:fallback})
+  if(primary.status===429 && secondary.retryable && secondary.status!==429)return primary
+  return secondary
 }
 
 export async function requestModel(input,env) {
@@ -43,6 +45,12 @@ export async function requestModel(input,env) {
         body: JSON.stringify(editorialRequestBody(input,env.EDITOR_AI_MODEL)),
       })
       receivedResponse=true
+      if(result.status===429) {
+        const retryAfter=result.headers.get('retry-after')
+        const date=retryAfter && (/^\d+$/.test(retryAfter) ? Date.now()+1000*Number(retryAfter) : Date.parse(retryAfter))
+        const retryAt=Number.isFinite(date) && date>Date.now() ? new Date(Math.min(date,Date.now()+31536000000)) : undefined
+        return {status:429,retryable:true,retryAt,error:'Квота локальной модели исчерпана.'}
+      }
       if (!result.ok) return {
         status:502,retryable:(action==='process-step'?[404,408,429,500,502,503,504]:[404,429,503]).includes(result.status),
         error:'Сервер модели отклонил запрос. Попробуйте позже.'
@@ -66,7 +74,7 @@ export function editorialRequestBody(input,model){
       { role: 'user', content: JSON.stringify({
         instruction: { 'process-step':'Выполни указанный этап и верни только его текстовый результат.', 'feed-topics':'Предложи темы и ракурсы на основе данных источника в title и body.', review:'Найди требующие проверки утверждения, расхождения и редакционные проблемы в данном тексте.', revise:'Отредактируй только переданный фрагмент. Сохрани факты, смысл и разметку. В body верни только готовый фрагмент для замены.', generate: 'Создай основной текст и его версии для указанных площадок.', adapt: 'Адаптируй данный основной текст для каждой указанной площадки, сохрани факты.', hashtags: 'Предложи 3–5 подходящих хештегов по имеющемуся тексту и теме.' }[action],
         title, category, body, editorialRules:input.editorialRules,
-        evidence:input.evidence, sourceConflict:input.evidence?.length ? input.sourceConflict : undefined,
+        evidence:input.evidence, sourceConflict:input.sourceConflict,
         platforms: Object.fromEntries(channels.map((channel) => [channel, platformStyles[channel]])),
       }) },
     ],

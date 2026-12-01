@@ -4,7 +4,7 @@ import {verifyMaxEdits} from './max-edits.mjs'
 import {verifyVkEdits} from './vk-edits.mjs'
 import {verifyCaptionEdit} from './telegram-edits.mjs'
 import {vkMediaTransport,verifyVkFailureModes} from './vk-media-fixture.mjs'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {randomUUID} from 'node:crypto'
 import {writeFile} from 'node:fs/promises'
@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import {deliverText} from '../server/text-delivery.mjs'
 
 export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
-  const pool=new Pool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret}),db=drizzle(pool)
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret}),db=drizzle(pool)
   const headers={'x-editor-request':'1'},config={channel:'parks-telegram',target:'-100111',token:'test',fileRoot}
   const upload=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'forest.png',base64:png.toString('base64')}})
   assert.equal(upload.status(),200)
@@ -230,5 +230,5 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
     await page.getByText('Очередь доставки',{exact:true}).click()
     await page.getByText('· ID 89',{exact:true}).waitFor()
     await verifyCaptionEdit(page,accepted,db,pool)
-  }finally{await pool.end()}
+  }finally{await closePool()}
 }

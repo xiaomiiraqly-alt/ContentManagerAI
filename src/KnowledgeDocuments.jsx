@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
-import {uploadOriginal} from './Editor'
+import {uploadOriginal} from './original-upload'
 
 const editors=['editor','approver','admin']
 
@@ -17,6 +17,7 @@ function Library({organization}){
   const [uploading,setUploading]=useState(false)
   const [uploaded,setUploaded]=useState(null)
   const [uploadError,setUploadError]=useState('')
+  const [uploadProgress,setUploadProgress]=useState('')
   const uploadedId=uploaded?.id
   const [uploadState,setUploadState]=useState('')
   async function upload(event){
@@ -24,12 +25,13 @@ function Library({organization}){
     event.target.value=''
     if(!file || uploading)return
     if(!/\.(?:pdf|docx|xlsx|txt|html?)$/i.test(file.name)){setUploadError('Выберите PDF, DOCX, XLSX, TXT или HTML.');return}
+    if(file.size>25*1024*1024){setUploadError('Для индексации выберите документ до 25 МБ.');return}
     setUploading(true);setUploadError('')
     try{
-      const data=await uploadOriginal(file,organization.id)
+      const data=await uploadOriginal(file,organization.id,setUploadProgress)
       setUploadState(data.state);setUploaded({id:data.id,name:file.name});setRefresh(n=>n+1)
     }catch(error){setUploadError(error.message)}
-    finally{setUploading(false)}
+    finally{setUploading(false);setUploadProgress('')}
   }
   useEffect(()=>{
     if(!uploadedId || uploadState!=='quarantine')return
@@ -103,8 +105,8 @@ function Library({organization}){
         {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}</li>)}</ul>}
       {editors.includes(organization.role) && <details><summary>Добавить документ или редакцию</summary>
         <div className="fields"><label>Загрузить файл на проверку<input type="file" accept=".pdf,.docx,.xlsx,.txt,.htm,.html" disabled={uploading}
-          onChange={upload}/><small>PDF, DOCX, XLSX, TXT или HTML, до 20 МБ</small></label>
-          {uploading && <p role="status">Загрузка файла…</p>}
+          onChange={upload}/><small>PDF, DOCX, XLSX, TXT или HTML, до 25 МБ</small></label>
+          {uploading && <p role="status">{uploadProgress || 'Загрузка файла…'}</p>}
           {uploaded && <p role="status">{uploaded.name} · {catalog.assets.some(row=>row.id===uploaded.id)?'Доступен для индексации':
             uploadState==='quarantine'?'На проверке':uploadState==='clean'?'Проверен, обновите список файлов':'Файл недоступен для индексации'}</p>}
           {uploaded && asset!==uploaded.id && catalog.assets.some(row=>row.id===uploaded.id) &&

@@ -34,7 +34,10 @@ export function registerDeferredEditorAi(app,db,user,fail){
   })
   app.get(path+'/:job',async req=>{
     const filter=await scope(req),id=z.uuid().parse(req.params.job)
-    const row=(await db.execute(sql`SELECT state,result FROM deferred_editor_ai WHERE ${filter} AND id=${id}`)).rows[0]
+    const row=(await db.execute(sql`SELECT state,
+      CASE WHEN state='done' AND payload->>'action'='review' THEN
+        result || jsonb_build_object('evidence',coalesce(payload->'evidence','[]'::jsonb))
+      ELSE result END AS result FROM deferred_editor_ai WHERE ${filter} AND id=${id}`)).rows[0]
     if(!row)fail(404,'Задание недоступно')
     return row
   })

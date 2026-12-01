@@ -1,3 +1,5 @@
+import {fileDigest,verifiedStream} from './file-digest.mjs'
+import {registerAssetUploads} from './asset-uploads.mjs'
 import {registerPhotoVariants} from './photo-variants.mjs'
 import {registerPhotoCredits} from './photo-credits.mjs'
 import {registerAssetRights,rightsFields} from './asset-rights.mjs'
@@ -304,7 +306,7 @@ await db.transaction(async tx=>{
     await tx.execute(sql.raw(await readFile(new URL('./063.sql',import.meta.url),'utf8')))
     await tx.execute(sql`INSERT INTO schema_versions VALUES(63)`)
   }
-  for(const version of [64,65,66,67,68,69,70,71,72]){
+  for(const version of [64,65,66,67,68,69,70,71,72,73,74,75]){
     if(!(await tx.execute(sql`SELECT 1 FROM schema_versions WHERE version=${version}`)).rowCount){
       await tx.execute(sql.raw(await readFile(new URL('./'+String(version).padStart(3,'0')+'.sql',import.meta.url),'utf8')))
       await tx.execute(sql`INSERT INTO schema_versions VALUES(${version})`)
@@ -322,7 +324,7 @@ await app.register(rateLimit,{
 })
 function fail(statusCode:number,message:string):never {throw Object.assign(new Error(message),{statusCode})}
 app.setErrorHandler((error,req,res)=>{const status=error instanceof z.ZodError?422:Number(error.statusCode)||500
-  res.code(status).send({error:status>=500?'Ошибка сервера':error instanceof z.ZodError?'Проверьте введённые данные':error.message})})
+  res.code(status).send({error:status>=500 && status!==507?'Ошибка сервера':error instanceof z.ZodError?'Проверьте введённые данные':error.message})})
 app.addHook('onRequest',async req=>{
   if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.headers['x-editor-request']!=='1') fail(403,'Запрос отклонён')
 })
@@ -342,6 +344,7 @@ registerPhotoCredits(app,db,user,fail,{root:vault})
 registerPhotoVariants(app,db,user,fail,{root:vault})
 registerGlobalSearch(app,db,user,fail)
 registerKnowledgeDocuments(app,db,user,{root:vault})
+registerAssetUploads(app,db,user,requireMaterialEditor,fail,vault)
 registerTransferRules(app,db,user,fail)
 registerInteragencyTransfers(app,db,user,fail)
 registerInteragencyReview(app,db,user,fail)
@@ -839,7 +842,7 @@ app.patch('/api/channels/:id',async req=>{
   }
 })
 function visiblePostQuery(actorId:string){
-  return sql`SELECT (content-'archiveOrigin'-'transferSchedule') ||jsonb_strip_nulls(jsonb_build_object('transferSchedule',CASE WHEN w.target_material_id IS NOT NULL THEN jsonb_build_object('releaseAt',w.release_at,'intervalMinutes',w.interval_minutes,'sourceRevision',w.source_revision,'platforms',w.platforms) END,'archiveOrigin',CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('url',a.source_url,'date',(a.published_at AT TIME ZONE 'Europe/Moscow')::date::text) END,'eventId',e.id,'eventTitle',e.title,'eventFact',e.shared_fact,'eventRevision',e.fact_revision)) ||jsonb_build_object('id',p.id,'organization',p.org_id,'title',p.title,'body',p.body,'date',coalesce(p.planned_on::text,''),'revision',p.revision) AS post FROM materials p LEFT JOIN interagency_release_windows w ON w.target_material_id=p.id LEFT JOIN publication_archive a ON a.id=p.archive_source_id LEFT JOIN editorial_events e ON e.id=p.event_id JOIN memberships m ON m.org_id=p.org_id WHERE m.user_id=${actorId}`
+  return sql`SELECT (content-'archiveOrigin'-'transferSchedule') ||jsonb_strip_nulls(jsonb_build_object('lastEditorSaveId',p.editor_save_id,'transferSchedule',CASE WHEN w.target_material_id IS NOT NULL THEN jsonb_build_object('releaseAt',w.release_at,'intervalMinutes',w.interval_minutes,'sourceRevision',w.source_revision,'platforms',w.platforms) END,'archiveOrigin',CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('url',a.source_url,'date',(a.published_at AT TIME ZONE 'Europe/Moscow')::date::text) END,'eventId',e.id,'eventTitle',e.title,'eventFact',e.shared_fact,'eventRevision',e.fact_revision)) ||jsonb_build_object('id',p.id,'organization',p.org_id,'title',p.title,'body',p.body,'date',coalesce(p.planned_on::text,''),'revision',p.revision) AS post FROM materials p LEFT JOIN interagency_release_windows w ON w.target_material_id=p.id LEFT JOIN publication_archive a ON a.id=p.archive_source_id LEFT JOIN editorial_events e ON e.id=p.event_id JOIN memberships m ON m.org_id=p.org_id WHERE m.user_id=${actorId}`
 }
 app.get('/api/posts',async req=>{
   const actor=await user(req)
@@ -889,7 +892,7 @@ app.put('/api/posts/:id',async req=>{
    .refine(row=>!row.verified || (row.url && row.author && row.terms))
  const fact=z.object({id:z.uuid(),claim:z.string().max(1000),sourceId:z.union([z.uuid(),z.literal('')]),verified:z.boolean()})
  const channelFile=z.object({id:z.uuid(),variantOf:z.uuid().optional(),name:z.string().min(1).max(200),caption:z.string().max(2000)})
- const p=z.object({imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
+ const p=z.object({imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
  const writer=await organization(req,p.organization)
  if(p.facts?.some(fact=>(fact.sourceId && !p.sources?.some(item=>item.id===fact.sourceId)) ||
     (fact.verified && (!fact.sourceId || !fact.claim.trim())))) fail(422,'Проверьте связи фактов с источниками материала')
@@ -905,8 +908,14 @@ app.put('/api/posts/:id',async req=>{
  const supported=new Set(available.map(channel=>channel.platform))
  if(new Set(p.platforms).size!==p.platforms.length || p.platforms.some(platform=>!supported.has(platform)))
    fail(422,'Выберите разные площадки из каналов учреждения.')
- if(p.intakeAssetId && !(await db.execute(sql`SELECT 1 FROM assets WHERE id=${p.intakeAssetId} AND org_id=${p.organization}`)).rowCount)
-   fail(422,'Вложение входящей темы недоступно в этом учреждении.')
+ const originals=p.intakeAssetIds ?? (p.intakeAssetId?[p.intakeAssetId]:[])
+ if(p.intakeAssetId && originals[0]!==p.intakeAssetId)fail(422,'Проверьте первое вложение входящей темы.')
+ if(originals.length){
+   const assets=await db.execute(sql`SELECT id FROM assets WHERE org_id=${p.organization}
+     AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(originals)}::jsonb))`)
+   if(assets.rowCount!==originals.length)fail(422,'Вложение входящей темы недоступно в этом учреждении.')
+   p.intakeAssetId=originals[0]
+ }
  if(p.channelFiles){
    for(const [platform,files] of Object.entries(p.channelFiles)){
      if(!supported.has(platform) || new Set(files.map(file=>file.id)).size!==files.length)
@@ -931,18 +940,35 @@ app.put('/api/posts/:id',async req=>{
  if(p.imageAssetId && !(await db.execute(sql`SELECT 1 FROM assets WHERE id=${p.imageAssetId} AND org_id=${p.organization}`)).rowCount)
    fail(422,'Оригинал изображения недоступен в этом учреждении.')
  if (!['draft','review'].includes(p.status)) fail(422,'Для подтверждения используйте действия согласования и размещения.')
+ const saveId=z.uuid().optional().parse(p.saveRequestId)
+ delete p.saveRequestId
+ delete p.lastEditorSaveId
  delete p.transferSchedule
  delete p.archiveOrigin
  const content=JSON.stringify({...p, placed:[]})
  return db.transaction(async tx=>{
  await requireMaterialEditor(tx,writer,p.organization)
+ const replaySave=async()=>saveId && (await tx.execute(sql`SELECT revision FROM materials
+   WHERE id=${id} AND org_id=${p.organization} AND editor_save_id=${saveId}
+     AND revision=${(p.revision??0)+1} AND content=${content}::jsonb FOR SHARE`)).rows[0]
+ const previousSave=await replaySave()
+ if(previousSave)return {revision:previousSave.revision}
  const citationsOf=value=>[...(value?.sources??[]),...Object.values(value?.aiReviews??{}).flatMap(review=>review.evidence??[])]
  const knowledge=citationsOf(p).filter(s=>s.knowledgeRef)
  if(knowledge.length){
    const prior=p.revision?(await tx.execute(sql`SELECT content FROM materials WHERE id=${id} AND org_id=${p.organization} AND revision=${p.revision} FOR UPDATE`)).rows[0]:null
    await verifyKnowledgeCitations(tx,p.organization,knowledge,citationsOf(prior?.content))
  }
- const result=p.revision?await tx.execute(sql`UPDATE materials SET title=${p.title},body=${p.body},planned_on=NULLIF(${p.date},'')::date,content=${content}::jsonb,revision=revision+1 WHERE id=${id} AND org_id=${p.organization} AND revision=${p.revision} RETURNING revision`):await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,planned_on,content) VALUES(${id},${p.organization},${p.title},${p.body},NULLIF(${p.date},'')::date,${content}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`)
+ const result=p.revision?await tx.execute(sql`UPDATE materials SET editor_save_id=${saveId??null},title=${p.title},body=${p.body},planned_on=NULLIF(${p.date},'')::date,content=${content}::jsonb,revision=revision+1 WHERE id=${id} AND org_id=${p.organization} AND revision=${p.revision} RETURNING revision`):await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,planned_on,content,editor_save_id) VALUES(${id},${p.organization},${p.title},${p.body},NULLIF(${p.date},'')::date,${content}::jsonb,${saveId??null}) ON CONFLICT DO NOTHING RETURNING revision`)
+ if(!result.rowCount && saveId){
+   const concurrentSave=await replaySave()
+   if(concurrentSave)return {revision:concurrentSave.revision}
+ }
+ if(!result.rowCount && !p.revision && p.intake===true){
+   const replay=await tx.execute(sql`SELECT revision FROM materials WHERE id=${id} AND org_id=${p.organization}
+     AND revision=1 AND content=${content}::jsonb FOR SHARE`)
+   if(replay.rowCount)return {revision:replay.rows[0].revision}
+ }
  if(!result.rowCount)fail(409,'Материал изменился. Сохраните свой текст и обновите страницу.')
  return {revision:result.rows[0].revision}
  })
@@ -1307,8 +1333,8 @@ async function visibleAsset(req) {
  return asset
 }
 app.get('/api/assets/:id',async req=>{
- const {id,name,state,bytes}=await visibleAsset(req)
- return {id,name,state,bytes}
+ const {id,name,state,bytes,sha256}=await visibleAsset(req)
+ return {id,name,state,bytes,sha256}
 })
 async function storedOcr(asset) {
   return (await db.execute(sql`SELECT recognized_text AS text FROM asset_ocr WHERE asset_id=${asset.id} AND source_hash=${asset.sha256}`)).rows[0] ?? null
@@ -1335,6 +1361,7 @@ app.post('/api/assets/:id/transcript',async(req,res)=>{
   transcribing=true
   try {
     const path=resolve(vault,String(asset.id))
+    if(asset.bytes>25*1024*1024)fail(413,'Выберите оригинал размером до 25 МБ')
     const bytes=await readFile(path)
     if(createHash('sha256').update(bytes).digest('hex')!==asset.sha256) fail(409,'Контрольная сумма оригинала не совпадает')
     if(bytes.toString('ascii',0,4)!=='RIFF' || bytes.toString('ascii',8,12)!=='WAVE') fail(422,'Для расшифровки выберите запись WAV')
@@ -1356,6 +1383,7 @@ app.post('/api/assets/:id/ocr',async(req,res)=>{
   activeOcr++
   try {
     const path=resolve(vault,String(asset.id))
+    if(asset.bytes>25*1024*1024)fail(413,'Выберите оригинал размером до 25 МБ')
     const bytes=await readFile(path)
     if(createHash('sha256').update(bytes).digest('hex')!==asset.sha256) fail(409,'Контрольная сумма оригинала не совпадает')
     const cached=await storedOcr(asset)
@@ -1411,9 +1439,10 @@ app.post('/api/assets/:id/video-export',async(req,res)=>{
   exportingVideo=true
   try {
     const path=resolve(vault,String(asset.id))
-    const bytes=await readFile(path)
-    if(createHash('sha256').update(bytes).digest('hex')!==asset.sha256) fail(409,'Контрольная сумма оригинала не совпадает')
-    const result=await withMediaInput(bytes, inputPath => exportVideo(inputPath,input))
+    const result=await withMediaInput(path,async inputPath=>{
+      if(await fileDigest(inputPath)!==asset.sha256) fail(409,'Контрольная сумма оригинала не совпадает')
+      return exportVideo(inputPath,input)
+    })
     const formats={cover:['image/jpeg','jpg'],captions:['text/vtt','vtt'],clip:['video/mp4','mp4']}
     const [mime,extension]=formats[input.kind]
     return res.type(mime).header('Content-Disposition','attachment; filename="'+input.kind+'.'+extension+'"')
@@ -1423,11 +1452,12 @@ app.post('/api/assets/:id/video-export',async(req,res)=>{
 app.get('/api/assets/:id/download',async(req,res)=>{
  const asset=await visibleAsset(req)
  if(asset.state!=='clean') fail(409,'Оригинал не прошёл проверку')
- const bytes=await readFile(resolve(vault,String(asset.id)))
- if(createHash('sha256').update(bytes).digest('hex')!==asset.sha256) fail(409,'Контрольная сумма оригинала не совпадает')
+ if(req.query.sha256!==undefined && req.query.sha256!==asset.sha256) fail(409,'Контрольная сумма оригинала изменилась. Обновите комплект.')
+ const path=resolve(vault,String(asset.id))
+ const stream=await verifiedStream(path,asset.sha256)
  const filename=encodeURIComponent(String(asset.name)).replace(/'/g,'%27')
  return res.header('Content-Disposition',"attachment; filename*=UTF-8''"+filename).header('Cache-Control','no-store')
-   .header('X-Content-Type-Options','nosniff').type('application/octet-stream').send(bytes)
+   .header('X-Content-Type-Options','nosniff').type('application/octet-stream').send(stream)
 })
 app.post('/api/assets',{bodyLimit:29*1024*1024},async req=>{const p=z.object({org:z.string(),name:z.string().min(1).max(200),base64:z.base64().max(Math.ceil(20*1024*1024/3)*4)}).parse(req.body)
  const writer=await organization(req,p.org)
@@ -1442,6 +1472,16 @@ app.post('/api/assets',{bodyLimit:29*1024*1024},async req=>{const p=z.object({or
  })} catch(e){await unlink(path);throw e}
  return {id,state:'quarantine'}})
 await app.register(serveStatic,{root:resolve('dist')})
+app.addHook('onClose',async()=>{await pool.end()})
+let closing=false
+async function stopServer(){
+  if(closing)return
+  closing=true
+  try{await app.close()}
+  catch(error){console.error('API shutdown failed',error);process.exitCode=1}
+}
+process.once('SIGTERM',stopServer)
+process.once('SIGINT',stopServer)
 await app.listen({host:process.env.HOST||'127.0.0.1',port:Number(process.env.PORT||3000)})
 
 

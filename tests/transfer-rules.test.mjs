@@ -5,7 +5,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import Fastify from 'fastify'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import EmbeddedPostgres from 'embedded-postgres'
@@ -20,9 +20,9 @@ test('правило передаёт только новые согласова
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'transfer-rules-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
   for(const name of ['001','002','020','054','058','060'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   const actor=randomUUID(),other=randomUUID()
   await pool.query("INSERT INTO users (id,login,hash) VALUES ($1,'admin','fixture'),($2,'other','fixture')",[actor,other])

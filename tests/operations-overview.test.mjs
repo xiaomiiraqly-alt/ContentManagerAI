@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -24,9 +25,7 @@ test('оперативный обзор считает доступные кар
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
-  for(const name of ['001','002','003','020','024','025','042','043','051','062','076']){
-    await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
-  }
+  await migrateOpsDatabase(pool)
   const both=randomUUID(),onlyParks=randomUUID()
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'both','fixture'),($2,'parks','fixture')",[both,onlyParks])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','viewer'),($1,'ministry','viewer'),($2,'parks','editor')",[both,onlyParks])
@@ -85,7 +84,7 @@ test('оперативный обзор считает доступные кар
   assert.ok(plan.some(row=>row.materialId===first && row.detail.includes('vk · Размещение подтверждено')))
   assert.ok(plan.some(row=>row.materialId===first && row.detail.includes('telegram · Ожидает подтверждения')))
   assert.match((await view('errors')).rows[0].detail,/сверка/)
-  assert.match((await view('channels')).rows.find(row=>row.id==='parks-vk').detail,/адрес и внешний идентификатор · доступность не проверена/)
+  assert.match((await view('channels')).rows.find(row=>row.id==='parks-vk').detail,/адрес и внешний идентификатор · обработчик доставки не обнаружен.*проверка токена и прав не запускалась/)
   assert.equal((await view('ideas')).rows[0].title,'новая')
   assert.equal((await view('events')).rows[0].id,shared)
   const limited=await view('overdue','all')

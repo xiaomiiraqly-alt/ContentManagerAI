@@ -3,6 +3,7 @@ import {api} from './Access'
 import {MediaPicker} from './MediaLibrary'
 
 export function VideoTimeline({id,organization,options,setOptions,start,end,onStart}){
+  const [semantic,setSemantic]=useState(false)
   const [message,setMessage]=useState(''),[scenes,setScenes]=useState([]),[working,setWorking]=useState(false),[other,setOther]=useState(null)
   const set=(key,v)=>setOptions(prev=>({...prev,[key]:v})),segments=options.segments || [],cues=options.cues || []
   async function act(fn){setWorking(true);setMessage('');try{await fn()}catch(e){setMessage(e.message)}finally{setWorking(false)}}
@@ -17,7 +18,8 @@ export function VideoTimeline({id,organization,options,setOptions,start,end,onSt
       <option value="original">По ориентации исходника</option><option value="vertical">Вертикальная 9:16</option><option value="square">Квадрат 1:1</option></select></label>
     <label>Заставка перед роликом, 2 с<input value={options.intro || ''} maxLength={120} onChange={e=>set('intro',e.target.value)}/></label>
     <label>Начальный титр<input value={options.title || ''} maxLength={120} onChange={e=>set('title',e.target.value)}/></label>
-    <button type="button" disabled={working} onClick={()=>act(async()=>{const found=await api(base+'/video-scenes','POST',{start:Number(start)});setScenes(found);if(!found.length)setMessage('В следующих двух минутах смена сцены не обнаружена.')})}>Найти смены сцен</button>
+    <label><input type="checkbox" checked={semantic} onChange={e=>setSemantic(e.target.checked)}/>Подобрать сюжетные фрагменты по содержанию и речи</label>
+    <button type="button" disabled={working} onClick={()=>act(async()=>{const found=await api(base+'/video-scenes','POST',{start:Number(start),semantic});setScenes(found);if(!found.length)setMessage('В следующих двух минутах смена сцены не обнаружена.')})}>Найти смены сцен</button>
     {scenes.map(s=><button type="button" key={s.start} onClick={()=>onStart(s.start,s.end)}>{s.reason} · {s.start.toFixed(2)} с</button>)}
     {organization && <><p>Источник следующей сцены · {other?.name || 'основное видео'}</p><MediaPicker organization={organization} files={[]} onSelect={setOther}/></>}
     <button type="button" onClick={()=>setOther(null)}>Основное видео</button>

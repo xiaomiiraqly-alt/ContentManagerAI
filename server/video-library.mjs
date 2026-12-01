@@ -1,3 +1,4 @@
+import {storyScenes} from './semantic-media.mjs'
 import {randomUUID,createHash} from 'node:crypto'
 import {writeFile,unlink} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -5,6 +6,7 @@ import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {fileDigest} from './file-digest.mjs'
 import {withMediaInput} from './media-input.mjs'
+import {organizationProfile} from './editorial-policy.mjs'
 import {videoOptions,sceneSuggestions} from './video-studio.mjs'
 export function registerVideoLibrary(app,db,user,fail,root){
   const base='/api/assets/:id'
@@ -22,6 +24,13 @@ export function registerVideoLibrary(app,db,user,fail,root){
     if(v.kind!=='cover' && (to<=from || to-from>120000))fail(422,'Выберите фрагмент длительностью до 120 секунд.')
     const row=await db.transaction(async tx=>{
       const asset=await editor(tx,id,actor)
+      const {value:profile}=await organizationProfile(tx,asset.org_id)
+      if(v.kind==='clip'){
+        if(!options.logo&&profile.logo)options.logo=profile.logo
+        if(!options.intro&&profile.videoIntro)options.intro=profile.videoIntro.slice(0,120)
+        if(profile.palette)options.background=profile.palette
+        if(profile.paletteText)options.textColor=profile.paletteText
+      }
       for(const other of new Set([options.logo,options.voice,...(options.segments || []).map(s=>s.assetId)].filter(Boolean))){
         if((await editor(tx,other,actor)).org_id!==asset.org_id)fail(403,'Исходник принадлежит другой организации.')
       }
@@ -43,6 +52,7 @@ export function registerVideoLibrary(app,db,user,fail,root){
       if(await fileDigest(path)!==asset.sha256)fail(409,'Контрольная сумма изменилась.')
       const cuts=await sceneSuggestions(path,start)
       const captions=(await db.execute(sql`SELECT segments FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256}`)).rows[0]?.segments??[]
+      if(req.body.semantic===true)return storyScenes(db,asset,actor.id,path,start,cuts,captions)
       return cuts.map(c=>{
         const speech=captions.find(s=>s.end>c.start*1000 && s.start<c.end*1000)
         return {...c,reason:speech?'Смена сцены · '+speech.text:c.reason}

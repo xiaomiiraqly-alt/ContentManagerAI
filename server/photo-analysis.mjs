@@ -1,3 +1,4 @@
+import {evaluateFrames} from './semantic-media.mjs'
 import sharp from 'sharp'
 import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
@@ -27,7 +28,9 @@ export function registerPhotoAnalysis(app,db,user,fail,root){
     active=true
     try{const bytes=await readFile(join(root,id))
       if(createHash('sha256').update(bytes).digest('hex')!==row.sha256)fail(409,'Контрольная сумма изменилась.')
-      return await rankCrops(bytes,width,height)
+      const crops=await rankCrops(bytes,width,height)
+      if(req.body.semantic===true)return evaluateFrames(db,row.org_id,actor.id,crops.map(c=>({image:Buffer.from(c.preview.split(',')[1],'base64'),data:c})),'Выбери лучший кадр: главный объект должен читаться и оставаться в границах.')
+      return crops
     }finally{active=false}
   })
 }

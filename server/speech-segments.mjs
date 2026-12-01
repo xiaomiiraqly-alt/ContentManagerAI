@@ -5,8 +5,8 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 const run=promisify(execFile)
 const problem=(statusCode,message)=>Object.assign(new Error(message),{statusCode})
-export async function speechSegments(path){
-  if(!process.env.WHISPER_MODEL_PATH)throw problem(503,'Локальная модель Whisper.cpp не настроена.')
+export async function speechSegments(path,modelPath=process.env.WHISPER_MODEL_PATH,language='ru'){
+  if(!modelPath)throw problem(503,'Локальная модель Whisper.cpp не настроена.')
   const handle=await open(path,'r'),magic=Buffer.alloc(16)
   try{await handle.read(magic,0,16,0)}finally{await handle.close()}
   const ascii=magic.toString('latin1')
@@ -21,7 +21,7 @@ export async function speechSegments(path){
     if(!(duration>0 && duration<=1800))throw problem(422,'Для распознавания выберите запись длительностью до 30 минут.')
     const wav=join(dir,'speech.wav'),out=join(dir,'transcript')
     await run('ffmpeg',['-nostdin','-v','error','-threads','2',...options,'-i',path,'-map','0:a:0','-vn','-t','1800','-ac','1','-ar','16000','-c:a','pcm_s16le',wav],{timeout:90000,killSignal:'SIGKILL'})
-    await run(process.env.WHISPER_CLI_PATH || 'whisper-cli',['-m',process.env.WHISPER_MODEL_PATH,'-f',wav,'-l','ru','-t','2','-oj','-of',out,'-np'],{timeout:300000,killSignal:'SIGKILL',maxBuffer:2*1024*1024})
+    await run(process.env.WHISPER_CLI_PATH || 'whisper-cli',['-m',modelPath,'-f',wav,'-l',language,'-t','2','-oj','-of',out,'-np'],{timeout:300000,killSignal:'SIGKILL',maxBuffer:2*1024*1024})
     const json=JSON.parse(await readFile(out+'.json','utf8')),segments=[]
     for(const cue of json.transcription || []){
       const start=Number(cue.offsets?.from),end=Number(cue.offsets?.to),text=cue.text?.trim()

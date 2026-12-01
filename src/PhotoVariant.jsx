@@ -6,6 +6,7 @@ import {platforms} from './calendar'
 const presets=[['Квадрат',1080,1080],['Портрет',1080,1350],['Широкий',1920,1080]]
 const positions={centre:'По центру',north:'Сверху',south:'Снизу',east:'Справа',west:'Слева'}
 export function PhotoVariant({sourceId,channel,files,onAttach,disabled=false}) {
+  const [semantic,setSemantic]=useState(false)
   const [ranked,setRanked]=useState([])
   const [settings,setSettings]=useState({width:1080,height:1080,fit:'cover',position:'centre',format:'jpeg',quality:85})
   const [open,setOpen]=useState(false)
@@ -77,8 +78,9 @@ export function PhotoVariant({sourceId,channel,files,onAttach,disabled=false}) {
         <option value="cover">Заполнить с обрезкой</option><option value="contain">Вписать целиком</option></select></label>
       <label>Положение изображения<select value={settings.position} onChange={event=>edit({position:event.target.value})}>
         {Object.entries(positions).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-      <button type="button" disabled={!valid} onClick={async()=>{setPending('analyze');try{setRanked(await api('/assets/'+sourceId+'/photo-composition','POST',{width,height}))}catch(e){setMessage(e.message)}finally{setPending('')}}}>Сравнить кадрировки по детализации и контрасту</button>
-      {ranked.length>0 && <ol>{ranked.map(item=><li key={item.position}><button type="button" onClick={()=>edit({position:item.position,fit:'cover'})}><img width="80" src={item.preview} alt=""/>{positions[item.position]} · {item.score}/100</button></li>)}</ol>}
+      <label><input type="checkbox" checked={semantic} onChange={e=>setSemantic(e.target.checked)}/>Учитывать содержание кадра локальной vision-моделью</label>
+      <button type="button" disabled={!valid} onClick={async()=>{setPending('analyze');try{setRanked(await api('/assets/'+sourceId+'/photo-composition','POST',{width,height,semantic}))}catch(e){setMessage(e.message)}finally{setPending('')}}}>Сравнить кадрировки по детализации и контрасту</button>
+      {ranked.length>0 && <ol>{ranked.map(item=><li key={item.position}><button type="button" onClick={()=>edit({position:item.position,fit:'cover'})}><img width="80" src={item.preview} alt=""/>{positions[item.position]} · {item.score}/100 {item.reason} {item.model}</button></li>)}</ol>}
       <label>Формат файла<select value={settings.format} onChange={event=>edit({format:event.target.value})}>
         {['jpeg','png','webp'].map(format=><option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label>
       <label>Качество, от 1 до 100<input type="number" min="1" max="100" step="1" value={settings.quality}

@@ -42,13 +42,16 @@ export async function planFeedDrafts(tx,org,owner,date,needed){
     ORDER BY c.discovered_at DESC,c.id LIMIT ${needed} FOR UPDATE OF c SKIP LOCKED`)).rows
   const materials=[]
   for(const candidate of rows){
-    const material=randomUUID(),task=randomUUID(),sources=candidate.research_sources
+    const material=randomUUID(),idea=randomUUID(),task=randomUUID(),sources=candidate.research_sources
     const excerpt=sources[0].excerpt.trim()
     if(!excerpt)continue
     const content={organization:org,title:candidate.title,body:excerpt,status:'draft',platforms:[platform],date,time:'',
       editorialBrief:'Сверить утверждения и даты с сохранёнными первоисточниками',sources}
+    await tx.execute(sql`INSERT INTO editorial_ideas(id,org_id,title,description,platforms,origin,stage)
+      VALUES(${idea},${org},${candidate.title},${excerpt},ARRAY[${platform}]::text[],${candidate.article_url},'research')`)
     await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,content,planned_on)
       VALUES(${material},${org},${candidate.title},${excerpt},${JSON.stringify(content)}::jsonb,${date}::date)`)
+    await tx.execute(sql`INSERT INTO idea_publications(idea_id,material_id) VALUES(${idea},${material})`)
     await tx.execute(sql`UPDATE feed_candidates SET decision='accepted',material_id=${material},reviewed_by=NULL,reviewed_at=NULL,
       research_detail='Черновик подготовлен по правилу. Требуется проверка редактора.' WHERE id=${candidate.id}`)
     await tx.execute(sql`INSERT INTO production_tasks(id,org_id,material_id,title,assignee,due_on,state,created_by)

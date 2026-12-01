@@ -19,6 +19,7 @@ import {researchFeedCandidate} from '../server/autonomous-feed.mjs'
 import {registerEditorialProcesses} from '../server/editorial-processes.mjs'
 import {registerProcessBatches} from '../server/process-batches.mjs'
 import {registerJobOverview} from '../server/job-overview.mjs'
+import {nativeStep} from '../server/process-native.mjs'
 import {runProcessPass} from '../server/process-worker.mjs'
 
 test('мониторинг, исследование, план, согласование, очередь и повторная проверка роли',async t=>{
@@ -50,6 +51,7 @@ test('мониторинг, исследование, план, согласов
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM production_tasks WHERE material_id=$1',[post.id])).rows[0].n,1)
   await api('/autonomous-plan/run','POST',{})
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM channel_deliveries')).rows[0].n,0)
+  assert.equal((await pool.query('SELECT i.stage FROM editorial_ideas i JOIN idea_publications p ON p.idea_id=i.id WHERE p.material_id=$1',[post.id])).rows[0].stage,'research')
   const blueprint={name:'Контролируемая доставка',steps:[
     {id:'check',kind:'approval',label:'Подтвердить версию',needs:[],template:'Версия подготовлена'},
     {id:'send',kind:'delivery',channel:'telegram',label:'Доставка в Telegram',needs:['check'],template:'{{check}}'}]}
@@ -96,6 +98,15 @@ test('мониторинг, исследование, план, согласов
   assert.equal(final.approval.status,'waiting',JSON.stringify(final))
   const files=(await pool.query('SELECT content FROM materials WHERE id=$1',[card])).rows[0].content.channelFiles.telegram
   assert.equal(files.length,1);assert.notEqual(files[0].id,imageId);assert.ok((await readFile(join(dir,files[0].id))).length)
+  const doc=randomUUID(),foreignImage=randomUUID(),sourceHash='a'.repeat(64)
+  await pool.query("INSERT INTO assets(id,org_id,name,bytes,state,sha256) VALUES($1,'ministry','Справка.txt',12,'clean',$2)",[foreignImage,sourceHash])
+  await pool.query("INSERT INTO knowledge_documents(id,org_id,initial_asset_id,title,revision,shared_with) VALUES($1,'ministry',$2,'Отчёт',1,ARRAY['parks'])",[doc,foreignImage])
+  await pool.query('INSERT INTO knowledge_versions(document_id,revision,asset_id,source_hash,page_count,indexed_by) VALUES($1,1,$2,$3,1,$4)',[doc,foreignImage,sourceHash,actor])
+  await pool.query("INSERT INTO knowledge_chunks(document_id,revision,page,part,body,body_hash) VALUES($1,1,1,1,'Наблюдения за птицами',$2)",[doc,sourceHash])
+  const search=async()=>JSON.parse((await nativeStep(pool,{org_id:'parks'},{kind:'search'},'птицы')).result)
+  assert.equal((await search())[0].document_id,doc)
+  await pool.query("UPDATE knowledge_documents SET document_state='archived' WHERE id=$1",[doc]);assert.deepEqual(await search(),[])
+  await pool.query("UPDATE knowledge_documents SET document_state='current',shared_with='{}' WHERE id=$1",[doc]);assert.deepEqual(await search(),[])
   const continued=advanceProcess({name:'Условие',steps:[{id:'one',label:'Ошибка',kind:'template',needs:[],template:''},
     {id:'two',label:'Результат',kind:'template',needs:['one'],template:'{{one}}',stopWhen:{operator:'contains',value:'ошибка'}},
     {id:'three',label:'Стоп',kind:'template',needs:['two'],template:'дальше'}]},{one:{status:'continued',result:'ошибка'}},'')

@@ -8,6 +8,7 @@ import {archiveFile} from './archive-formats'
 import {ArchiveImports} from './ArchiveImports'
 import {CatalogSettings} from './EditorialCatalog'
 import {RubricCatalog} from './RubricCatalog'
+import {ArchivePractice} from './ArchivePractice'
 import {EditorPrompts,CorrectionRule,memoryKinds} from './EditorPrompts'
 import {ProcessWorkerControl} from './ProcessWorkerControl'
 
@@ -159,7 +160,7 @@ function ChannelStyleProfile({org,channels}) {
     catch(problem) {setError(problem.message)}
     finally {setBusy(false)}
   }
-  return <details><summary>Профиль стиля канала</summary>
+  return <details><summary>Профиль стиля канала</summary><ArchivePractice org={org}/>
     <form onSubmit={analyze}><label>Канал для анализа<select name="channel" disabled={busy} onChange={()=>{setProfile(null);setError('')}}>
       {channels.filter(channel=>channel.org_id===org.id).map(channel=><option key={channel.id} value={channel.id}>{channelLabel(channel)}</option>)}
     </select></label>

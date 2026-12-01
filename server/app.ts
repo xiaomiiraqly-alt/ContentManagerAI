@@ -12,6 +12,7 @@ import {registerEditorialRepeats} from './editorial-repeats.mjs'
 import {checkRubricFrequency} from './rubric-frequency.mjs'
 import {independentReleaseReview} from './material-release-review.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
+import {registerArchivePractice} from './archive-practice.mjs'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
 import {registerEditorialCatalog,rubricSchema,checkRubricRelease} from './editorial-catalog.mjs'
 import {registerJobOverview} from './job-overview.mjs'
@@ -366,6 +367,7 @@ registerProductionEvents(app,db,user,fail)
 registerMaterialNotifications(app,db,user,fail)
 registerEditorialCatalog(app,db,user,fail)
 registerJobOverview(app,db,user,fail)
+registerArchivePractice(app,db,user,vault)
 registerArchiveImports(app,db,user,requireMaterialEditor,fail)
 registerOperationsOverview(app,db,user,fail)
 registerFreeAiProviders(app,db,user,fail)

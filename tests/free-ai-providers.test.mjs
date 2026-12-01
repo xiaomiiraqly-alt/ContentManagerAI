@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -24,6 +25,7 @@ test('реестр проверяет права, бесплатность, об
   const db=drizzle(pool),app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
   for(const name of ['001','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  await editorialMigration(pool,['free_ai_providers','free_ai_reservations'])
   const actors={}
   for(const [role,org] of [['admin','parks'],['editor','parks'],['other','ministry']]){
     const id=randomUUID();actors[role]=id

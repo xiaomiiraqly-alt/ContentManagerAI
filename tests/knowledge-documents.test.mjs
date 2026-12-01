@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID,createHash} from 'node:crypto'
@@ -32,6 +33,7 @@ test('База знаний выдаёт только текущие прове�
   await migrate('001')
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
   for(const version of ['004','064','071'])await migrate(version)
+  await editorialMigration(pool,['knowledge_documents','editorial_reference_entries'])
   const actors={}
   for(const [key,org,role] of [['writer','parks','editor'],['reader','parks','viewer'],['other','ministry','editor']]){
     actors[key]=randomUUID()
@@ -113,6 +115,26 @@ test('База знаний выдаёт только текущие прове�
   assert.ok(rendered.body.includes('/api/assets/'+fresh+'/download'))
   const appendix=await json(index({title:'Приложение',assetId:pdf}))
   assert.deepEqual((await search('территорий')).rows.map(hit=>[hit.documentId,hit.page,hit.format]),[[appendix.id,2,'pdf']])
+  await pool.query("UPDATE memberships SET role='admin' WHERE user_id=$1",[actors.writer])
+  await pool.query("INSERT INTO memberships VALUES($1,'ministry','admin')",[actors.writer])
+  const sharing={revision:0,sharedWith:['ministry'],state:'current',validUntil:null,note:'Проверено редакцией'}
+  const policy=base+'/'+created.id+'/policy'
+  await json(request(policy,'PUT',sharing,'reader'),403)
+  await json(request(policy,'PUT',sharing))
+  const sharedPage=page(2,2).replace('parks','ministry')
+  assert.match((await request(sharedPage,'GET',undefined,'other')).body,/Маркер/)
+  assert.match((await request(sharedPage+'/original','GET',undefined,'other')).body,/Маркер/)
+  await json(request(policy,'PUT',sharing),409)
+  await json(request(policy,'PUT',{...sharing,revision:1,validUntil:'2000-01-01'}))
+  await json(request(sharedPage,'GET',undefined,'other'),404)
+  await json(request(policy,'PUT',{...sharing,revision:2,sharedWith:[]}))
+  await json(request(sharedPage+'/original','GET',undefined,'other'),404)
+  const refpath=base.replace('knowledge-documents','knowledge-references')
+  const reference={revision:0,kind:'species',name:'Сова',information:'Описание вида',url:'https://example.test/animals',checkedOn:'2025-01-01',validUntil:null}
+  const rid=randomUUID()
+  await json(request(refpath+'/'+rid,'PUT',reference))
+  assert.equal((await json(request(refpath+'?q='+encodeURIComponent('Сова на зимовке'))))[0].id,rid)
+  await json(request(refpath+'/'+rid,'PUT',reference),409)
   await pool.query("UPDATE assets SET state='quarantine' WHERE id=$1",[fresh])
   assert.deepEqual((await search('Маркер')).rows,[])
   await json(request(page(2,2)),404)

@@ -1,6 +1,7 @@
 import {extname,posix} from 'node:path'
 import {inflateRawSync,crc32} from 'node:zlib'
 import sax from 'sax'
+import {recoverRuledPages} from './pdf-table-grid.mjs'
 import {extractPdfPages} from './pdf-pages.mjs'
 import {recognizePdfScans} from './knowledge-pdf-ocr.mjs'
 import {extractSourcePage} from './source-pages.mjs'
@@ -227,6 +228,8 @@ export async function extractKnowledgePages(bytes,name){
       }
       flush()
     }
+    Object.assign(tables,result.scanTables||{})
+    await recoverRuledPages(data,result,tables)
     Object.defineProperty(result,'tables',{value:tables})
     return result
   }

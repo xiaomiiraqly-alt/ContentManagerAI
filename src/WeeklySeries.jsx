@@ -53,7 +53,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
   async function scheduleIdeas() {
     setBusy(true)
     try {
-      const result=pins.length||excluded.length?await api('/joint-plan/apply','POST',{from,to,organizations:[org],options:{[org]:{...options,pins,preferred,excluded}},selected:ideas.filter(r=>chosen.includes(r.id)).map(r=>({...r,org}))}):await api(ideaPath,'POST',{from,to,...options,prefer:preferred.join(','),exclude:excluded.join(','),selected:ideas.filter(row=>chosen.includes(row.id))})
+      const result=pins.length||excluded.length||preferred.length?await api('/joint-plan/apply','POST',{from,to,organizations:[org],options:{[org]:{...options,pins,preferred,excluded}},selected:ideas.filter(r=>chosen.includes(r.id)).map(r=>({...r,org}))}):await api(ideaPath,'POST',{from,to,...options,prefer:preferred.join(','),exclude:excluded.join(','),selected:ideas.filter(row=>chosen.includes(row.id))})
       setMessage('Запланировано идей: '+result.scheduled)
       setIdeas(null);setChosen([]);setRefresh(r=>r+1)
       await onApplied()
@@ -128,8 +128,11 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
       {draft.body_template!=null && <label className="wide">Шаблон общего текста<textarea required maxLength={12000} value={draft.body_template} onChange={e=>field('body_template',e.target.value)}/>
         <small>{'Доступные подстановки: {название}, {рубрика}, {дата}, {время}.'}</small></label>}
       <RecurrenceFields draft={draft} setDraft={setDraft}/>
+      <label>Готовая последовательность<select defaultValue="" onChange={e=>{if(e.target.value)field('partsText',e.target.value)}}>
+        <option value="">Выбрать</option><option value={'Анонс\nМероприятие\nИтоги'}>Анонс, мероприятие, итоги</option>
+        <option value={'Загадка\nОтвет'}>Загадка и ответ</option><option value={'Часть 1\nЧасть 2\nЧасть 3'}>Три выпуска</option></select></label>
       <label>Последовательность частей цикла<textarea placeholder={'Анонс\nМероприятие\nИтоги'} value={draft.partsText ?? (draft.sequence_titles || []).join('\n')} onChange={e=>field('partsText',e.target.value)}/></label>
-      {draft.revision>0 && <label>Применить изменения содержания<select value={draft.scope||'rule'} onChange={e=>field('scope',e.target.value)}>
+      {draft.revision>0 && <label>Применить изменения расписания и содержания<select value={draft.scope||'rule'} onChange={e=>field('scope',e.target.value)}>
         <option value="rule">Только правило для новых выпусков</option><option value="future">Также будущие неизменённые черновики</option>
         <option value="all">Также все неизменённые черновики</option></select></label>}
       <label>Горизонт планирования, дней<input type="number" min="0" max="366" placeholder="Весь выбранный период" value={draft.horizon_days ?? ''} onChange={e=>field('horizon_days',e.target.value===''?null:Number(e.target.value))}/></label>
@@ -205,7 +208,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
     </button>}
     {ideas?.map(row=><label key={row.id} className="block">
         <input type="checkbox" checked={chosen.includes(row.id)} onChange={e=>setChosen(prev=>e.target.checked?[...prev,row.id]:prev.filter(id=>id!==row.id))}/>
-        {' '+(row.previousDay?row.previousDay+' → ':'')+row.date+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
+        {' '+(row.previousDay?row.previousDay+' → ':'')+row.date+(row.time?' '+row.time+' МСК':'')+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
         {[['eventDate','Событие'],['preparationDue','Срок подготовки'],['approvalDue','Срок согласования'],['taskDue','Срок задачи по замечанию']].map(([field,label])=>
           row[field] && <small className="block" key={field}>{label} · <time dateTime={row[field]}>{row[field]}</time></small>)}
         <button type="button" className="secondary" disabled={busy || excluded.length>=499} onClick={e=>{e.preventDefault();findIdeas([...excluded,row.id])}}>Предложить вместо этой темы другую</button>

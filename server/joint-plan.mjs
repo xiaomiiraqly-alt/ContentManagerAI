@@ -3,7 +3,7 @@ import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {planIdeas} from './idea-plan.mjs'
 
-const choice=z.object({id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive()})
+const choice=z.object({time:z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive()})
 const scopedOptions=z.object({pins:z.array(choice).max(500).default([]),excluded:z.array(z.uuid()).max(500).default([]),
   preferred:z.array(z.uuid()).max(120).default([]),mode:z.enum(['ideas','reschedule']).default('ideas'),dailyLimit:z.coerce.number().int().min(1).max(50).default(1),
   platform:z.string().max(64).optional(),tag:z.string().max(120).optional()})
@@ -21,10 +21,15 @@ export async function scheduleIdeas(tx,actor,org,from,to,options,selected,access
     for(const row of selected) {
       const proposal=current.find(r=>r.id===row.id && r.date===row.date && r.revision===row.revision)
       if(!proposal) fail(409,'План изменился. Обновите предложения.')
-      const result=await tx.execute(sql`UPDATE materials SET planned_on=${row.date},content=jsonb_set(content,'{date}',to_jsonb(${row.date}::text)),revision=revision+1
+      const before=row.time?(await tx.execute(sql`SELECT content FROM materials WHERE id=${row.id} AND org_id=${org} AND weekly_series_id IS NULL FOR UPDATE`)).rows[0]:null
+      const newTime=before&&!before.content.time?row.time:null
+      const result=await tx.execute(sql`UPDATE materials SET planned_on=${row.date},content=jsonb_set(content,'{date}',to_jsonb(${row.date}::text))
+        || CASE WHEN ${newTime}::text IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('time',${newTime}::text) END,revision=revision+1
         WHERE id=${row.id} AND org_id=${org} AND revision=${row.revision} AND planned_on IS NOT DISTINCT FROM ${proposal.previousDay}::date RETURNING revision`)
       if(!result.rowCount) fail(409,'Идея изменилась. Обновите предложения.')
-      await tx.execute(sql`INSERT INTO planned_idea_moves(batch_id,material_id,applied_revision,previous_day) VALUES(${batch},${row.id},${result.rows[0].revision},${proposal.previousDay})`)
+      if(newTime)await tx.execute(sql`INSERT INTO planned_idea_moves(batch_id,material_id,applied_revision,previous_day,original_series_content)
+        VALUES(${batch},${row.id},${result.rows[0].revision},${proposal.previousDay},${JSON.stringify(before.content)}::jsonb)`)
+      else await tx.execute(sql`INSERT INTO planned_idea_moves(batch_id,material_id,applied_revision,previous_day) VALUES(${batch},${row.id},${result.rows[0].revision},${proposal.previousDay})`)
     }
     return {scheduled:selected.length}
 }

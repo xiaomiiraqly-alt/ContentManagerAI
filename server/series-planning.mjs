@@ -97,22 +97,40 @@ export async function applySeries(db,actor,org,rows,automatic=false){
 
 export async function reviseSeriesDrafts(tx,org,rule,scope){
   if(scope==='rule')return 0
+  await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org} FOR UPDATE`)
   const rows=(await tx.execute(sql`SELECT p.id,p.revision,p.content,p.series_date::text AS day,
-    series_part(s,p.series_date) AS part FROM materials p JOIN weekly_series s ON s.id=p.weekly_series_id
+    series_part(s,p.series_date) AS part,series_scheduled(s,p.series_date) AND (s.starts_on IS NULL OR p.series_date>=s.starts_on) AND (s.ends_on IS NULL OR p.series_date<=s.ends_on) AS fits FROM materials p JOIN weekly_series s ON s.id=p.weekly_series_id
     WHERE p.org_id=${org} AND s.id=${rule.id} AND p.planning_batch_id IS NOT NULL
     AND p.content->>'status'='draft' AND p.content->>'planningLocked' IS DISTINCT FROM 'true'
     AND p.revision::text=coalesce(p.content->>'seriesManagedRevision','1')
     AND (${scope}='all' OR p.series_date>=(now() AT TIME ZONE 'Europe/Moscow')::date)
-    AND NOT EXISTS(SELECT 1 FROM material_approvals a WHERE a.material_id=p.id) ORDER BY p.id FOR UPDATE OF p`)).rows
+    AND NOT EXISTS(SELECT 1 FROM material_approvals a WHERE a.material_id=p.id) ORDER BY p.series_date,p.id FOR UPDATE OF p`)).rows
   const layouts=await seriesTemplates(tx,org,rule.template_scopes)
   const assignee=rule.assignee_id?await eligibleAssignee(tx,org,rule.assignee_id):null
   for(const p of rows){
+    if(!p.fits){
+      const next=(await tx.execute(sql`SELECT d::date::text AS day,series_part(s,d::date) AS part FROM weekly_series s
+        CROSS JOIN LATERAL generate_series(greatest(coalesce(s.starts_on,${p.day}::date-366),CASE WHEN ${scope}='future'
+          THEN (now() AT TIME ZONE 'Europe/Moscow')::date ELSE ${p.day}::date-3660 END)::timestamp,
+          least(coalesce(s.ends_on,${p.day}::date+3660),greatest(coalesce(s.starts_on,${p.day}::date),${p.day}::date)+3660)::timestamp,'1 day') d
+        WHERE s.id=${rule.id} AND series_scheduled(s,d::date)
+        AND NOT EXISTS(SELECT 1 FROM materials x WHERE x.weekly_series_id=s.id AND x.series_date=d::date)
+        AND NOT EXISTS(SELECT 1 FROM planning_reserves r WHERE r.org_id=${org} AND r.day=d::date AND s.platforms ? r.platform)
+        AND NOT EXISTS(SELECT 1 FROM materials x WHERE x.org_id=${org} AND x.planned_on=d::date
+         AND (x.content->>'planningLocked'='true' OR x.content->>'status' IN ('ready','published'))
+         AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(s.platforms) ch WHERE x.content->'platforms' ? ch.value))
+        ORDER BY abs(d::date-${p.day}::date),d LIMIT 1`)).rows[0]
+      if(!next)fail(409,'В изменённом расписании нет свободной даты для выпуска. Измените период или область применения.')
+      const marker=await tx.execute(sql`DELETE FROM series_automatic_runs WHERE series_id=${rule.id} AND day=${p.day}`)
+      if(marker.rowCount)await tx.execute(sql`INSERT INTO series_automatic_runs VALUES(${rule.id},${next.day}) ON CONFLICT DO NOTHING`)
+      p.day=next.day;p.part=next.part
+    }
     const title=p.part?(rule.title+' · '+p.part).slice(0,180):rule.title
     const body=seriesBody({...rule,title},p.day)
-    const content={...p.content,title,body,tag:rule.tag,time:rule.post_time||'',platforms:rule.platforms,
+    const content={...p.content,date:p.day,title,body,tag:rule.tag,time:rule.post_time||'',platforms:rule.platforms,
       seriesTitle:rule.title,sequencePart:p.part??'',seriesLayouts:layouts,seriesAssigneeLogin:assignee,
       seriesAssigneeId:rule.assignee_id,seriesManagedRevision:p.revision+1}
-    await tx.execute(sql`UPDATE materials SET title=${title},body=${body},content=${JSON.stringify(content)}::jsonb,revision=revision+1 WHERE id=${p.id}`)
+    await tx.execute(sql`UPDATE materials SET planned_on=${p.day},series_date=${p.day},title=${title},body=${body},content=${JSON.stringify(content)}::jsonb,revision=revision+1 WHERE id=${p.id}`)
   }
   return rows.length
 }

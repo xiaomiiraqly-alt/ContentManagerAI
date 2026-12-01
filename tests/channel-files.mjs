@@ -29,7 +29,7 @@ export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   await panel.locator(':scope > details > summary').click()
   assert.equal(await panel.getByLabel('Подпись к файлу 1').inputValue(),'Вторая иллюстрация')
   const preview=dialog.locator('.network-preview')
-  assert.deepEqual(await preview.getByRole('link').filter({hasText:'Скачать вложение'}).allTextContents(),['Скачать вложение · two.txt','Скачать вложение · one.txt'])
+  assert.deepEqual(await preview.locator('figure p').allTextContents(),['Скачать вложение · two.txt','Скачать вложение · one.txt'])
   assert.equal(await preview.locator('figcaption').textContent(),'Вторая иллюстрация')
   const posts=await (await page.request.get(url+'/api/posts')).json()
   const idea=posts.find(post=>post.title===title)

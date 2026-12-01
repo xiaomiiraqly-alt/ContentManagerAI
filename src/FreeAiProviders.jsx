@@ -153,6 +153,11 @@ function ProviderSettings({ organization }) {
     {rows?.map(row => <section key={row.id}><h4>{row.name}</h4>
       <p>{kinds[row.kind]} · {row.local ? 'Локальный сервер' : 'Внешний сервис'} · {row.enabled ? 'Включён' : 'Выключен'}</p>
       <Quota row={row}/>
+      {row.accountSnapshot && <details><summary>Последняя сверка поставщика</summary>
+        <p>{new Date(row.accountSnapshot.limitsCheckedAt||row.accountSnapshot.checkedAt).toLocaleString('ru-RU')}</p>
+        {Object.entries(row.accountSnapshot.limits||{}).map(([field,value])=><p key={field}>{field} · {value}</p>)}
+        {row.accountSnapshot.modelPrices?.map(p=><p key={p.model}>{p.model} · USD за токен ввода {p.inputUsdPerToken}, вывода {p.outputUsdPerToken}</p>)}
+        {row.accountSnapshot.account && <p>Остаток ключа, USD · {row.accountSnapshot.account.remainingUsd??'не задан'}</p>}</details>}
       <button type="button" className="secondary" disabled={busy} onClick={async()=>{
         setBusy(true);setError('')
         try{const response=await api(base+'/'+row.id+'/models','POST',{});setDiagnostics(old=>({...old,[row.id]:response}))}

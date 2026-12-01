@@ -99,6 +99,11 @@ function policy(provider,route,env){
   if(['comfyui','local-cli'].includes(provider.kind) && !mediaKinds[route.operation])return 'policy'
   if(route.operation==='embeddings' && (!provider.local || !['ollama','llama.cpp'].includes(provider.kind)))return 'policy'
   if(route.operation==='image-search'&&!imageSearchKinds.has(provider.kind))return 'policy'
+  const verified=provider.account_snapshot
+  if(!provider.local && verified?.revision===provider.revision){
+    const price=verified.modelPrices?.find(p=>p.model===route.model)
+    if(price && (price.inputUsdPerToken>0 || price.outputUsdPerToken>0))return 'policy'
+  }
   const bound=bindings(provider,env)
   if(provider.local){
     if(!localKinds.has(provider.kind)||!privateEndpoint(new URL(provider.base_url),provider.kind,env)||provider.key_alias)return 'policy'
@@ -176,11 +181,16 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
   })
 }
 
-export async function finishFreeAiRoute(db,reservation,tokens){
+export async function finishFreeAiRoute(db,reservation,tokens,limits){
   if(!reservation?.requestId)return
   const actual=Number.isSafeInteger(tokens)&&tokens>=0?tokens:null
   await db.execute(sql`UPDATE free_ai_reservations SET completed_at=now(),reserved_tokens=coalesce(${actual}::bigint,reserved_tokens)
     WHERE id=${reservation.requestId} AND completed_at IS NULL`)
+  if(limits && reservation.route){
+    const snapshot=JSON.stringify({revision:reservation.route.revision,limits,limitsCheckedAt:new Date().toISOString()})
+    await db.execute(sql`UPDATE free_ai_providers SET account_snapshot=coalesce(account_snapshot,'{}'::jsonb)||${snapshot}::jsonb
+      WHERE id=${reservation.route.id} AND revision=${reservation.route.revision}`)
+  }
 }
 export async function recordFreeAiRateLimit(db,{org,id,revision,retryAfterSeconds}){
   const seconds=Number.isFinite(retryAfterSeconds)&&retryAfterSeconds>0?Math.min(31536000,Math.ceil(retryAfterSeconds)):null
@@ -203,7 +213,7 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
         const routes=(await tx.execute(sql`SELECT ${routeFields} FROM free_ai_routes r WHERE provider_id=${row.id} ORDER BY operation,priority,model`)).rows
         providers.push({id:row.id,name:row.name,kind:row.kind,baseUrl:row.base_url,local:row.local,enabled:row.enabled,
           freeConfirmed:row.free_confirmed,keyAlias:row.key_alias,keyRef,keyConfigured,originRef,originApproved,revision:row.revision,
-          modelOptions:row.model_options||{},requestLimit:row.request_limit,windowSeconds:row.window_seconds,...await usage(tx,row),routes})
+          accountSnapshot:row.account_snapshot?.revision===row.revision?row.account_snapshot:null,modelOptions:row.model_options||{},requestLimit:row.request_limit,windowSeconds:row.window_seconds,...await usage(tx,row),routes})
       }
       return {freeOnly:true,providers}
     })
@@ -215,14 +225,17 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
       const p=(await tx.execute(sql`SELECT * FROM free_ai_providers WHERE id=${id} AND org_id=${org} FOR SHARE`)).rows[0]
       if(!p)fail(404,'Поставщик недоступен')
       const routes=(await tx.execute(sql`SELECT ${routeFields} FROM free_ai_routes r WHERE provider_id=${id} ORDER BY priority,model`)).rows
-      const route=routes.find(r=>!policy(p,r,env))
+      const route=routes.find(r=>!policy({...p,account_snapshot:null},r,env))
       if(!route)fail(409,'Включите разрешённый бесплатный маршрут.')
       const binding=bindings(p,env)
       return {config:{...descriptor(p,route,env),apiKey:p.local||!binding.keyRef?'':env[binding.keyRef]},configured:routes.map(r=>r.model)}
     })
     const answer=await inspectFreeModels(result.config)
     if(answer.status!==200)fail(answer.status,answer.error)
-    return {...answer.data,missing:result.configured.filter(m=>!answer.data.models.includes(m))}
+    const snapshot={revision:result.config.revision,account:answer.data.account,modelPrices:answer.data.modelPrices.filter(p=>result.configured.includes(p.model)),
+      checkedAt:answer.data.checkedAt,...(answer.data.limits?{limits:answer.data.limits,limitsCheckedAt:answer.data.checkedAt}:{})}
+    await db.execute(sql`UPDATE free_ai_providers SET account_snapshot=coalesce(account_snapshot,'{}'::jsonb)||${JSON.stringify(snapshot)}::jsonb WHERE id=${id} AND org_id=${org} AND revision=${result.config.revision}`)
+    return {...answer.data,modelPrices:snapshot.modelPrices,missing:result.configured.filter(m=>!answer.data.models.includes(m))}
   })
   app.put(base+'/:provider',async req=>{
     const actor=await user(req),org=req.params.id,id=uuid.parse(req.params.provider),input=providerSchema.safeParse(req.body)
@@ -252,7 +265,7 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
           VALUES(${id},${org},${data.name},${data.kind},${url},${data.local},${data.enabled},${data.freeConfirmed},${data.keyAlias},${data.requestLimit},${data.windowSeconds},${actor.id})
           ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,base_url=excluded.base_url,local=excluded.local,
           enabled=excluded.enabled,free_confirmed=excluded.free_confirmed,key_alias=excluded.key_alias,request_limit=excluded.request_limit,
-          window_seconds=excluded.window_seconds,updated_by=excluded.updated_by,updated_at=now(),revision=free_ai_providers.revision+1
+          window_seconds=excluded.window_seconds,account_snapshot=NULL,updated_by=excluded.updated_by,updated_at=now(),revision=free_ai_providers.revision+1
           WHERE free_ai_providers.org_id=excluded.org_id AND free_ai_providers.revision=${data.revision} RETURNING *`)
       }catch(error){
         if(error.code==='23505'||error.cause?.code==='23505')fail(409,'Это подключение уже зарегистрировано')

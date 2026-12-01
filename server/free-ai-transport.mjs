@@ -54,6 +54,15 @@ async function pinnedAddress(hostname,lookup,ms,access){
   }finally{clearTimeout(timer)}
 }
 
+function quotaHeaders(headers){
+  const found={}
+  for(const name of ['x-ratelimit-limit-requests','x-ratelimit-limit-tokens','x-ratelimit-remaining-requests','x-ratelimit-remaining-tokens',
+    'x-ratelimit-reset-requests','x-ratelimit-reset-tokens','ratelimit-limit','ratelimit-remaining','ratelimit-reset']){
+    const value=headers?.[name]
+    if(typeof value==='string' && /^[0-9.smhd, -]{1,60}$/.test(value))found[name]=value
+  }
+  return Object.keys(found).length?{limits:found}:{}
+}
 async function postJson(url,request,options,body){
   return new Promise((resolve,reject)=>{
     const req=request(url,options,async res=>{
@@ -64,7 +73,7 @@ async function postJson(url,request,options,body){
           const seconds=/^\d+$/.test(retryAfter)?Number(retryAfter):Math.ceil((Date.parse(retryAfter)-Date.now())/1000)
           if(Number.isSafeInteger(seconds) && seconds>0)retryAfterSeconds=seconds
         }
-        resolve({httpStatus:res.statusCode,retryAfterSeconds})
+        resolve({httpStatus:res.statusCode,retryAfterSeconds,...quotaHeaders(res.headers)})
         res.destroy()
         return
       }
@@ -78,7 +87,7 @@ async function postJson(url,request,options,body){
           chunks.push(chunk)
         }
         if(!res.complete)throw new Error()
-        resolve({httpStatus:200,completion:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)))})
+        resolve({httpStatus:200,...quotaHeaders(res.headers),completion:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,bytes)))})
       }catch{res.destroy();resolve({httpStatus:200,completion:null})}
     })
     req.on('error',reject)
@@ -97,8 +106,8 @@ export async function requestGatewayJson(url,{access='public',method='POST',head
       family:pinned.family,autoSelectFamily:false,
       lookup:(_host,opts,done)=>opts.all?done(null,[pinned]):done(null,pinned.address,pinned.family)}
     const result=await postJson(url,request??(url.protocol==='https:'?httpsRequest:httpRequest),options,body)
-    if(result.httpStatus===200)return {status:200,json:result.completion}
-    if(result.httpStatus===429)return {status:429,retryable:true,retryAfterSeconds:result.retryAfterSeconds,error:'Поставщик ограничил число запросов.'}
+    if(result.httpStatus===200)return {status:200,json:result.completion,...(result.limits?{limits:result.limits}:{})}
+    if(result.httpStatus===429)return {status:429,...(result.limits?{limits:result.limits}:{}),retryable:true,retryAfterSeconds:result.retryAfterSeconds,error:'Поставщик ограничил число запросов.'}
     return {status:502,retryable:[408,500,502,503,504].includes(result.httpStatus),error:'Поставщик не вернул ответ.'}
   }catch{return {status:503,retryable:true,error:'Не удалось связаться с поставщиком.'}}
   finally{clearTimeout(timer)}
@@ -141,7 +150,9 @@ export async function inspectFreeModels(config,deps){
     if(key.status===200 && v)account={freeTier:typeof v.is_free_tier==='boolean'?v.is_free_tier:null,
       remainingUsd:Number.isFinite(v.limit_remaining)?v.limit_remaining:null,spentUsd:Number.isFinite(v.usage)?v.usage:null}
   }
-  return {status:200,data:{models,account,checkedAt:new Date().toISOString()}}
+  const modelPrices=response.json.data.filter(r=>r?.pricing && typeof r.id==='string' && [r.pricing.prompt,r.pricing.completion].every(x=>x!=null && x!=='' && Number.isFinite(Number(x))))
+    .map(r=>({model:r.id,inputUsdPerToken:Number(r.pricing.prompt),outputUsdPerToken:Number(r.pricing.completion)}))
+  return {status:200,data:{models,account,modelPrices,...(response.limits?{limits:response.limits}:{}),checkedAt:new Date().toISOString()}}
 }
 export async function requestFreeEditorial(input,config,deps){
   let target
@@ -162,5 +173,5 @@ export async function requestFreeEditorial(input,config,deps){
   }
   catch{return {status:422,error:'Проверьте параметры операции.'}}
   const result=await requestGatewayJson(url,{access:target.access,headers,body},local?{requestMs:localModelTimeout(),...deps}:deps)
-  return result.status===200?parseEditorialCompletion(input,result.json):result
+  return result.status===200?{...parseEditorialCompletion(input,result.json),...(result.limits?{limits:result.limits}:{})}:result
 }

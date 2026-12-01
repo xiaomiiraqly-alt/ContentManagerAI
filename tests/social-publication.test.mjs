@@ -99,3 +99,10 @@ test('local archive folder uses relative paths and reuses the same uploaded orig
   const n=await attachArchiveOriginals(rows,files,'parks',async file=>{assert.equal(file.name,'p.jpg');calls++;return {id:'asset'}},()=>{})
   assert.equal(calls,1);assert.equal(n,1);assert.deepEqual(rows.map(r=>r.assetIds),[['asset'],['asset']])
 })
+test('the metric dictionary covers editorial production, plan, balance and measured engagement',async()=>{
+  const {metricDictionary}=await import('../src/metric-dictionary.js')
+  assert.ok(metricDictionary.every(r=>r.length===4 && r.every(v=>v.trim())))
+  assert.equal(new Set(metricDictionary.map(r=>r[0])).size,metricDictionary.length)
+  for(const name of ['Средняя подготовка','Среднее согласование','Отклик по часам','Частота размещения','Исполнение плана','Распределение и матрица','Динамика показателя','Прирост аудитории'])
+    assert.ok(metricDictionary.find(r=>r[0]===name),name)
+})

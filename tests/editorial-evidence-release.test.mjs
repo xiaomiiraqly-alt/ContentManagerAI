@@ -23,7 +23,9 @@ test('согласование перепроверяет версии, а ге�
     url:'https://example.test/filin',checkedOn:'2025-01-02',validUntil:null})
   const gen=await request('/editor-ai','POST',{organization:'parks',action:'generate',title:'Филин',category:'',body:'Филин',channels:['telegram']})
   assert.equal(gen.selectedSources[0].url,'https://example.test/filin');assert.equal(gen.citations[0].source,1)
-  const id=randomUUID(),post={organization:'parks',status:'review',title:'Филин',body:'Ошибка про филина',platforms:['telegram'],placed:[],sources:[],tag:'',date:''}
+  const fid=randomUUID(),audit=await request(prefix+'/fact-research','POST',{facts:[{id:fid,claim:'В парке встречается филин.'}]})
+  assert.equal(audit[0].evidence[0].url,'https://example.test/filin')
+  const id=randomUUID(),post={organization:'parks',status:'review',title:'Филин',body:'Ошибка про филина',platforms:['telegram'],placed:[],facts:[{id:fid,claim:'В парке встречается филин.',verified:false,sourceId:''}],sources:[],tag:'',date:''}
   await pool.query('INSERT INTO materials(id,org_id,title,body,content) VALUES($1,$2,$3,$4,$5)',[id,'parks',post.title,post.body,post])
   const declined=await request('/posts/'+id+'/workflow','POST',{kind:'approve',revision:1},409)
   assert.match(declined.error,/Критическая ошибка/)
@@ -31,6 +33,8 @@ test('согласование перепроверяет версии, а ге�
   await pool.query('UPDATE materials SET body=$1,content=$2,revision=2 WHERE id=$3',[post.body,post,id])
   await request('/posts/'+id+'/workflow','POST',{kind:'approve',revision:2})
   assert.equal((await pool.query('SELECT snapshot FROM material_approvals WHERE material_id=$1',[id])).rows[0].snapshot.releaseReview.mode,'model')
+  const linked=await request(prefix+'/fact-research','POST',{facts:[{id:fid,claim:'В парке встречается филин.'}]})
+  assert.ok(linked[0].dependencies.some(s=>s.id===id&&s.revision===2&&s.approved))
   assert.deepEqual(calls.map(c=>c.model),['writer','reviewer','reviewer'])
   assert.ok(calls.every(c=>c.context.evidence.some(s=>s.excerpt.includes('филин'))))
 })

@@ -44,19 +44,28 @@ export function PostDeliveries({post,channels,disabled}){
     return ()=>{current=false;clearTimeout(timer)}
   },[open,post.organization])
   const path='/posts/'+post.id+'/deliveries'
+  const [refreshKey,setRefreshKey]=useState(0)
   useEffect(()=>{
-    let active=true
-    api(path).then(rows=>{if(active)setJobs(rows)}).catch(e=>{if(active)setError(e.message)})
-    return ()=>{active=false}
-  },[path,post.revision])
+    let active=true,timer
+    async function readJobs(){
+      try{
+        const rows=await api(path)
+        if(active)setJobs(rows)
+      }catch(e){
+        if(active){setJobs(null);setError(e.message)}
+      }
+      if(active && open)timer=setTimeout(readJobs,10000)
+    }
+    if(!busy)readJobs()
+    return ()=>{active=false;clearTimeout(timer)}
+  },[path,post.revision,open,busy,refreshKey])
   async function change(channel,job){
-    setBusy(true);setError('')
+    setBusy(true);setJobs(null);setError('')
     try{
       if(job)await api(path+'/'+job.id+'/cancel','POST',{})
       else await api(path,'POST',{channel,revision:post.revision})
-      setJobs(await api(path))
     }catch(e){setError(e.message)}
-    finally{setBusy(false)}
+    finally{setBusy(false);setRefreshKey(n=>n+1)}
   }
   const channelName=id=>platforms[channels.find(c=>c.id===id)?.platform] ?? id
   const labels={queued:'В очереди',sending:'Отправляется',unknown:'Требуется сверка',sent:'Опубликовано',failed:'Отправка не подтверждена',manual:'Ручная выдача'}
@@ -75,10 +84,9 @@ export function PostDeliveries({post,channels,disabled}){
           {job?'Отменить доставку':'Поставить в очередь'} · {platforms[c.platform]}
         </button>
       })}
-    {jobs?.length>0 && <button type="button" className="secondary" disabled={busy} onClick={async()=>{
-      setBusy(true);setError('')
-      try{setJobs(await api(path))}catch(e){setError(e.message)}finally{setBusy(false)}
-    }}>Обновить состояние доставки</button>}
+    <button type="button" className="secondary" disabled={busy} onClick={()=>{
+      setError('');setRefreshKey(n=>n+1)
+    }}>Обновить состояние доставки</button>
     {jobs?.length>0 && <ul aria-label="История доставки">{jobs.map(job=><li key={job.id}>
       {channelName(job.channel_id)} · версия {job.revision} · {labels[job.state] ?? reason[job.cancel_reason] ?? 'Отменено'}
       {job.message_ids?.length>0 && <span> · ID сообщений: {job.message_ids.join(', ')}</span>}
@@ -88,8 +96,8 @@ export function PostDeliveries({post,channels,disabled}){
       {job.posted_at &&  <time dateTime={job.posted_at}> · {new Date(job.posted_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</time>}
       {job.detail && <small className="block">{job.detail}</small>}
       {job.state==='unknown' && <Reconcile externalId={job.external_id ?? job.message_ids?.[0]} onSave={async data=>{
-        await api(path+'/'+job.id+'/reconcile','POST',data)
-        setJobs(await api(path))
+        try{await api(path+'/'+job.id+'/reconcile','POST',data)}
+        finally{setRefreshKey(n=>n+1)}
       }}/>}
     </li>)}</ul>}
     {error && <p role="alert">{error}</p>}

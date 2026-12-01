@@ -58,7 +58,7 @@ export async function deliverText(db,platform,config,request=fetch) {
   async function canPost(){
     const check=await db.execute(sql`SELECT 1 FROM channel_deliveries d JOIN materials p ON p.id=d.material_id
       JOIN channels c ON c.id=d.channel_id AND c.org_id=p.org_id JOIN memberships m ON m.org_id=p.org_id AND m.user_id=d.requested_by
-      JOIN users u ON u.id=m.user_id CROSS JOIN delivery_control gate WHERE d.id=${job.id} AND d.state='sending'
+      JOIN users u ON u.id=m.user_id CROSS JOIN delivery_control gate WHERE d.id=${job.id} AND d.state='sending' AND d.started_at>=now()-interval '2 minutes'
       AND NOT gate.paused AND EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL) AND p.revision=d.revision AND p.content->>'status'='ready' AND c.external_id=d.target
       AND m.role IN ('approver','admin') AND NOT u.disabled AND NOT coalesce((p.content->'placed') ? c.id,false)`)
     return Boolean(check.rowCount)

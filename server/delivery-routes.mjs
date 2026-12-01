@@ -3,6 +3,7 @@ import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
 export function registerDeliveryRoutes(app,db,user,fail) {
+  const staleSend=sql`state='sending' AND started_at<now()-interval '2 minutes'`
   function globalAdmin(actor) {
     return sql`NOT EXISTS(SELECT 1 FROM organizations o WHERE NOT EXISTS(
       SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin'))`
@@ -36,7 +37,9 @@ export function registerDeliveryRoutes(app,db,user,fail) {
   })
   app.get('/api/posts/:id/deliveries',async req=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id)
-    return (await db.execute(sql`SELECT d.id,d.channel_id,d.revision,d.state,d.cancel_reason,d.message_ids,d.external_id,d.posted_at,d.detail FROM channel_deliveries d
+    return (await db.execute(sql`SELECT d.id,d.channel_id,d.revision,
+      CASE WHEN ${staleSend} THEN 'unknown' ELSE d.state END AS state,d.cancel_reason,d.message_ids,d.external_id,d.posted_at,
+      CASE WHEN ${staleSend} THEN 'Обработчик не записал результат' ELSE d.detail END AS detail FROM channel_deliveries d
       JOIN materials p ON p.id=d.material_id JOIN memberships m ON m.org_id=p.org_id AND m.user_id=${actor.id}
       WHERE p.id=${id} ORDER BY d.requested_at DESC,d.id`)).rows
   })
@@ -75,7 +78,7 @@ export function registerDeliveryRoutes(app,db,user,fail) {
         detail=${published?'Размещение подтверждено при сверке':'При сверке публикация не найдена'},
         external_id=${published?input.externalId:null},posted_at=${published?input.at:null},
         reconciled_by=${actor.id},reconciled_at=now(),reconciliation_note=${input.note}
-        WHERE id=${job} AND material_id=${id} AND state='unknown' RETURNING revision,channel_id,state`)).rows[0]
+        WHERE id=${job} AND material_id=${id} AND (state='unknown' OR (${staleSend})) RETURNING revision,channel_id,state`)).rows[0]
       if(!result)fail(409,'Задание уже обработано или недоступно для сверки')
       if(published && post.revision===result.revision){
         const content=post.content

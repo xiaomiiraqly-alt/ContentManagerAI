@@ -71,7 +71,7 @@ function ProductionPage({route,organization,organizations,onMaterial,eventLocati
     {organization==='all' && !eventLocation && <label>Организация<select value={id ?? ''} onChange={e=>setSelected(e.target.value)}>
       {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}
     </select></label>}
-    {id && (intake?<IntakeTracking organization={id}/>:<ProductionEvents organization={id} eventId={eventLocation?.eventId} legacy={eventLocation?.legacy} onMaterial={onMaterial}/>)}
+    {id && (intake?<IntakeTracking organization={id} onMaterial={onMaterial}/>:<ProductionEvents organization={id} eventId={eventLocation?.eventId} legacy={eventLocation?.legacy} onMaterial={onMaterial}/>)}
   </main>
 }
 

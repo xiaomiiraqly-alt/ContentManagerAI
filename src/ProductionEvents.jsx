@@ -179,7 +179,7 @@ function IntakeRow({row,people,path,onSaved,onClose}){
   </section>
 }
 
-function Inbox({path}){
+function Inbox({path,onMaterial}){
   const [version,setVersion]=useState(0),[notice,setNotice]=useState('')
   const [selection,setSelection]=useState(null)
   const [status,setStatus]=useState('all'),[owner,setOwner]=useState('all')
@@ -194,14 +194,15 @@ function Inbox({path}){
     <label>Поиск входящих<input value={list.query} onChange={e=>list.search(e.target.value)}/></label>
     {list.error && <p role="alert">{list.error}</p>}
     {list.value && <><ul>{list.value.rows.map(row=><li key={row.id}><button type="button" onClick={()=>{setNotice('');setSelection({row,people:list.value.people})}}>
-        {row.title} · {intakeStates[row.status]}</button></li>)}</ul>
+        {row.title} · {intakeStates[row.status]}</button>
+        {onMaterial && <button type="button" className="secondary" onClick={()=>onMaterial(row.id)}>Открыть в редакторе</button>}</li>)}</ul>
       {!list.value.rows.length && <p>Входящих по этому запросу нет.</p>}
       <Pages list={list} count={list.value.rows.length}/></>}
     {notice && <p role="status">{notice}</p>}
   </section>
 }
-export function IntakeTracking({organization}){
-  return <Inbox key={organization} path={'/organizations/'+encodeURIComponent(organization)+'/intake-tracking'}/>
+export function IntakeTracking({organization,onMaterial}){
+  return <Inbox onMaterial={onMaterial} key={organization} path={'/organizations/'+encodeURIComponent(organization)+'/intake-tracking'}/>
 }
 
 

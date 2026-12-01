@@ -43,7 +43,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
           AND strpos(chr(10)||${rule.rule_text}||chr(10),chr(10)||sp.rule_text||chr(10))>0
         ORDER BY c.platform,sp.decided_at DESC,sp.id DESC`)).rows : []
   const payload={...input,...(styleExamples.length?{styleExamples}:{}),editorialRules:rule?.rule_text ?? '',operationInstruction:prompt?.instruction??operationInstructions[input.action]}
-  const revision=prompt?.revision??0
+  const revision=prompt?.draft?null:(prompt?.revision??0)
   const context=input.action==='process-step'?null:{
     promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:payload.editorialRules
   }

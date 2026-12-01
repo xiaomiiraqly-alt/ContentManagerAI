@@ -40,7 +40,7 @@ export function registerEditorPrompts(app,db,user,fail){
       body:z.string().trim().min(1).max(30000)}).refine(v=>(v.revision===undefined)!==(v.instruction===undefined)).parse(req.body)
     const selected=await db.transaction(async tx=>{
       await authorize(tx,actor,id)
-      if(instruction)return {revision:-1,instruction}
+      if(instruction)return {draft:true,instruction}
       if(!revision)return {revision:0,instruction:operationInstructions[action]}
       const version=(await tx.execute(sql`SELECT revision,instruction FROM editorial_prompt_versions
         WHERE org_id=${id} AND action=${action} AND revision=${revision}`)).rows[0]

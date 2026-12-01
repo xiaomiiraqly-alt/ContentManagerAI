@@ -70,6 +70,9 @@ export async function restoredDeliveryCommand(client,command='prepare',raw={}){
       await client.query('UPDATE restore_delivery_cases SET reviewed_at=NULL,reviewed_by=NULL,review_fingerprint=NULL,review_note=NULL WHERE id=$1',[recoveryId])
       if(!gate.paused)await client.query('UPDATE delivery_control SET paused=true,revision=revision+1,updated_by=NULL,updated_at=now() WHERE singleton')
       const sessions=await client.query('DELETE FROM sessions')
+      if((await client.query("SELECT to_regclass('account_links') AS table_name")).rows[0].table_name){
+        await client.query('UPDATE account_links SET used_at=now() WHERE used_at IS NULL')
+      }
       const deliveries=await client.query("UPDATE channel_deliveries SET state='unknown',detail='Исход отправки требует сверки после восстановления' WHERE state='sending'")
       const edits=await client.query("UPDATE placement_edits SET api_state='unknown' WHERE api_state='pending' AND confirmed_at IS NULL")
       // An old snapshot cannot prove whether a deferred external request already ran.

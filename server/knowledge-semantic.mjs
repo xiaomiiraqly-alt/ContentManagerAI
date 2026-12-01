@@ -92,10 +92,10 @@ async function rank(db,ctx,route,hash){
     const rows=(await tx.execute(sql`WITH visible AS MATERIALIZED(
       SELECT d.id AS "documentId",d.title,d.revision,c.page,c.part,c.body,c.body_hash,lower(substring(a.name FROM '[.]([^.]+)$')) AS format,v.asset_id AS "assetId" ${fragments(ctx.org)}
     ),query AS (
-      SELECT e.embedding FROM knowledge_embeddings e WHERE ${matchingCache(ctx,route,'query')} AND e.input_hash=${hash}
+      SELECT e.embedding FROM knowledge_search_vectors e WHERE ${matchingCache(ctx,route,'query')} AND e.input_hash=${hash}
     ),scores AS MATERIALIZED(
-      SELECT e.input_hash,(SELECT sum(x::double precision*y::double precision) FROM unnest(e.embedding,q.embedding) AS dim(x,y)) AS score
-      FROM knowledge_embeddings e CROSS JOIN query q WHERE ${matchingCache(ctx,route,'passage')} AND e.input_hash IN (SELECT body_hash FROM visible)
+      SELECT e.input_hash,knowledge_inner_product(e.embedding,q.embedding) AS score
+      FROM knowledge_search_vectors e CROSS JOIN query q WHERE ${matchingCache(ctx,route,'passage')} AND e.input_hash IN (SELECT body_hash FROM visible)
     ),pages AS (
       SELECT DISTINCT ON ("documentId",page) "documentId",title,revision,page,left(body,500) AS snippet,"assetId",format,score
       FROM visible JOIN scores ON input_hash=body_hash ORDER BY "documentId",page,score DESC,part

@@ -1,3 +1,4 @@
+import {RedeemAccount} from './AccountAccess'
 import React, { useEffect, useState } from 'react'
 
 export async function api(path, method = 'GET', data) {
@@ -7,7 +8,11 @@ export async function api(path, method = 'GET', data) {
     body: data ? JSON.stringify(data) : undefined,
   })
   const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw Object.assign(new Error(result.error || 'Сервер недоступен'), { status: response.status })
+  if (!response.ok) {
+    const details=Object.entries(result.fieldErrors??{}).map(([field,messages])=>field+' — '+messages.join(', ')).join('. ')
+    const message=result.message || result.error || 'Сервер недоступен'
+    throw Object.assign(new Error(details?message+'. '+details:message),{status:response.status,code:result.code,requestId:result.requestId})
+  }
   return result
 }
 
@@ -40,6 +45,8 @@ export function Access({ children }) {
   async function logout() {
     await api('/session','DELETE'); setState(null); setMode('login')
   }
+  const accessToken=location.hash.match(/^#access\/([A-Za-z0-9_-]{43})$/)?.[1]
+  if(accessToken)return <RedeemAccount token={accessToken} onLogin={load}/>
   if (mode === 'ready' && !state.workspace.organizations.length) return <main className="shell page">
     <h1>Нет доступа к учреждениям</h1>
     <p>Попросите администратора учреждения назначить вам роль.</p>

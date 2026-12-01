@@ -779,6 +779,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
           <h2 id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h2>
           <button type="button" className="icon-button" aria-label="Закрыть" onClick={closeEditor}><X size={19} /></button>
         </header>
+        <DeferredAiRequests organization={draft.organization} queued={queuedAi}/>
         <div className="editor-layout">
           <fieldset className="fields editor-fields" disabled={Boolean(busy)}>
             <fieldset className="wide" disabled={uploading}>
@@ -865,7 +866,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               }}>Заменить выделенный фрагмент</button> : <p>Текст или версия изменились. Запросите новую правку.</p>}
               <button className="secondary" type="button" onClick={()=>setSuggestion(null)}>Отбросить вариант</button>
             </section>}
-            <DeferredAiRequests organization={draft.organization} queued={queuedAi}/>
+
             {internalContext && <label className="wide channel-choice"><input type="checkbox" checked={sendInternalContext} disabled={Boolean(busy)} onChange={event=>setSendInternalContext(event.target.checked)}/>Использовать факты, редакционное задание и шаблоны для локального ИИ</label>}
             <PublicAiPermission checked={externalOrg===draft.organization} blocked={externalBlocked} disabled={Boolean(busy)}
               onChange={value=>setExternalOrg(value?draft.organization:null)}/>

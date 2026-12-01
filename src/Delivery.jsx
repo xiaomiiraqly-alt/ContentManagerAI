@@ -1,4 +1,5 @@
-import {DispatchOptions,RubricPolicy} from './DispatchOptions'
+import {channelNetwork} from './channel-address.js'
+import {DispatchOptions,GroupDispatch,RubricPolicy} from './DispatchOptions'
 import {channelLabel} from './calendar'
 import {useEffect,useState} from 'react'
 import {api} from './Access'
@@ -89,11 +90,12 @@ export function PostDeliveries({post,channels,disabled}){
       <li key={c.id}>{channelLabel(c)} · {connections[c.id]?.state==='configured'?'Обработчик настроен':
         connections[c.id]?.state==='manual'?'Ручное размещение':'Нет актуальных сведений об обработчике'} · {currentState(c)}
         {connections[c.id]?.operations && <details><summary>Разрешения на сервере</summary>
-          <p>Права токена у площадки выясняются при выполнении операции.</p><ul>{Object.entries(connections[c.id].operations).map(([op,enabled])=><li key={op}>{{delivery:'Доставка',edit:'Правка',withdraw:'Отзыв',compare:'Сверка',archive:'Архив',statistics:'Статистика',audience:'Аудитория'}[op]} · {enabled?'Настроено':'Ручной маршрут'}</li>)}</ul>
+          <p>{connections[c.id].checked?connections[c.id].checked.detail+' · '+new Date(connections[c.id].checked.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК':'Права токена ещё не проверены.'}</p><ul>{Object.entries(connections[c.id].operations).map(([op,enabled])=><li key={op}>{{delivery:'Доставка',edit:'Правка',withdraw:'Отзыв',compare:'Сверка',archive:'Архив',statistics:'Статистика',audience:'Аудитория'}[op]} · {enabled?'Настроено':'Ручной маршрут'} · {({true:'Право подтверждено',false:'Права нет',admin:'Бот — администратор; нужна подписка на события',export:'История через экспорт',events:'Входящие события'})[connections[c.id].checked?.permissions?.[op]]??'Право площадки не установлено'}</li>)}</ul>
         </details>}</li>)}</ul>}
     <p>Ожидающие задания можно отменить до начала отправки.</p>
+    {jobs && post.status==='ready' && <GroupDispatch revision={post.revision} path={path} targets={targets.filter(c=>['telegram','vk','max'].includes(channelNetwork(c.platform)) && !post.placed?.includes(c.id))} disabled={disabled || busy} refresh={()=>setRefreshKey(n=>n+1)}/>}
     {jobs && post.status==='ready' && targets.filter(c=>
-      ['vk','max','telegram'].includes(c.platform) && !post.placed?.includes(c.id)).map(c=>{
+      ['vk','max','telegram'].includes(channelNetwork(c.platform)) && !post.placed?.includes(c.id)).map(c=>{
         const job=jobs.find(j=>j.revision===post.revision && j.channel_id===c.id && j.state==='queued')
         if(jobs.some(j=>j.channel_id===c.id && (['unknown','sending'].includes(j.state) || (j.state==='sent' && j.revision===post.revision))))return null
         return <div key={c.id}>{!job && <DispatchOptions channel={c} targets={targets} disabled={busy || disabled} onQueue={opts=>change(c.id,null,opts)}/>}<button type="button" className="secondary" disabled={busy || disabled} onClick={()=>change(c.id,job)}>
@@ -108,12 +110,13 @@ export function PostDeliveries({post,channels,disabled}){
       {channelName(job.channel_id)} · версия {job.revision} · {labels[job.state] ?? reason[job.cancel_reason] ?? 'Отменено'}
       {job.message_ids?.length>0 && <span> · ID сообщений: {job.message_ids.join(', ')}</span>}
       {job.external_id && !job.message_ids?.includes(job.external_id) && <span> · ID {job.external_id}</span>}
-      {channels.some(c=>c.id===job.channel_id && c.platform==='vk') && /^-[1-9]\d*_[1-9]\d*$/.test(job.external_id ?? '') &&
+      {channels.some(c=>c.id===job.channel_id && channelNetwork(c.platform)==='vk') && /^-[1-9]\d*_[1-9]\d*$/.test(job.external_id ?? '') &&
         <a className="ml-2 underline" href={'https://vk.com/wall'+job.external_id} target="_blank" rel="noreferrer">Открыть запись VK</a>}
       {job.posted_at &&  <time dateTime={job.posted_at}> · {new Date(job.posted_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</time>}
       {job.dispatch_at && <small> · Назначено на {new Date(job.dispatch_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</small>}
       {job.after_channel && <small> · После {channelName(job.after_channel)}</small>}
       {job.publication_url && !job.publication_url.startsWith('https://vk.com/wall') && <a href={job.publication_url} target="_blank" rel="noreferrer"> Открыть публикацию</a>}
+      {job.responses?.length>0 && <details><summary>Квитанции API</summary>{job.responses.map((r,i)=><div key={i}>{r.at} · {r.method} · HTTP {r.status??'ответ не получен'}<pre>{JSON.stringify(r.receipt)}</pre></div>)}</details>}
       {job.attempts?.map((a,i)=><small className="block" key={i}>Попытка {i+1} · {new Date(a.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {labels[a.state]??a.state} {a.detail}</small>)}
       {job.detail && <small className="block">{job.detail}</small>}
       {job.state==='unknown' && <Reconcile externalId={job.external_id ?? job.message_ids?.[0]} onSave={async data=>{

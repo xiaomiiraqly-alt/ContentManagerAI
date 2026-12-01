@@ -1,3 +1,5 @@
+import {linkArchiveOriginals} from '../server/archive-originals.mjs'
+import {registerTelegramUpdates} from '../server/telegram-updates.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
@@ -71,6 +73,61 @@ test('editor schedules a confirmed version, resolves a withdrawal and exports a 
   assert.equal(current?.state,'sent')
   const history=(await send('GET',base+'/deliveries')).json()
   assert.equal(history.find(j=>j.state==='sent').publication_url,'https://t.me/c/456/12')
+  const response=history.find(j=>j.state==='sent').responses[0]
+  assert.equal(response.method,'sendMessage');assert.equal(response.receipt.result.message_id,12)
+  assert.equal(JSON.stringify(response).includes('secret'),false)
+  const secret=randomUUID(),env={TELEGRAM_OBSERVATION_SECRET_PARKS:secret,TELEGRAM_TARGET_PARKS:'-100456'}
+  const hook=Fastify();registerTelegramUpdates(hook,db,fail,env)
+  t.after(()=>hook.close())
+  const date=Math.floor(Date.now()/1000),common={chat:{id:-100456,type:'channel'},message_id:12,date}
+  async function event(update_id,data){
+    const r=await hook.inject({method:'POST',url:'/api/observations/telegram/parks',headers:{'x-telegram-bot-api-secret-token':secret},
+      payload:{update_id,...data}})
+    assert.equal(r.statusCode,200,r.body);return r.json()
+  }
+  assert.equal((await event(100,{channel_post:{...common,text:'Исходный'}})).linked,true)
+  const edited={edited_channel_post:{...common,text:'Изменено в канале',edit_date:date}}
+  await event(101,edited);assert.equal((await event(101,edited)).duplicate,true)
+  assert.equal((await pool.query('SELECT original_text FROM publication_archive WHERE external_id=$1',['12'])).rows[0].original_text,'Изменено в канале')
+  assert.equal((await pool.query("SELECT state FROM placement_operations WHERE kind='compare'")).rows[0].state,'different')
+  const album=await pool.query("UPDATE channel_deliveries SET message_ids='[\"12\",\"13\"]' WHERE state='sent' RETURNING id")
+  assert.equal(album.rowCount,1)
+  await event(102,{message_reaction_count:{...common,reactions:[{total_count:7}]}})
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM placement_statistics')).rows[0].n,0)
+  await event(103,{message_reaction_count:{...common,message_id:13,reactions:[{total_count:3}]}})
+  assert.equal((await pool.query('SELECT metrics FROM placement_statistics')).rows[0].metrics.reactions,10)
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM materials')).rows[0].n,1)
+  const channelKey='telegram~'+randomUUID(),channelId='parks-additional',groupPost=randomUUID()
+  const plan={...content,platforms:[channelKey,'vk'],channelSchedule:{[channelKey]:{date:'2030-01-02',time:'14:30'}},versions:{[channelKey]:'Версия второго канала'}}
+  await pool.query("INSERT INTO channels(id,org_id,platform,external_id) VALUES($1,'parks',$2,'-100457')",[channelId,channelKey])
+  await pool.query("INSERT INTO materials(id,org_id,title,content) VALUES($1,'parks','Группа',$2)",[groupPost,JSON.stringify(plan)])
+  await pool.query('INSERT INTO material_approvals(material_id,revision,snapshot,approved_by) VALUES($1,1,$2,$3)',[groupPost,JSON.stringify(plan),actor])
+  const gp='/api/posts/'+groupPost,gc={channel:channelId,target:'-100457',token}
+  const scheduled=(await send('POST',gp+'/deliveries',{revision:1,channel:channelId})).json()
+  const d=(await pool.query('SELECT dispatch_at FROM channel_deliveries WHERE id=$1',[scheduled.id])).rows[0]
+  assert.equal(d.dispatch_at.toISOString(),'2030-01-02T11:30:00.000Z')
+  const group={revision:1,channels:['parks-vk',channelId],at:'2020-01-01T10:00:00Z'}
+  await send('POST',gp+'/delivery-group',group,409)
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM channel_deliveries WHERE material_id=$1',[groupPost])).rows[0].n,1)
+  await send('POST',gp+'/deliveries/'+scheduled.id+'/cancel',{})
+  await send('PUT','/api/organizations/parks/delivery-policy',{rubric:'Природа',grace:20,action:'reschedule',delay:45})
+  const grouped=(await send('POST',gp+'/delivery-group',group)).json()
+  assert.equal(grouped.jobs.length,2)
+  assert.deepEqual((await send('POST',gp+'/delivery-group',group)).json().jobs,grouped.jobs)
+  await deliverText(db,'telegram',gc,()=>assert.fail('automatic reschedule must not send early'))
+  const postponed=(await pool.query("SELECT dispatch_at,expires_at,attempts FROM channel_deliveries WHERE material_id=$1 AND channel_id=$2 AND state='queued'",[groupPost,channelId])).rows[0]
+  assert.ok(postponed.dispatch_at>Date.now());assert.ok(postponed.expires_at>postponed.dispatch_at)
+  assert.equal(postponed.attempts.at(-1).state,'rescheduled')
+  await pool.query("UPDATE channel_deliveries SET dispatch_at=now()-interval '1 minute' WHERE material_id=$1 AND channel_id=$2 AND state='queued'",[groupPost,channelId])
+  await deliverText(db,'telegram',gc,async(_url,{body})=>{
+    assert.equal(JSON.parse(body).text,'Версия второго канала')
+    return Response.json({ok:true,result:{date,message_id:12,chat:{id:-100457}}})
+  })
+  const archiveId=(await pool.query("SELECT id FROM publication_archive WHERE external_id='12'")).rows[0].id
+  const asset=randomUUID()
+  await pool.query("INSERT INTO assets(id,org_id,name,bytes) VALUES($1,'parks','archive.jpg',42)",[asset])
+  await db.transaction(tx=>linkArchiveOriginals(tx,'parks-telegram',[{externalId:'12',assetIds:[asset]}]))
+  assert.equal((await pool.query('SELECT asset_id FROM archive_media_assets WHERE archive_id=$1',[archiveId])).rows[0].asset_id,asset)
   const op={id:randomUUID(),channel:'parks-telegram',revision:1,kind:'withdraw',note:'Проверить отзыв'}
   assert.equal((await send('POST',base+'/placement-operations',op)).json().state,'manual')
   await send('POST',base+'/placement-operations/'+op.id+'/confirm',{note:'Отзыв подтверждён в канале',done:true})
@@ -83,7 +140,7 @@ test('editor schedules a confirmed version, resolves a withdrawal and exports a 
   await send('PUT',template,{version:0,title:'Устаревший шаблон',sections:[]},409)
   const ds=new Date().toISOString().slice(0,10),path='/api/analytics/statistics?start=2020-01-01&end='+ds+'&organization=parks&template=ministry&templateVersion=1&view='
   const report=(await send('GET',path+'groups')).json()
-  assert.ok(report.plan.length);assert.equal(report.engagement.length,1)
+  assert.ok(report.plan.length);assert.ok(report.engagement.length>=1)
   assert.match((await send('GET',path+'summary-csv')).body,/Для министерства/)
   assert.equal((await send('GET','/api/organizations/parks/delivery-connections')).json().length>=3,true)
 })

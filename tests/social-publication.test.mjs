@@ -53,3 +53,32 @@ test('Telegram retries only an explicit rate refusal and routes album changes to
 test('topic counts deduplicate simultaneous placements of the same article',()=>{
   assert.deepEqual(topicReport([{id:'1',title:'Ручьи!'}, {id:'1',title:'Ручьи'}, {id:'2',title:'ручьи'}]).map(r=>r[1]),[1,'2 материалов'])
 })
+
+test('media without captions and sources without a public URL survive archive import',async()=>{
+  const data={type:'private_channel',id:543,messages:[{id:2,type:'message',date_unixtime:'1770000000',text:'',photo:'photos/photo_2.jpg'}]}
+  const [telegram]=telegramArchive(data,{platform:'telegram~abc',external_id:'-100543'})
+  assert.equal(telegram.text,'');assert.equal(telegram.attachments[0].path,'photos/photo_2.jpg')
+  const message={recipient:{chat_id:-7,chat_type:'channel'},body:{mid:'a',attachments:[{type:'video'}]},timestamp:1770000000000,stat:{views:0}}
+  const sameSecond=Array.from({length:100},(_,i)=>({...message,body:{...message.body,mid:'m'+i}}))
+  const max=await archivePage('max','-7','local',1770000000,reply({messages:sameSecond}))
+  assert.equal(max.items.length,100);assert.equal(max.items[0].url,null);assert.equal(max.items[0].statistics.views,0)
+  assert.equal(max.overlapLimit,true);assert.equal(max.next,1769999999)
+})
+test('telegram album edits retain each message ID and stop on partial failure',async()=>{
+  const files=[{kind:'photo',name:'p.jpg',blob:new Blob(['mock']),caption:'один'},{kind:'video',name:'v.mp4',blob:new Blob(['mock']),caption:'два'}]
+  const row={platform:'telegram',target:'-1001',receipt:'1',latest:'old',ids:['1','2']}
+  const seen=[]
+  const result=await replacePlacementMedia(row,files,'local',async(url,{body})=>{
+    seen.push(body.get('message_id'))
+    assert.ok(url.endsWith('/editMessageMedia'))
+    const m=JSON.parse(body.get('media'))
+    return Response.json({ok:true,result:{chat:{id:-1001},message_id:Number(body.get('message_id')),media_group_id:'album',[m.type]:{},caption:m.caption}})
+  },async()=>true)
+  assert.equal(result.state,'confirmed');assert.deepEqual(seen,['1','2'])
+  let count=0
+  const partial=await replacePlacementMedia(row,files,'local',async()=>{
+    if(count++)throw Error('dropped')
+    return Response.json({ok:true,result:{chat:{id:-1001},message_id:1,media_group_id:'album',photo:[{}],caption:'один'}})
+  },async()=>true)
+  assert.equal(partial.state,'unknown');assert.equal(partial.confirmed,1)
+})

@@ -13,10 +13,10 @@ export function registerArchiveReuse(app,db,user,fail){
         WHERE a.id=${source} AND c.org_id=${req.params.id} FOR SHARE OF member,a`)).rows[0]
       if(!row)fail(404,'Публикация недоступна')
       if(!['editor','admin','approver'].includes(row.role))fail(403,'Недостаточно прав для создания материала')
-      const url=new URL(row.source_url)
-      if(url.username||url.password)fail(422,'В ссылке архивной публикации указаны данные доступа')
+      const url=row.source_url?new URL(row.source_url):null
+      if(url?.username||url?.password)fail(422,'В ссылке архивной публикации указаны данные доступа')
       const content={organization:row.org_id,title,body:row.original_text,date,time:'',status:'draft',placed:[],
-        platforms:[row.platform],tag:'',sources:[{id:randomUUID(),url:row.source_url,date:row.cited,excerpt:row.original_text.slice(0,4000)}]}
+        platforms:[row.platform],tag:'',sources:row.source_url?[{id:randomUUID(),url:row.source_url,date:row.cited,excerpt:row.original_text.slice(0,4000)}]:[]}
       const saved=await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,planned_on,content,archive_source_id,archive_plan_date)
         VALUES(${randomUUID()},${row.org_id},${title},${row.original_text},${date}::date,${JSON.stringify(content)}::jsonb,${source},${date}::date)
         ON CONFLICT(archive_source_id,archive_plan_date) DO NOTHING RETURNING id`)

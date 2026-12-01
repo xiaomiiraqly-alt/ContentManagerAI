@@ -1,27 +1,17 @@
 import {uploadVkMedia,vkCall} from './vk-delivery.mjs'
 import {uploadMaxMedia,maxMessage,readMaxResponse} from './max-delivery.mjs'
-import {telegramMessage} from './telegram-delivery.mjs'
+import {editTelegramAlbum} from './telegram-album-edit.mjs'
+import {channelEdition} from './channel-edition.mjs'
 import {plainText} from '../src/editor-data.js'
 import {mediaDigest,maxMediaKey} from './delivery-receipt.mjs'
 import {originalPlacementText} from './telegram-edits.mjs'
 
 export async function replacePlacementMedia(row,files,token,request,gate){
   const options={redirect:'error',signal:AbortSignal.timeout(60000)}
-  const text=row.latest??originalPlacementText(row.snapshot,row.platform)
+  const text=row.latest??originalPlacementText(channelEdition(row.snapshot,row.channel_key,row.platform),row.platform)
   let attempted=false
   try{
-    if(row.platform==='telegram'){
-      if(files.length!==1 || row.ids?.length>1)return {state:'manual'}
-      const file=files[0],form=new FormData(),caption=telegramMessage(text)
-      if(Array.from(caption.text).length>1024)return {state:'manual'}
-      form.set('chat_id',row.target);form.set('message_id',row.receipt);form.set('replacement',file.blob,file.name)
-      form.set('media',JSON.stringify({type:file.kind,media:'attach://replacement',caption:caption.text,...(caption.entities?{caption_entities:caption.entities}:{})}))
-      if(!await gate())return {state:'rejected'}
-      attempted=true
-      const r=await request('https://api.telegram.org/bot'+token+'/editMessageMedia',{...options,method:'POST',body:form}),b=await r.json()
-      const m=b.result
-      return {state:r.ok && b.ok && String(m?.chat?.id)===row.target && String(m.message_id)===row.receipt && m[file.kind] && (m.caption??'')===caption.text?'confirmed':b.ok===false && b.error_code===r.status && r.status<500?'rejected':'unknown'}
-    }
+    if(row.platform==='telegram')return editTelegramAlbum({...row,latest:text},files,token,request,gate)
     if(row.platform==='vk'){
       const [owner,id]=row.receipt.split('_'),refs=[],call=(m,p)=>vkCall(request,token,m,p)
       for(const file of files)refs.push(await uploadVkMedia(file,owner.slice(1),call,request))
@@ -47,6 +37,9 @@ export async function replacePlacementMedia(row,files,token,request,gate){
     const media=(p.body?.attachments??[]).map(maxMediaKey)
     if(!checked.ok || p.recipient?.chat_id!==row.target || p.body?.mid!==row.receipt || p.body.text!==plainText(text) ||
        media.length!==attachments.length || !media.every((a,i)=>a && a[0]===attachments[i].type))return {state:'unknown'}
+    // A type match alone cannot establish that the platform assigned the uploaded object.
+    if(!p.body.attachments.every((a,i)=>a.payload?.token && a.payload.token===attachments[i].payload.token))
+      return {state:'unknown',note:'Макс подтвердил правку, но не вернул сопоставимые идентификаторы всех новых вложений. Сверьте оригиналы вручную.'}
     return {state:'confirmed',digest:mediaDigest(media)}
   }catch{return {state:attempted?'unknown':'rejected'}}
 }

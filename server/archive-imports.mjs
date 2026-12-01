@@ -1,26 +1,30 @@
+import {linkArchiveOriginals,registerArchiveOriginals} from './archive-originals.mjs'
 import {registerSocialArchive} from './social-archive.mjs'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {z} from 'zod'
 
-export const archiveEntry=z.object({externalId:z.string().trim().min(1).max(250),url:z.url({protocol:/^https?$/}).max(2048),
-  rubric:z.string().trim().max(120).optional(),hashtags:z.array(z.string().trim().min(1).max(150)).max(100).optional(),
+export const archiveEntry=z.object({externalId:z.string().trim().min(1).max(250),url:z.url({protocol:/^https?$/}).max(2048).nullish(),
+  attachments:z.array(z.object({kind:z.string().max(80),name:z.string().max(300).optional(),path:z.string().max(1000).optional()})).max(100).optional(),
+  assetIds:z.array(z.uuid()).max(100).optional(),rubric:z.string().trim().max(120).optional(),hashtags:z.array(z.string().trim().min(1).max(150)).max(100).optional(),
   media:z.array(z.url({protocol:/^https?$/}).max(2048)).max(50).optional(),statistics:z.record(z.string().max(80),z.number().nonnegative().finite()).optional(),
-  text:z.string().min(1).max(50000),publishedAt:z.iso.datetime({offset:true})})
+  text:z.string().max(50000),publishedAt:z.iso.datetime({offset:true})})
 export const archiveBatch=z.object({channel:z.string(),items:z.array(archiveEntry).min(1).max(10000)})
 const publicFields=sql`id,channel_id,file_name,total,processed,added,processed-added AS duplicates,state,error,created_at,updated_at`
 
 export async function insertArchiveItems(tx,actor,channel,items){
   const result=await tx.execute(sql`INSERT INTO publication_archive(id,channel_id,external_id,source_url,original_text,published_at,imported_by,metadata)
     SELECT gen_random_uuid(),${channel},entry->>'externalId',entry->>'url',entry->>'text',(entry->>'publishedAt')::timestamptz,${actor},
-      jsonb_strip_nulls(jsonb_build_object('rubric',entry->'rubric','hashtags',entry->'hashtags','media',entry->'media','statistics',entry->'statistics'))
+      jsonb_strip_nulls(jsonb_build_object('rubric',entry->'rubric','hashtags',entry->'hashtags','media',entry->'media','statistics',entry->'statistics','attachments',entry->'attachments'))
     FROM jsonb_array_elements(${JSON.stringify(items)}::jsonb) WITH ORDINALITY AS batch(entry,position)
     ORDER BY entry->>'externalId',position ON CONFLICT(channel_id,external_id) DO NOTHING`)
+  await linkArchiveOriginals(tx,channel,items)
   return {added:result.rowCount,duplicates:items.length-result.rowCount}
 }
 
 export function registerArchiveImports(app,db,user,requireMaterialEditor,fail){
+  registerArchiveOriginals(app,db,user,requireMaterialEditor,fail)
   registerSocialArchive(app,db,user,requireMaterialEditor,fail)
   const path='/api/organizations/:id/archive/import-jobs'
   app.post(path,{bodyLimit:32*1024*1024},async(req,res)=>{

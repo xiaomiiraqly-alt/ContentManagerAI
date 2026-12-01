@@ -33,12 +33,29 @@ function safeLink(value) {
 }
 
 export function SearchResults({organization, value, onSelect, selectionBlocked}) {
+  const [pages,setPages]=useState(null),[checking,setChecking]=useState(false),[notice,setNotice]=useState('')
+  async function comparePages(){
+    setChecking(true);setNotice('');const found=[],failed=[]
+    try{
+      for(const row of (value.results||[]).slice(0,10)){
+        if(!safeLink(row.url)?.startsWith('https://'))continue
+        try{
+          const source=await api('/organizations/'+encodeURIComponent(organization)+'/source-pages','POST',{url:row.url,allowExternal:true})
+          found.push({...row,excerpt:source.text,snapshotId:source.id})
+        }catch(e){failed.push(row.title+' — '+e.message)}
+      }
+      setPages({original:value,rows:found});setNotice('Сохранено первоисточников: '+found.length+(failed.length?'. Недоступны: '+failed.join(', '):''))
+    }finally{setChecking(false)}
+  }
+  const compared=pages?.original===value?pages.rows:value.results||[],conflicts=compareSources(compared)
   return <section aria-label="Результаты поиска источников">
     {value.provider && <p>Поставщик · {value.provider}</p>}
     {!value.results?.length && <p>Источников по этой фразе не найдено.</p>}
-    {compareSources(value.results||[]).map((hit,i)=><details key={i}><summary>Возможное расхождение · {hit.reason}</summary>
-      <blockquote>{hit.left}</blockquote><a href={value.results[hit.first].url} target="_blank" rel="noreferrer">Первый источник</a>
-      <blockquote>{hit.right}</blockquote><a href={value.results[hit.second].url} target="_blank" rel="noreferrer">Второй источник</a></details>)}
+    {value.results?.length>1 && <button type="button" className="secondary" disabled={checking} onClick={comparePages}>Открыть сайты всех результатов и сверить первоисточники</button>}
+    {notice && <p role="status">{notice}</p>}{pages?.original===value && !conflicts.length && <small>В сравниваемых фрагментах числовых расхождений и противоположных формулировок не найдено.</small>}
+    {conflicts.map((hit,i)=><details key={i}><summary>Возможное расхождение · {hit.reason}</summary>
+      <blockquote>{hit.left}</blockquote><a href={safeLink(compared[hit.first].url)} target="_blank" rel="noreferrer">Первый источник</a>
+      <blockquote>{hit.right}</blockquote><a href={safeLink(compared[hit.second].url)} target="_blank" rel="noreferrer">Второй источник</a></details>)}
     <ul>{value.results?.map((row, index) => {
       const href = safeLink(row.url)
       return <li key={String(row.url)+index} className="my-2">

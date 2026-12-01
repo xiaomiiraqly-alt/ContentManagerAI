@@ -1,3 +1,4 @@
+import {perceptualHashes,similarHash,mediaIds} from './perceptual-repeats.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
@@ -29,11 +30,11 @@ export function compareEditorial(candidate,entry){
 }
 
 async function vectorScores(db,org,actor,query,rows) {
-  const relevant=rows.filter(row=>row.org===org)
+  const relevant=rows
   if(!relevant.length)return {}
   const key={org,actor,operation:'embeddings'}
   const {routes}=await listFreeAiRoutes(db,key)
-  for(const route of routes.filter(row=>row.local)){
+  for(const route of routes.filter(row=>row.local && (rows.every(r=>r.org===org)||['127.0.0.1','[::1]'].includes(new URL(row.baseUrl).hostname)))){
     const held=await reserveFreeAiRoute(db,{...key,id:route.id,revision:route.revision,model:route.model,tokens:4800*(relevant.length+1)})
     if(!held.ok)continue
     // Compare representations prepared by the same model with the same passage prefix.
@@ -47,7 +48,7 @@ async function vectorScores(db,org,actor,query,rows) {
   return {notice:'Векторная модель недоступна или её квота исчерпана. Показаны совпадения слов, фактов и вложений.'}
 }
 
-export function registerEditorialRepeats(app,db,user,fail){
+export function registerEditorialRepeats(app,db,user,fail,root){
   app.post('/api/organizations/:id/editorial-repeats',async req=>{
     const actor=await user(req),org=req.params.id,input=schema.parse(req.body)
     const result=await db.transaction(async tx=>{
@@ -70,9 +71,13 @@ export function registerEditorialRepeats(app,db,user,fail){
       return matches.rows
     })
     const {scores,notice}=input.semantic ? await vectorScores(db,org,actor.id,input.title+' '+input.body,result) : {}
+    const hashes=input.files.length?await perceptualHashes(db,root,[...input.files,...result.flatMap(r=>mediaIds(r.content))],actor.id):new Map()
+    const own=input.files.map(id=>hashes.get(id)).filter(Boolean)
     const matches=[]
     for(const entry of result){
       const reasons=compareEditorial(input,entry)
+      const related=mediaIds(entry.content).map(id=>hashes.get(id)).filter(Boolean)
+      if(own.some(a=>related.some(b=>similarHash(a,b))))reasons.push('Похожее изображение по визуальному отпечатку')
       const score=scores?.get(entry.id)
       if(score>=0.88)reasons.push('Близкий смысл по локальной модели')
       if(reasons.length)matches.push({id:entry.id,organization:entry.org,title:entry.title,date:entry.stamp,reasons,score,excerpt:entry.body.slice(0,300),

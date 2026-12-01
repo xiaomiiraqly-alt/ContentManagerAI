@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {api} from './Access'
 
 export function EditorialRepeats({draft,onExceptions}){
-  const [days,setDays]=useState(90),[semantic,setSemantic]=useState(false),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [days,setDays]=useState(90),[semantic,setSemantic]=useState(true),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const [reason,setReason]=useState('Сезонное обновление')
   async function check(offset=0){
     setBusy(true);setError('')
@@ -16,7 +16,7 @@ export function EditorialRepeats({draft,onExceptions}){
   }
   const exceptions=draft.repeatExceptions??{}
   return <details className="wide"><summary>Проверить повторы публикаций</summary>
-    <p>Проверяются доступные организации. Смысловой поиск выполняется по материалам этой организации; файлы сравниваются по связанному оригиналу.</p>
+    <p>Проверяются доступные организации. Между учреждениями смысл сопоставляется общей серверной моделью. Изображения сверяются по оригиналу и визуальному отпечатку.</p>
     <label>Период<select value={days} onChange={e=>{setDays(Number(e.target.value));setResult(null)}}>{[30,90,180,365].map(n=><option key={n} value={n}>{n} дней</option>)}</select></label>
     <label><input type="checkbox" checked={semantic} onChange={e=>{setSemantic(e.target.checked);setResult(null)}}/>Дополнить локальным смысловым поиском</label>
     <button className="secondary" type="button" disabled={busy||!draft.title.trim()} onClick={()=>check()}>Проверить историю</button>

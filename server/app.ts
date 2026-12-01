@@ -9,6 +9,7 @@ import {registerAccounts} from './account-management.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
 import {registerEditorialRepeats} from './editorial-repeats.mjs'
+import {checkRubricFrequency} from './rubric-frequency.mjs'
 import {independentReleaseReview} from './material-release-review.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
@@ -376,7 +377,7 @@ registerPhotoCredits(app,db,user,fail,{root:vault})
 registerPhotoVariants(app,db,user,fail,{root:vault})
 registerGlobalSearch(app,db,user,fail)
 registerKnowledgeDocuments(app,db,user,{root:vault})
-registerEditorialRepeats(app,db,user,fail)
+registerEditorialRepeats(app,db,user,fail,vault)
 registerAssetUploads(app,db,user,requireMaterialEditor,fail,vault)
 registerTransferRules(app,db,user,fail)
 registerInteragencyTransfers(app,db,user,fail)
@@ -1010,6 +1011,7 @@ app.put('/api/posts/:id',async req=>{
      AND revision=${(p.revision??0)+1} AND content=${content}::jsonb FOR SHARE`)).rows[0]
  const previousSave=await replaySave()
  if(previousSave)return {revision:previousSave.revision}
+ if(p.status==='review')await checkRubricFrequency(tx,p.organization,id,p,fail)
  if(typeof p.tag==='string' && p.tag){
    const rubric=(await tx.execute(sql`SELECT state FROM editorial_rubrics WHERE org_id=${p.organization} AND name=${p.tag} FOR SHARE`)).rows[0]
    if(rubric && rubric.state!=='active'){
@@ -1339,6 +1341,7 @@ app.post('/api/posts/:id/workflow', async req => {
       await tx.execute(sql`UPDATE materials SET revision=revision+1,content=${JSON.stringify(post)}::jsonb WHERE id=${id}`)
       return {status:post.status,revision:action.revision+1,placed:[]}
     } else if (action.kind === 'approve' || action.kind === 'mark_ready') {
+      const rubricFrequency=await checkRubricFrequency(tx,record.org_id,id,record.content,fail)
       checkPreparation(record.content,fail)
       await checkRubricRelease(tx,record.org_id,record.content,action.kind,fail)
       const transfer=(await tx.execute(sql`SELECT platforms FROM interagency_release_windows WHERE target_material_id=${id}`)).rows[0]
@@ -1371,7 +1374,7 @@ app.post('/api/posts/:id/workflow', async req => {
             fail(409,'Укажите «ИИ-иллюстрация» в подписи или тексте версии '+platform+'.')
         }
       }
-      const approvalSnapshot={...post,releaseReview,approvedFiles:Object.fromEntries(media.map(file=>[file.id,{name:file.name,origin:file.origin,sha256:file.sha256,...(file.rights?{rights:file.rights}:{})}]))}
+      const approvalSnapshot={...post,releaseReview,rubricFrequency,approvedFiles:Object.fromEntries(media.map(file=>[file.id,{name:file.name,origin:file.origin,sha256:file.sha256,...(file.rights?{rights:file.rights}:{})}]))}
       await tx.execute(sql`INSERT INTO material_approvals(material_id,revision,snapshot,approved_by)
         VALUES(${id},${action.revision},${JSON.stringify(approvalSnapshot)}::jsonb,${actor.id})`)
       await tx.execute(sql`UPDATE revision_tasks SET closed=true,revision=revision+1 WHERE material_id=${id} AND NOT closed`)

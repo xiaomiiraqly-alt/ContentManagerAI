@@ -403,6 +403,11 @@ for(const action of ['search','image-search']){
     const {query,allowExternal,site}=z.strictObject({query:z.string().trim().min(1).max(500),allowExternal:z.boolean(),site:z.string().trim().min(1).max(253).optional()}).parse(req.body)
     const actor=await user(req)
     const input={organization:z.string().parse(req.params.id),action,query,allowExternal,...(site?{site}:{})}
+    if(req.headers.prefer==='respond-async'){
+      await requireMaterialEditor(db,actor,input.organization)
+      if(!allowExternal)fail(403,'Подтвердите передачу поисковой фразы')
+      return res.code(202).send(await enqueueEditorAi(db,actor,input,new Date()))
+    }
     const result=await runSourceSearch(db,actor,input)
     if(result.defer)return res.code(202).send(await enqueueEditorAi(db,actor,input,result.retryAt))
     return res.code(result.status).send(result.data ?? {error:result.error})
@@ -436,6 +441,8 @@ app.post('/api/editor-ai',{bodyLimit:300000},async(req,res)=>{
     input.evidence=[]
     input.channels=['telegram']
   }
+  if(req.headers.prefer==='respond-async' || req.body.background===true)
+    return res.code(202).send(await enqueueEditorAi(db,actor,input,new Date()))
   let result
   try{result=await runEditorialAi(db,actor,input)}
   catch(error){if(error.statusCode!==429)throw error;result={status:429}}

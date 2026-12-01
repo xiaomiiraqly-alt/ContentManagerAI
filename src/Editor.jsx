@@ -634,16 +634,27 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     tell('')
     try {
       const response = await fetch('/api/editor-ai', {
-        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1' },
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1',Prefer:'respond-async' },
         body: JSON.stringify({ organization:draft.organization, action, sourceCapacity:Math.min(8,30-(draft.sources?.length??0)), ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
       })
-      const result = await response.json()
+      let result = await response.json()
       if (!response.ok) throw new Error(result.error)
       if(controller.signal.aborted)return
       if(response.status===202 && result.deferred && result.id) {
         setQueuedAi({organization:draft.organization,id:result.id})
-        tell('Запрос отложен. Ответ появится в очереди.')
-        return
+        tell('Запрос поставлен в очередь. Можно оставить редактор открытым для применения ответа.')
+        const id=result.id
+        const url='/api/organizations/'+encodeURIComponent(draft.organization)+'/deferred-ai/'+id
+        for(let attempt=0;attempt<48;attempt++){
+          await new Promise(resolve=>setTimeout(resolve,2500))
+          if(controller.signal.aborted || latestDraft.current!==draft)return
+          const poll=await fetch(url,{signal:controller.signal,credentials:'same-origin'})
+          if(!poll.ok)throw Error('Не удалось получить состояние фонового задания')
+          const job=await poll.json()
+          if(job.state==='done'){result=job.result;break}
+          if(['failed','cancelled','paused'].includes(job.state)){tell('Проверьте состояние запроса в очереди.');return}
+        }
+        if(result.deferred){tell('Запрос продолжает выполняться. Ответ будет в очереди.');return}
       }
       if(latestDraft.current!==draft) {
         tell('Материал изменился во время запроса. Для текущей версии запросите ответ ещё раз.')

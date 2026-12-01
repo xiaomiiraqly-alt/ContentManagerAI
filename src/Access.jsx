@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react'
 export async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, {
     method, credentials: 'same-origin',
-    headers: { 'x-editor-request': '1', ...(data ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'x-editor-request': '1', ...(/\/(source-search|image-search)$/.test(path)?{Prefer:'respond-async'}:{}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
     body: data ? JSON.stringify(data) : undefined,
   })
   const result = await response.json().catch(() => ({}))

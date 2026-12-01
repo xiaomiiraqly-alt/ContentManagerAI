@@ -66,7 +66,14 @@ test('монтаж с заставкой, размерами и встроенн
   assert.match(clipCaptions(vtt(cues),1,2).toString(),/00:00:00.000 --> 00:00:00.500/)
   const recipe={kind:'clip',start:0,end:2,options:{aspect:'vertical',intro:'Анонс',title:'Природа',segments:[{start:0,end:1},{start:2,end:3}],cues}}
   assert.equal((await post(base,recipe,other)).statusCode,403)
+  const palette={palette:'#184a29',paletteText:'#faf0dc',videoIntro:'Regional park'}
+  await pool.query("INSERT INTO editorial_settings(org_id,kind,scope,revision,value,changed_by) VALUES('parks','profile','',1,$1,$2)",[JSON.stringify(palette),actor])
   const job=await post(base,recipe)
+  assert.equal(job.statusCode,202,job.body)
+  const {options:brandOptions}=(await pool.query('SELECT options FROM video_exports WHERE id=$1',[job.json().id])).rows[0]
+  assert.equal(brandOptions.background,palette.palette)
+  assert.equal(brandOptions.textColor,palette.paletteText)
+
   assert.equal(job.statusCode,202,job.body);assert.equal((await post(base,recipe)).json().id,job.json().id)
   await pool.query("UPDATE memberships SET role='viewer' WHERE user_id=$1",[actor])
   assert.ok(await processNextVideo(pool,dir))

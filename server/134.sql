@@ -27,3 +27,4 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER check_assigned_approval_path BEFORE UPDATE ON materials FOR EACH ROW EXECUTE FUNCTION enforce_assigned_approval_path();
+ALTER TABLE ecology_dates ADD COLUMN revision integer NOT NULL DEFAULT 1;

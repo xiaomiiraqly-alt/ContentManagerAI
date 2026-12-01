@@ -1,18 +1,15 @@
 import {useEffect,useState} from 'react'
-import {EcologyIssues,ecologyPatterns} from './EcologyIssues'
+import {ecologyPatterns,observances} from './ecology-catalog'
+import {EcologyIssues} from './EcologyIssues'
 import {api} from './Access'
 
-const observances=[
-  ['Всемирный день дикой природы','03-03','2013-12-20','https://www.un.org/en/observances/world-wildlife-day','3 March, World Wildlife Day'],
-  ['Международный день биологического разнообразия','05-22','2000-12-20','https://www.un.org/en/observances/biological-diversity-day','22 May, International Day for Biological Diversity'],
-  ['Всемирный день окружающей среды','06-05','1972-12-15','https://www.un.org/en/observances/environment-day','5 June, World Environment Day']
-]
 export default function EcologyCalendar({organizations,scope,today,onOpen}) {
   const [dates,setDates]=useState([])
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [form,setForm]=useState(false)
   const [all,setAll]=useState(false),[seed,setSeed]=useState('')
+  const pattern=ecologyPatterns.find(o=>o[0]===seed)
   const preset=observances.find(o=>o[0]===seed)
   useEffect(()=>{
     let active=true
@@ -50,10 +47,10 @@ export default function EcologyCalendar({organizations,scope,today,onOpen}) {
         <button type="button" className="secondary" onClick={()=>setForm(!form)}>{form?'Закрыть форму':'Добавить экологическую дату'}</button>
         <button type="button" className="secondary" aria-pressed={all} onClick={()=>setAll(!all)}>{all?'Показать предложения':'Все даты'}</button>
       </div>
-      {form && <label>Международная дата из справочника<select value={seed} onChange={e=>setSeed(e.target.value)}><option value="">Ввести своё событие</option>
+      {form && <label>Подтверждённая дата из справочника<select value={seed} onChange={e=>setSeed(e.target.value)}><option value="">Ввести своё событие</option>
         {observances.map(([name])=><option key={name}>{name}</option>)}</select></label>}
-      {form && <label>Шаблон регионального наблюдения<select onChange={e=>setSeed(e.target.value)} value={ecologyPatterns.includes(seed)?seed:''}>
-        <option value="">Выбрать</option>{ecologyPatterns.map(v=><option key={v}>{v}</option>)}</select></label>}
+      {form && <label>Шаблон события с датой по региональному источнику<select onChange={e=>setSeed(e.target.value)} value={pattern?seed:''}>
+        <option value="">Выбрать</option>{ecologyPatterns.map(([name])=><option key={name}>{name}</option>)}</select></label>}
       {form && <form key={seed} className="fields" onSubmit={save}>
         <label>Учреждение события<select key={scope} name="org" defaultValue={scope==='all'?organizations[0]?.id:scope}>
           {organizations.filter(o=>scope==='all' || scope===o.id).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
@@ -65,9 +62,9 @@ export default function EcologyCalendar({organizations,scope,today,onOpen}) {
         <label>Дата источника<input name="sourceDate" type="date" defaultValue={preset?.[2]} required/></label>
         <label className="wide">Выдержка из источника<textarea name="excerpt" defaultValue={preset?.[4]} required maxLength={4000}/></label>
         <label>Окончание периода<input name="end" type="date"/></label>
-        <label>Региональная применимость<input name="region" maxLength={180} defaultValue={preset?'Все регионы':''}/></label>
-        <label>Вид события<input name="kind" required maxLength={120} defaultValue={preset?'Международная дата':seed||'Событие организации'}/></label>
-        <label>Рекомендуемая рубрика<input name="rubric" required maxLength={120} defaultValue="Экологический календарь"/></label>
+        <label>Региональная применимость<input name="region" maxLength={180} defaultValue={preset?.[6]||''}/></label>
+        <label>Вид события<input name="kind" required maxLength={120} defaultValue={preset?.[5]||pattern?.[1]||'Событие организации'}/></label>
+        <label>Рекомендуемая рубрика<input name="rubric" required maxLength={120} defaultValue={preset?.[7]||pattern?.[2]||'Экологический календарь'}/></label>
         <EcologyIssues mode="form"/>
         <label><input type="checkbox" name="automatic"/> Создать черновик автоматически в период подготовки</label>
         <button className="secondary" disabled={busy}>Сохранить дату</button>

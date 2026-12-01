@@ -23,6 +23,18 @@ export async function ecologyIssues(tx,event){
 }
 export function registerEcologySeries(app,db,user,access,fail){
  const path='/api/organizations/:org/ecology/:id/series'
+ app.get(path+'/settings',async req=>{
+  const actor=await user(req),org=req.params.org,id=z.uuid().parse(req.params.id)
+  return db.transaction(async tx=>{await access(tx,actor,org);const row=(await tx.execute(sql`SELECT revision,(automation_owner IS NOT NULL) AS automatic FROM ecology_dates WHERE id=${id} AND org_id=${org}`)).rows[0]
+   if(!row)fail(404,'Событие недоступно.');return row})
+ })
+ app.put(path+'/automatic',async req=>{
+  const actor=await user(req),org=req.params.org,id=z.uuid().parse(req.params.id),v=z.object({enabled:z.boolean(),revision:z.int().positive()}).parse(req.body)
+  return db.transaction(async tx=>{await access(tx,actor,org,true)
+   if(!(await tx.execute(sql`SELECT 1 FROM memberships WHERE org_id=${org} AND role='admin' AND user_id=${actor.id} FOR SHARE`)).rowCount)fail(403,'Автоподготовку настраивает владелец.')
+   const result=await tx.execute(sql`UPDATE ecology_dates SET revision=revision+1,automation_owner=${v.enabled?actor.id:null} WHERE id=${id} AND org_id=${org} AND revision=${v.revision} RETURNING revision`)
+   if(!result.rowCount)fail(409,'Событие изменилось. Обновите список.');return result.rows[0]})
+ })
  app.get(path,async req=>{
   const org=req.params.org,id=z.uuid().parse(req.params.id),actor=await user(req)
   return db.transaction(async tx=>{await access(tx,actor,org)

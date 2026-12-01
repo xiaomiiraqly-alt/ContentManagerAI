@@ -1,3 +1,4 @@
+import {activeDocument} from './knowledge-policy.mjs'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
@@ -11,7 +12,7 @@ function fragments(org){
     JOIN knowledge_versions v ON v.document_id=d.id AND v.revision=d.revision
     JOIN assets a ON a.id=v.asset_id AND a.org_id=d.org_id AND a.state='clean' AND a.sha256=v.source_hash
     JOIN knowledge_chunks c ON c.document_id=d.id AND c.revision=d.revision AND c.page BETWEEN 1 AND v.page_count
-    WHERE d.org_id=${org}`
+    WHERE ${activeDocument(org)}`
 }
 
 function matchingCache(ctx,route,purpose){

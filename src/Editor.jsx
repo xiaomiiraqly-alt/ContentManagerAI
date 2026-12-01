@@ -292,7 +292,7 @@ function MaterialFacts({facts,sources,onChange}) {
   </details>
 }
 
-function MaterialSources({organization,items,note,onItems,onNote}) {
+function MaterialSources({organization,items,note,onItems,onNote,topic}) {
   const empty={url:'',date:'',excerpt:''}
   const [entry,setEntry]=useState(empty)
   const [error,setError]=useState('')
@@ -327,7 +327,7 @@ function MaterialSources({organization,items,note,onItems,onNote}) {
       <button type="button" className="secondary" onClick={()=>onItems(items.filter(row=>row.id!==item.id))}>Убрать источник</button>
     </div>)}
     {items.length<30 && <div className="grid gap-2">
-      <KnowledgeSourcePicker organization={organization} items={items} onAttach={source=>onItems([...items,source])}/>
+      <KnowledgeSourcePicker organization={organization} topic={topic} items={items} onAttach={source=>onItems([...items,source])}/>
       <SourceSearch organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
         onSelect={row=>{
           setEntry({...(row.snapshotId?{snapshotId:row.snapshotId}:{}),url:row.url,date:/^\d{4}-\d{2}-\d{2}$/.test(row.date)?row.date:'',excerpt:(row.excerpt || '').slice(0,4000)})
@@ -868,7 +868,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 'Ожидается подтверждение исходной публикации. Интервал после неё — '+post.transferSchedule.intervalMinutes+' мин.'}</p>
             </section>}
             {post.archiveOrigin && <p className="wide">Архивная публикация от {post.archiveOrigin.date} · <a href={post.archiveOrigin.url} target="_blank" rel="noreferrer">Открыть оригинал</a></p>}
-            <MaterialSources key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
+            <MaterialSources topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>

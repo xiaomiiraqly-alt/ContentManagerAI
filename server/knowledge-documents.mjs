@@ -5,6 +5,8 @@ import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {extractKnowledgePages} from './knowledge-extract.mjs'
 import {enqueueKnowledgeIndex} from './knowledge-index-worker.mjs'
+import {activeDocument,sharedDocument,registerKnowledgePolicy} from './knowledge-policy.mjs'
+import {verifiedStream} from './file-digest.mjs'
 import {semanticSearch} from './knowledge-semantic.mjs'
 
 const formatOf=name=>extname(name).slice(1).toLowerCase()
@@ -63,7 +65,7 @@ async function searchText(db,actor,org,q){
         ts_rank_cd(c.search_terms,websearch_to_tsquery('russian',${q})) AS weight,
         strpos(lower(c.body),lower(${q})) AS pos,c.body
       ${currentIndex} JOIN knowledge_chunks c ON c.document_id=d.id AND c.revision=d.revision
-      WHERE d.org_id=${org} AND (c.search_terms @@ websearch_to_tsquery('russian',${q}) OR strpos(lower(c.body),lower(${q}))>0)
+      WHERE ${activeDocument(org)} AND (c.search_terms @@ websearch_to_tsquery('russian',${q}) OR strpos(lower(c.body),lower(${q}))>0)
     ), pages AS (
       SELECT DISTINCT ON ("documentId",page) * FROM matches
       ORDER BY "documentId",page,(pos>0) DESC,weight DESC,part
@@ -132,13 +134,14 @@ function html(value){
 }
 
 export function registerKnowledgeDocuments(app,db,user,{root,extract=extractKnowledgePages,semantic=semanticSearch}){
+  registerKnowledgePolicy(app,db,user,member)
   const base='/api/organizations/:id/knowledge-documents'
   app.get(base,async req=>{
     const actor=await user(req),org=req.params.id
     return db.transaction(async tx=>{
       await member(tx,actor.id,org)
-      const documents=(await tx.execute(sql`SELECT d.id,d.title,d.revision,v.page_count AS pages,a.id AS "assetId",lower(substring(a.name FROM '[.]([^.]+)$')) AS format ${currentIndex}
-        WHERE d.org_id=${org} ORDER BY d.title,d.id`)).rows
+      const documents=(await tx.execute(sql`SELECT d.id,d.title,d.revision,d.org_id AS owner,d.source_note AS note,d.shared_with AS "sharedWith",d.policy_revision AS "policyRevision",d.valid_until::text AS "validUntil",d.document_state AS state,v.page_count AS pages,a.id AS "assetId",lower(substring(a.name FROM '[.]([^.]+)$')) AS format ${currentIndex}
+        WHERE d.org_id=${org} OR ${activeDocument(org)} ORDER BY d.title,d.id`)).rows
       const assets=(await tx.execute(sql`SELECT id,name FROM assets WHERE org_id=${org} AND state='clean' AND sha256 IS NOT NULL
         AND lower(name) ~ '[.](pdf|docx|xlsx|txt|html?)$' ORDER BY name,id`)).rows
       return {documents,assets}
@@ -154,12 +157,17 @@ export function registerKnowledgeDocuments(app,db,user,{root,extract=extractKnow
     const rev=z.coerce.number().int().positive().parse(req.params.rev),page=z.coerce.number().int().positive().parse(req.params.page)
     const row=await db.transaction(async tx=>{
       await member(tx,actor.id,org)
-      return (await tx.execute(sql`SELECT a.id,v.source_hash FROM knowledge_documents d
+      return (await tx.execute(sql`SELECT a.id,a.name,d.org_id,v.source_hash FROM knowledge_documents d
         JOIN knowledge_versions v ON v.document_id=d.id
         JOIN assets a ON a.id=v.asset_id AND a.org_id=d.org_id AND a.sha256=v.source_hash AND a.state='clean'
-        WHERE d.id=${doc} AND d.org_id=${org} AND v.revision=${rev} AND v.page_count>=${page}`)).rows[0]
+        WHERE d.id=${doc} AND ${sharedDocument(org)} AND v.revision=${rev} AND v.page_count>=${page}`)).rows[0]
     })
     if(!row)fail(404,'Оригинал этой редакции недоступен.')
+    if(row.org_id!==org){
+      const stream=await verifiedStream(join(root,row.id),row.source_hash)
+      return res.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff')
+        .header('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(row.name).replaceAll("'",'%27')).type('application/octet-stream').send(stream)
+    }
     return res.header('Cache-Control','private, no-store').redirect('/api/assets/'+row.id+'/download?sha256='+row.source_hash)
   })
   app.get(base+'/:doc/revisions/:rev/pages/:page',async(req,res)=>{
@@ -167,15 +175,15 @@ export function registerKnowledgeDocuments(app,db,user,{root,extract=extractKnow
     const rev=z.coerce.number().int().positive().parse(req.params.rev),page=z.coerce.number().int().positive().parse(req.params.page)
     const row=await db.transaction(async tx=>{
       await member(tx,actor.id,org)
-      return (await tx.execute(sql`SELECT d.title,a.id AS asset,
+      return (await tx.execute(sql`SELECT d.title,d.org_id,a.id AS asset,
         (SELECT string_agg(c.body,E'\n\n' ORDER BY c.part) FROM knowledge_chunks c
          WHERE c.document_id=d.id AND c.revision=d.revision AND c.page=${page}) AS body
-        ${currentIndex} WHERE d.id=${doc} AND d.org_id=${org} AND d.revision=${rev} AND v.page_count>=${page}`)).rows[0]
+        ${currentIndex} WHERE d.id=${doc} AND ${activeDocument(org)} AND d.revision=${rev} AND v.page_count>=${page}`)).rows[0]
     })
     if(!row)fail(404,'Эта редакция недоступна. Повторите поиск по актуальным документам.')
     return res.type('text/html; charset=utf-8').header('Cache-Control','private, no-store')
       .header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'").header('X-Content-Type-Options','nosniff')
-      .send('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+html(row.title)+'</title><main><h1>'+html(row.title)+'</h1><p>Редакция '+rev+' · Часть '+page+'</p>'+html(row.body||'В этой части нет текста.').split('\n\n').map(s=>'<p>'+s+'</p>').join('')+'<a href="/api/assets/'+row.asset+'/download">Скачать оригинал</a></main></html>')
+      .send('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+html(row.title)+'</title><main><h1>'+html(row.title)+'</h1><p>Редакция '+rev+' · Часть '+page+'</p>'+html(row.body||'В этой части нет текста.').split('\n\n').map(s=>'<p>'+s+'</p>').join('')+'<a href="'+(row.org_id===org?'/api/assets/'+row.asset+'/download':html(req.url.split('?')[0])+'/original')+'">Скачать оригинал</a></main></html>')
   })
   app.post('/api/organizations/:id/knowledge-search',async(req,res)=>{
     const actor=await user(req),org=req.params.id

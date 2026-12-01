@@ -26,19 +26,22 @@ export function KnowledgeRevisionCheck({organization,reference}){
     {message && <p role="status">{message}</p>}</div>
 }
 
-export function KnowledgeSourcePicker({organization,items,onAttach}){
+export function KnowledgeSourcePicker({organization,items,onAttach,topic}){
   const [query,setQuery]=useState('')
   const [rows,setRows]=useState(null)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const generation=useRef(0)
-  async function search(){
-    if(!query.trim()||busy)return
+  const [references,setReferences]=useState([])
+  async function search(suggest=false){
+    const term=suggest===true?topic:query.trim()
+    if(!term||busy)return
     const request=++generation.current
-    setBusy(true);setError('');setRows(null)
+    setBusy(true);setError('');setRows(null);setReferences([])
     try{
-      const data=await api('/organizations/'+encodeURIComponent(organization)+'/knowledge-search','POST',{q:query.trim(),mode:'text'})
-      if(request===generation.current)setRows(data.rows)
+      const base='/organizations/'+encodeURIComponent(organization)
+      const [data,refs]=await Promise.all([api(base+'/knowledge-search','POST',{q:term,mode:suggest===true?'combined':'text'}),suggest===true?api(base+'/knowledge-references?q='+encodeURIComponent(term)):[]])
+      if(request===generation.current){setRows(data.rows);setReferences(refs)}
     }catch(failure){if(request===generation.current)setError(failure.message)}
     finally{if(request===generation.current)setBusy(false)}
   }
@@ -47,6 +50,11 @@ export function KnowledgeSourcePicker({organization,items,onAttach}){
       generation.current++;setQuery(event.target.value);setRows(null);setBusy(false);setError('')
     }} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();search()}}}/></label>
     <button className="secondary" type="button" disabled={busy || !query.trim()} onClick={search}>{busy?'Поиск…':'Найти фрагмент'}</button>
+    {topic && <button className="secondary" type="button" disabled={busy} onClick={()=>search(true)}>Подобрать документы и справки по материалу</button>}
+    {references.map(ref=><div key={ref.id}><a href={ref.url} target="_blank" rel="noopener noreferrer">{ref.name}</a> · {ref.checkedOn}
+      <blockquote>{ref.information}</blockquote>{ref.expired?<small>Сведения требуют повторной проверки.</small>:<button type="button" className="secondary"
+        disabled={items.length>=30||items.some(s=>s.url===ref.url&&s.excerpt===ref.information)}
+        onClick={()=>onAttach({id:crypto.randomUUID(),url:ref.url,date:ref.checkedOn,excerpt:ref.information})}>Прикрепить справочные сведения</button>}</div>)}
     {error && <p role="alert">{error}</p>}
     {rows?.length===0 && <p>Совпадений в документах учреждения нет.</p>}
     <ul>{rows?.map(row=>{

@@ -168,7 +168,7 @@ export async function requestFreeEditorial(input,config,deps){
     // UTF-8 bytes conservatively bound input tokens without a model-specific tokenizer.
     if(options.contextTokens && Buffer.byteLength(JSON.stringify(payload.messages))+(payload.max_tokens||0)>options.contextTokens)
       return {status:422,error:'Запрос превышает настроенный контекст модели.'}
-    if(config.kind==='llama.cpp')payload.response_format=editorialFormat(input)
+    if(config.kind==='llama.cpp' && !payload.response_format)payload.response_format=editorialFormat(input)
     body=JSON.stringify(payload)
   }
   catch{return {status:422,error:'Проверьте параметры операции.'}}

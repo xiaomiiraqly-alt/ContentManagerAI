@@ -99,6 +99,8 @@ test('из входящей заявки в повод, версия, запро
   const {checkedBy,checkedAt,...fact}=e.facts[0]
   await req('PUT',events,{revision:e.revision,title:e.title,ownerId:actor,organizer:'Парк',attachmentIds:[archive],description:e.description,eventDate:'',validUntil:'',materialIds:e.materials.map(m=>m.id),
     mutation:randomUUID(),facts:[{...fact,sourceUrl:'https://example.org/observation',sourceDate:'2026-01-02',state:'confirmed'}]})
+  const updated=await req('GET',events);assert.equal(updated.organizer,'Парк');assert(updated.attachmentIds.includes(archive))
+  assert(updated.assets.some(a=>a.id===archive && a.state==='clean'))
   const derived=(await pool.query('SELECT content,revision FROM materials WHERE id=$1',[material])).rows[0]
   assert.equal(derived.content.status,'review');assert(derived.content.sourceConflict.includes('Наблюдали'))
   await req('PUT',inbox,{revision:0,assignee:actor,status:'waiting',requestedDetails:'Когда проводили учёт?'})
@@ -139,8 +141,8 @@ test('из входящей заявки в повод, версия, запро
   await pool.query("INSERT INTO manual_placements VALUES($1,1,'parks-telegram',$2,'2026-01-01T10:30:00Z')",[intake,actor])
   await pool.query("INSERT INTO placement_statistics(material_id,revision,channel_id,observed_at,source,metrics,recorded_by) VALUES($1,1,'parks-telegram',now(),'manual',$2,$3)",[intake,{views:50},actor])
   modelAnswer={preferred:ideas.slice(0,2),times:{[ideas[0]]:'13:30',[ideas[1]]:'09:45'}}
-  const ranking=await req('POST',route+'idea-ranking',{from:day,to:day,platform:'',tag:'',dailyLimit:1,mode:'ideas'})
-  assert.equal(ranking.rows[0].id,ideas[0]);assert.equal(ranking.rows[0].time,'13:30')
+  const ranking=await req('POST',route+'idea-ranking',{from:day,to:day,platform:'',tag:'',dailyLimit:2,mode:'ideas'})
+  assert.equal(ranking.rows[0].id,ideas[0]);assert.equal(ranking.rows[0].time,'13:30');assert(ranking.rows.some(r=>r.id===ideas[1] && !r.time))
   const prep={organizations:['parks','ministry'],from:day,to:day},initial=await req('POST','joint-plan/preview',prep)
   assert.equal(initial.length,2)
   const removed=initial.find(r=>r.org==='parks'),keep=initial.find(r=>r.org==='ministry')

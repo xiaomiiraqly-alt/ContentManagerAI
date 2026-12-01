@@ -1,3 +1,4 @@
+import {channelNetwork} from './channel-address.js'
 export const platforms = { telegram: 'Telegram', instagram: 'Instagram', vk: 'VK', youtube: 'YouTube', tiktok: 'TikTok', rutube: 'Rutube', ok: 'Одноклассники', max: 'Макс' }
 export const statuses = { draft: 'Черновик', review: 'На проверке', ready: 'Готов', published: 'Опубликован' }
 export const organizations = {
@@ -64,6 +65,6 @@ export function examplePosts(today) {
 }
 
 export function channelLabel(channel){
-  const platform=platforms[channel.platform] || channel.platform
+  const platform=platforms[channelNetwork(channel.platform)] || channel.platform
   return channel.display_name ? channel.display_name+' · '+platform : platform
 }

@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {api} from './Access'
 import {LayoutHistory,useCatalog} from './EditorialCatalog'
-import {platforms} from './calendar'
+import {platforms,channelLabel} from './calendar'
 import {defaultTemplate,templateKey} from './editor-data'
 
 const baseTemplate={layout:defaultTemplate,tag:'',revision:0}
@@ -58,7 +58,7 @@ export function TemplateLibrary({workspace,organization,onSaved}){
       {organization==='all' && <label className="analysis-control">Учреждение шаблона<select value={orgId} onChange={e=>setChosenOrg(e.target.value)}>
         {workspace.organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
       <label className="analysis-control">Площадка шаблона<select value={platform||''} onChange={e=>setChosenPlatform(e.target.value)}>
-        {channels.map(row=><option key={row.id} value={row.platform}>{platforms[row.platform]||row.platform}</option>)}</select></label>
+        {channels.map(row=><option key={row.id} value={row.platform}>{channelLabel(row)}</option>)}</select></label>
       <label className="analysis-control">Рубрика шаблона<select value={scope} onChange={e=>setChosenScope(e.target.value)}>
         <option value="">Общий шаблон площадки</option>{scopes.map(item=><option key={item}>{item}</option>)}</select></label>
     </div>

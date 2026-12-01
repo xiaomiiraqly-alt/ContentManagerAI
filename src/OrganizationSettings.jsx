@@ -1,3 +1,6 @@
+import {attachArchiveOriginals} from './archive-originals'
+import {ArchiveOriginals} from './ArchiveOriginals'
+import {uploadOriginal as uploadArchiveOriginal} from './original-upload'
 import {AccountAdministration,SecurityJournal} from './AccountAccess'
 import {channelLabel} from './calendar'
 import {SocialArchive} from './SocialArchive'
@@ -245,6 +248,7 @@ function PublicationArchive({org,channels,onReuse}) {
       if(file.size>30*1024*1024) throw new Error('Файл должен быть не больше 30 МБ')
       const items=archiveFile(file.name,await file.text(),channels.find(c=>c.id===fields.get('channel')))
       if(!Array.isArray(items) || !items.length || items.length>10000) throw new Error('В файле должен быть массив от 1 до 10 000 публикаций.')
+      await attachArchiveOriginals(items,form.elements.namedItem('mediaDirectory').files,org.id,uploadArchiveOriginal,setMessage)
       const channel=fields.get('channel')
       if(items.length>500 || file.size>1024*1024){
         if(importAttempt.current?.channel!==channel)importAttempt.current={channel,id:crypto.randomUUID()}
@@ -276,11 +280,12 @@ function PublicationArchive({org,channels,onReuse}) {
     <SocialArchive channels={channels.filter(c=>c.org_id===org.id)} path={path} onSaved={()=>load()}/>
     <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
       <p>До 10 000 записей, 30 МБ. CSV/TSV: колонки externalId, publishedAt, url, text. TXT: ID, дата ISO, URL и текст на отдельных строках, между записями строка ---. HTML: article[data-id] с time[datetime], ссылкой и элементом [data-text]. Для JSON используйте массив объектов</p>
-      <p>Для Telegram выберите JSON-выгрузку одного канала из Telegram Desktop. Bot API не предоставляет историю канала. Импортируются сообщения с текстом или подписью.</p>
+      <p>Для Telegram выберите JSON-выгрузку одного канала из Telegram Desktop. Bot API не предоставляет историю канала. Для вложений выберите также папку выгрузки. Она сопоставляется по путям к файлам, в том числе в сообщениях без подписи.</p>
       <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
         <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
         <label>Файл архива<input type="file" name="archive" accept=".json,.csv,.tsv,.html,.htm,.txt" onChange={()=>{importAttempt.current=null}} required/></label>
+        <label>Папка оригиналов Telegram Desktop (необязательно)<input type="file" name="mediaDirectory" webkitdirectory="" multiple/></label>
         <button className="secondary">Импортировать публикации</button>
       </fieldset></form>
       {importOpen && <ArchiveImports path={path+'/import-jobs'} submitted={submitted} onArchiveChanged={()=>load()}/>}
@@ -302,7 +307,9 @@ function PublicationArchive({org,channels,onReuse}) {
       {row.metadata?.rubric && <p>Рубрика: {row.metadata.rubric}</p>}
       {row.metadata?.hashtags?.length>0 && <p>{row.metadata.hashtags.join(' ')}</p>}
       {row.metadata?.media?.map(url=><a key={url} href={url} target="_blank" rel="noreferrer">Исходное вложение · {url}</a>)}
-      {Object.entries(row.metadata?.statistics??{}).map(([key,n])=><p key={key}>{key}: {n}</p>)}<a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>
+      {Object.entries(row.metadata?.statistics??{}).map(([key,n])=><p key={key}>{key}: {n}</p>)}{row.source_url && <a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>}
+      {row.metadata?.attachments?.map((a,i)=><div key={i}>{a.kind} · {a.name??a.path??'Вложение'}</div>)}
+      <ArchiveOriginals path={path+'/'+row.id+'/originals'} org={org.id} editable={['editor','admin','approver'].includes(org.role)}/>
       {['editor','approver','admin'].includes(org.role) && <ArchiveReuse org={org} row={row} onReuse={onReuse}/>}
       <StyleProposals org={org} source={row.id} original={row.original_text}/>
     </details>)}
@@ -448,14 +455,18 @@ function AiHistory({org}) {
 function AddChannel({org,channels,onSaved}) {
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
-  const options=Object.keys(platforms).filter(platform=>!channels.some(channel=>channel.org_id===org.id && channel.platform===platform))
+  const options=Object.keys(platforms)
+  const [address,setAddress]=useState(()=>crypto.randomUUID())
   if(!options.length) return null
   async function submit(event) {
     event.preventDefault()
-    const platform=new FormData(event.currentTarget).get('platform')
+    const values=new FormData(event.currentTarget),platform=values.get('platform'),displayName=String(values.get('displayName')||'').trim()
+    const additional=channels.some(c=>c.org_id===org.id&&c.platform===platform)
+    if(additional&&!displayName){setMessage('Введите отдельное название нового канала.');return}
     setBusy(true)
     try {
-      const result=await api('/organizations/'+org.id+'/channels','POST',{platform})
+      const result=await api('/organizations/'+org.id+'/channels','POST',{platform,...(additional?{address}:{}),...(displayName?{displayName}:{})})
+      setAddress(crypto.randomUUID())
       onSaved('channels',result)
       setMessage('Добавлена площадка '+platforms[platform])
     } catch(error) {setMessage(error.message)}
@@ -463,7 +474,7 @@ function AddChannel({org,channels,onSaved}) {
   }
   return <form onSubmit={submit} className="fields">
     <label>Дополнительная площадка<select name="platform" aria-label="Дополнительная площадка">{options.map(key=><option value={key} key={key}>{platforms[key]}</option>)}</select></label>
-    <button className="secondary" disabled={busy}>Добавить площадку</button><span role="status">{message}</span>
+    <label>Название нового канала<input name="displayName" maxLength={180}/></label><button className="secondary" disabled={busy}>Добавить площадку</button><span role="status">{message}</span>
   </form>
 }
 

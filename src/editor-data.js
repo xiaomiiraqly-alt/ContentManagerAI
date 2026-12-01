@@ -1,3 +1,4 @@
+import {channelNetwork} from './channel-address.js'
 export const categories = ['Новости', 'Экопросвещение', 'ООПТ', 'Фотодневник', 'Маршруты', 'Дайджест', 'Люди и природа']
 export const defaultTemplate = '{заголовок}\n\n{текст}\n\n{тег} {хештеги}'
 export const templateKey = 'press-content-templates-v1'
@@ -48,7 +49,7 @@ export function effectivePlatformFiles(post,platform){
 
 export function publicationText(post,platform) {
   const text=basePublicationText(post,platform)
-  if(platform!=='max' && platform!=='vk')return text
+  if(!['max','vk'].includes(channelNetwork(platform)))return text
   const captions=effectivePlatformFiles(post,platform).map(file=>file.caption)
   return [text,...captions].filter(Boolean).join('\n\n')
 }

@@ -11,12 +11,19 @@ const uuid=z.uuid().transform(id=>id.toLowerCase())
 const operation=z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)
 const routeSchema=z.strictObject({operation,model:z.string().trim().min(1).max(200),priority:z.number().int().min(0).max(10000),
   allowExternal:z.boolean(),freeConfirmed:z.boolean()})
-const modelOptions=z.strictObject({
+const controlFields={
   temperature:z.number().min(0).max(2).optional(),contextTokens:z.number().int().min(128).max(2000000).optional(),
   outputTokens:z.number().int().positive().max(131072).optional(),concurrency:z.number().int().positive().max(1000).optional(),
   requestsMinute:z.number().int().nonnegative().optional(),requestsDay:z.number().int().nonnegative().optional(),
   tokensMinute:z.number().int().nonnegative().optional(),tokensDay:z.number().int().nonnegative().optional()
-}).refine(v=>!v.outputTokens || !v.contextTokens || v.outputTokens<v.contextTokens)
+}
+const validContext=v=>!v.outputTokens || !v.contextTokens || v.outputTokens<v.contextTokens
+const modelControls=z.strictObject(controlFields).refine(validContext)
+const modelOptions=z.strictObject({...controlFields,quotaAccount:z.string().trim().max(80).optional(),
+  tariffSource:z.url({protocol:/^https$/}).max(2048).optional(),checkedOn:z.iso.date().optional(),
+  remainingUsd:z.number().nonnegative().finite().optional(),
+  byModel:z.record(z.string().trim().min(1).max(200),modelControls).optional()
+}).refine(v=>validContext(v)&&Object.entries(v.byModel||{}).length<=100&&Object.values(v.byModel||{}).every(m=>validContext({...v,...m})))
 const providerSchema=z.strictObject({revision:z.number().int().min(0),name:z.string().trim().min(1).max(160),kind:z.enum(kinds),
   baseUrl:z.string().trim().min(1).max(2048),local:z.boolean(),enabled:z.boolean(),freeConfirmed:z.boolean(),
   keyAlias:z.string().regex(/^(?:[A-Z][A-Z0-9_]{0,39})?$/).default(''),
@@ -119,7 +126,7 @@ function policy(provider,route,env){
 
 function descriptor(p,r,env){
   const bound=bindings(p,env)
-  return {id:p.id,revision:p.revision,name:p.name,kind:p.kind,baseUrl:p.base_url,local:p.local,model:r.model,modelOptions:p.model_options||{},
+  return {id:p.id,revision:p.revision,name:p.name,kind:p.kind,baseUrl:p.base_url,local:p.local,model:r.model,modelOptions:{...p.model_options,...p.model_options?.byModel?.[r.model]},
     localModelOrigin:p.local && ['ollama','llama.cpp','comfyui'].includes(p.kind) && privateEndpoint(new URL(p.base_url),p.kind,env) ? new URL(p.base_url).origin : '',
     priority:r.priority,operation:r.operation,freeConfirmed:p.local||(p.free_confirmed&&r.freeConfirmed),
     allowExternal:r.allowExternal,allowedOrigin:bound.originApproved?bound.allowedOrigin:''}
@@ -160,15 +167,25 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
     if(await reviewerConflict(tx,org,model,op))return {ok:false,reason:'policy'}
     const window=await usage(tx,p)
     if(window.exhausted)return {ok:false,reason:'quota',retryAt:window.resetsAt}
-    const options=p.model_options||{}
     if(!Number.isSafeInteger(tokens)||tokens<0)reject(422,'Некорректный резерв токенов')
-    if(Object.keys(options).some(k=>['concurrency','requestsMinute','requestsDay','tokensMinute','tokensDay'].includes(k))){
-      const counters=(await tx.execute(sql`SELECT count(*) FILTER(WHERE completed_at IS NULL AND reserved_at>now()-interval '30 minutes') AS active,
-        count(*) FILTER(WHERE reserved_at>now()-interval '1 minute') AS minute,count(*) AS day,
-        coalesce(sum(reserved_tokens) FILTER(WHERE reserved_at>now()-interval '1 minute'),0) AS min_tokens,
-        coalesce(sum(reserved_tokens),0) AS day_tokens FROM free_ai_reservations WHERE provider_id=${id} AND reserved_at>now()-interval '1 day'`)).rows[0]
-      if(Number(counters.active)>=options.concurrency || Number(counters.minute)>=options.requestsMinute || Number(counters.day)>=options.requestsDay ||
-        Number(counters.min_tokens)+tokens>options.tokensMinute || Number(counters.day_tokens)+tokens>options.tokensDay)
+    const group=p.model_options?.quotaAccount
+    let members=[p]
+    if(group){
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${org}),hashtext(${group}))`)
+      members=(await tx.execute(sql`SELECT * FROM free_ai_providers WHERE org_id=${org} AND model_options->>'quotaAccount'=${group}`)).rows
+    }
+    const ids=sql.join(members.map(m=>sql`${m.id}::uuid`),sql`,`)
+    const counters=async onlyModel=>(await tx.execute(sql`SELECT count(*) FILTER(WHERE completed_at IS NULL AND reserved_at>now()-interval '30 minutes') AS concurrency,
+      count(*) FILTER(WHERE reserved_at>now()-interval '1 minute') AS "requestsMinute",count(*) AS "requestsDay",
+      coalesce(sum(reserved_tokens) FILTER(WHERE reserved_at>now()-interval '1 minute'),0) AS "tokensMinute",
+      coalesce(sum(reserved_tokens),0) AS "tokensDay" FROM free_ai_reservations
+      WHERE provider_id IN (${ids}) AND (${onlyModel}::text IS NULL OR model=${onlyModel}) AND reserved_at>now()-interval '1 day'`)).rows[0]
+    for(const onlyModel of [null,model]){
+      const controls=members.map(member=>onlyModel?member.model_options?.byModel?.[onlyModel]:member.model_options).filter(Boolean)
+      const keys=['concurrency','requestsMinute','requestsDay','tokensMinute','tokensDay']
+      if(!controls.some(c=>keys.some(k=>c[k]!=null)))continue
+      const used=await counters(onlyModel)
+      if(controls.some(c=>keys.some(k=>c[k]!=null && Number(used[k])+(k.startsWith('tokens')?tokens:1)>c[k])))
         return {ok:false,reason:'quota',retryAt:new Date(Date.now()+60000)}
     }
     const requestId=randomUUID()

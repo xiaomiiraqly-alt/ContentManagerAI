@@ -125,6 +125,15 @@ test('реестр проверяет права, бесплатность, об
   assert.equal((await req('GET',base)).providers.find(p=>p.id===quotaId).accountSnapshot.limits['x-ratelimit-remaining-tokens'],'33')
   await finishFreeAiRoute(db,two,33)
   assert.equal((await take(1)).reason,'quota')
+  const group='Один аккаунт',sharedA=randomUUID(),sharedB=randomUUID(),name='shared-model'
+  for(const [id,port] of [[sharedA,19371],[sharedB,19372]])await req('PUT',base+'/'+id,{...localConfig,
+    baseUrl:'http://127.0.0.1:'+port+'/v1',requestLimit:20,modelOptions:{quotaAccount:group,requestsDay:4,byModel:{[name]:{temperature:0.3,requestsDay:1}}},
+    routes:[{...mapping,model:name},{...mapping,model:'other-group-model'}]})
+  const sharedTake=(id,model)=>reserveFreeAiRoute(db,{...common,id,model,revision:1,tokens:10})
+  const simultaneous=await Promise.all([sharedTake(sharedA,name),sharedTake(sharedB,name)])
+  assert.equal(simultaneous.filter(s=>s.ok).length,1)
+  assert.equal(simultaneous.find(s=>s.ok).route.modelOptions.temperature,0.3)
+  assert.ok((await sharedTake(sharedB,'other-group-model')).ok)
   await pool.query("UPDATE memberships SET role='viewer' WHERE user_id=$1",[actors.editor])
   await assert.rejects(reserve(first[0]),{statusCode:403})
 })

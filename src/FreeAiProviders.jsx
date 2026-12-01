@@ -43,6 +43,10 @@ function ProviderEditor({ initial, save, close, busy }) {
   const [form, setForm] = useState(initial)
   const [routes, setRoutes] = useState(() => initial.routes.map(route => ({ ...route, uiKey: crypto.randomUUID() })))
   const [error, setError] = useState('')
+  const [selectedModel,setSelectedModel]=useState('')
+  const options=form.modelOptions||{}
+  const controls=selectedModel?options.byModel?.[selectedModel]||{}:options
+  const numeric=values=>Object.fromEntries(Object.keys(modelControls).filter(k=>values?.[k]!=null && values[k]!=='').map(k=>[k,Number(values[k])]))
   const field = (name, value) => setForm(previous => ({ ...previous, [name]: value }))
   const editRoute = (key, name, value) => setRoutes(previous =>
     previous.map(route => route.uiKey === key ? { ...route, [name]: value } : route))
@@ -61,7 +65,9 @@ function ProviderEditor({ initial, save, close, busy }) {
     setError('')
     await save(initial.id, { name: name.trim(), kind, baseUrl: baseUrl.trim(), local, enabled, freeConfirmed,
       keyAlias: local ? '' : keyAlias.trim(), revision, requestLimit: Number(form.requestLimit), windowSeconds: Number(form.windowSeconds),
-      modelOptions:Object.fromEntries(Object.entries(form.modelOptions||{}).filter(([,v])=>v!=='').map(([k,v])=>[k,Number(v)])),
+      modelOptions:{...numeric(options),quotaAccount:options.quotaAccount||'',tariffSource:options.tariffSource||undefined,
+        checkedOn:options.checkedOn||undefined,remainingUsd:options.remainingUsd==null||options.remainingUsd===''?undefined:Number(options.remainingUsd),
+        byModel:Object.fromEntries(routes.map(r=>r.model.trim()).filter(m=>m&&options.byModel?.[m]).map(m=>[m,numeric(options.byModel[m])]))},
       routes: routes.map(route => ({ operation: route.operation.trim(), model: route.model.trim(), priority: Number(route.priority),
         allowExternal: (!local || kind === 'searxng') && route.allowExternal, freeConfirmed: route.freeConfirmed })) })
   }
@@ -93,8 +99,16 @@ function ProviderEditor({ initial, save, close, busy }) {
       Разрешение серверного адреса — {initial.originApproved ? 'подтверждено' : 'ожидает настройки на VPS'}.
       {' '}Переменная <code style={{overflowWrap:'anywhere'}}>{initial.originRef}</code>.</p>}
     <details><summary>Параметры модели и дополнительные лимиты</summary>
+      <label>Общий аккаунт квоты<input maxLength={80} value={options.quotaAccount||''} onChange={e=>field('modelOptions',{...options,quotaAccount:e.target.value})}/><small>Одинаковое имя объединяет минутные, суточные и параллельные лимиты подключений этой организации.</small></label>
+      {!form.local && <>
+        <label>Источник тарифа<input type="url" pattern="https://.*" value={options.tariffSource||''} onChange={e=>field('modelOptions',{...options,tariffSource:e.target.value})}/></label>
+        <label>Дата ручной сверки<input type="date" value={options.checkedOn||''} onChange={e=>field('modelOptions',{...options,checkedOn:e.target.value})}/></label>
+        <label>Проверенный остаток, USD<input type="number" step="any" min="0" value={options.remainingUsd??''} onChange={e=>field('modelOptions',{...options,remainingUsd:e.target.value})}/></label>
+      </>}
+      <label>Область параметров<select value={selectedModel} onChange={e=>setSelectedModel(e.target.value)}><option value="">Всё подключение</option>
+        {[...new Set(routes.map(r=>r.model.trim()).filter(Boolean))].map(m=><option key={m}>{m}</option>)}</select></label>
       {Object.entries(modelControls).map(([key,[label,min,max,step]])=><label key={key}>{label}<input type="number" min={min} max={max} step={step}
-        value={form.modelOptions?.[key]??''} onChange={e=>field('modelOptions',{...form.modelOptions,[key]:e.target.value})}/></label>)}
+        value={controls[key]??''} onChange={e=>field('modelOptions',selectedModel?{...options,byModel:{...options.byModel,[selectedModel]:{...controls,[key]:e.target.value}}}:{...options,[key]:e.target.value})}/></label>)}
     </details>
     <h4>Операции и модели</h4>
     <p>Сначала используются локальные модели. В каждой группе меньший номер означает более высокий приоритет.</p>

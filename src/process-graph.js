@@ -3,8 +3,8 @@ const maxSteps=64
 const background=new Set(['model','search','render','quality','fact','handoff','delivery','attach'])
 const kinds=new Set(['input','template','approval',...background])
 const scheduled=new Set(['queued','running','deferred'])
-const statuses=new Set(['pending','waiting','continued','done','skipped','failed',...scheduled])
-const final=new Set(['done','continued','failed','skipped'])
+const statuses=new Set(['pending','waiting','continued','stopped','done','skipped','failed',...scheduled])
+const final=new Set(['done','continued','failed','skipped','stopped'])
 const reserved=new Set([...Object.getOwnPropertyNames(Object.prototype),'prototype','input'])
 const token=/{{\s*([A-Za-z][A-Za-z0-9_-]{0,63})\s*}}/g
 
@@ -52,6 +52,7 @@ export function validateProcess(blueprint){
     if(typeof step.template!=='string'||step.template.length>8000)return 'Шаблон шага '+step.id+' должен быть строкой до 8000 символов'
     if(step.kind==='attach' && !step.needs.some(id=>steps.some(s=>s.id===id && s.kind==='render')))return 'Прикрепление требует предшествующий шаг экспорта фотографий'
     if(step.kind==='delivery' && (!shortText(step.channel,64)||!step.needs.some(id=>steps.some(s=>s.id===id && s.kind==='approval'))))return 'Доставка требует площадку и непосредственный шаг ручного подтверждения'
+    if(step.stopWhen!==undefined && (!record(step.stopWhen)||!['equals','contains','missing','different'].includes(step.stopWhen.operator)||!shortText(step.stopWhen.value,2000)))return 'Укажите условие остановки и значение'
     if(step.onFailure!==undefined && !['stop','continue','skip'].includes(step.onFailure))return 'Неизвестное действие при ошибке'
     if(step.maxAttempts!==undefined && (!Number.isInteger(step.maxAttempts)||step.maxAttempts<1||step.maxAttempts>20))return 'Укажите от 1 до 20 попыток'
     if(step.kind==='model'){
@@ -95,6 +96,16 @@ export function advanceProcess(blueprint,state,input){
   if(typeof input!=='string'||input.length>maxResult)throw new TypeError('Вход процесса должен быть строкой до 30000 символов')
   if(!record(state))throw new TypeError('Некорректное состояние процесса')
   const next={}
+  function stopReason(){
+    for(const node of blueprint.steps){
+      const predicate=node.stopWhen,step=next[node.id]??state[node.id]
+      if(!predicate || !['done','continued'].includes(step?.status))continue
+      const value=step.result||'',wanted=predicate.value
+      const matched={equals:value===wanted,contains:value.includes(wanted),missing:!value.includes(wanted),different:value!==wanted}
+      if(matched[predicate.operator])return 'Сработало условие остановки этапа «'+node.label+'»'
+    }
+    return null
+  }
   for(const step of orderedSteps(blueprint.steps)){
     const current=Object.hasOwn(state,step.id)?state[step.id]:{status:'pending'}
     if(!record(current)||!statuses.has(current.status)||(current.status==='done'&&typeof current.result!=='string')||
@@ -102,6 +113,8 @@ export function advanceProcess(blueprint,state,input){
       (current.error!==undefined&&(typeof current.error!=='string'||current.error.length>maxResult))||
       (current.status==='waiting'&&step.kind!=='approval')||(scheduled.has(current.status)&&!background.has(step.kind)))throw new TypeError('Некорректное состояние шага '+step.id)
     next[step.id]={...current}
+    const stopped=stopReason()
+    if(stopped && !final.has(current.status)){next[step.id]={status:'stopped',reason:stopped};continue}
     if(current.held || final.has(current.status)||scheduled.has(current.status))continue
     if(step.needs.some(id=>next[id].held))continue
     const dependencies=step.needs.map(id=>next[id].status)
@@ -130,5 +143,7 @@ export function advanceProcess(blueprint,state,input){
       next[step.id]={status:'failed',error:cause.message}
     }
   }
+  const reason=stopReason()
+  if(reason)for(const id of Object.keys(next))if(!final.has(next[id].status))next[id]={status:'stopped',reason}
   return next
 }

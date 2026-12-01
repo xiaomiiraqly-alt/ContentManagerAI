@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {statuses} from './calendar'
 
-const stepLabels={continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'На согласовании',queued:'В очереди',running:'Выполняется',
+const stepLabels={stopped:'Остановлен условием',continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'На согласовании',queued:'В очереди',running:'Выполняется',
   deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 const editableRoles=['editor','approver','admin']
 const countFormat=new Intl.NumberFormat('ru-RU')

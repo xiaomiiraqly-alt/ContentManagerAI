@@ -3,7 +3,7 @@ import {api} from './Access'
 import {validateProcess} from './process-graph'
 
 const kinds={attach:'Прикрепить результаты к версиям черновика',delivery:'Поставить согласованную версию в очередь доставки',search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',quality:'Контроль качества вложений и источников',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
-const statuses={continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
+const statuses={stopped:'Остановлен условием',continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 
 function newDefinition(organization,preset='publication'){
   const nature=organization.id==='parks'
@@ -56,6 +56,10 @@ function StepFields({step,index,steps,onChange,onRename,onRemove}){
         onChange({needs,condition:needs.includes(step.condition?.step)?step.condition:undefined})
       }}/> {other.label || other.id}</label>)}
     </fieldset>}
+    <label>Условие остановки всего сценария<select value={step.stopWhen?.operator||''} onChange={e=>onChange({stopWhen:e.target.value?{operator:e.target.value,value:step.stopWhen?.value||''}:undefined})}>
+      <option value="">Не задано</option><option value="equals">Результат равен</option><option value="different">Результат отличается</option>
+      <option value="contains">Результат содержит</option><option value="missing">Результат не содержит</option></select></label>
+    {step.stopWhen && <label>Значение условия<input value={step.stopWhen.value} maxLength={2000} onChange={e=>onChange({stopWhen:{...step.stopWhen,value:e.target.value}})}/></label>}
     {step.kind==='delivery' && <label>Ключ площадки<input value={step.channel||''} onChange={e=>onChange({channel:e.target.value})} placeholder="telegram" required/></label>}
     {['model','render','quality','search','fact','handoff'].includes(step.kind) && <>
       <label>При ошибке<select value={step.onFailure||'stop'} onChange={e=>onChange({onFailure:e.target.value})}>
@@ -118,6 +122,7 @@ function RunView({run,busy,editable,canApprove,act}){
         {editable && !run.paused && (state.held || !['done','skipped'].includes(state.status)) &&
           <button type="button" className="secondary" disabled={busy} onClick={()=>act(run,state.held?'release-step':'hold-step',step.id)}>
             {state.held?'Продолжить ветвь':'Приостановить ветвь'}</button>}
+        {state.status==='stopped' && <p>{state.reason}</p>}
         {state.result!==undefined && <div className="whitespace-pre-wrap">{state.result}</div>}
         {step.kind==='model' && <small>Модель · {state.model || step.model || 'из настроек учреждения'} · Версия промта {step.promptVersion}</small>}
         {state.status==='deferred' && <p role="status">{state.reason || state.error || 'Причина отсрочки пока не указана'}</p>}

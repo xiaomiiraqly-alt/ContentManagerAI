@@ -19,8 +19,9 @@ export async function verifyMaxStatistics(page,path,pool){
       ...(calls===1?{stat:{views:0}}:{})}))})
   }
   await registerMaxStatisticsWorker(boss,pool,env,transport)
-  assert.equal(worker,undefined)
-  await registerMaxStatisticsWorker(boss,pool,{...env,STATISTICS_MAX_ENABLED_PARKS:'true'},transport)
+  await worker()
+  assert.equal(calls,0)
+  env.STATISTICS_MAX_ENABLED_PARKS='true'
   assert.equal(cron,'*/5 * * * *')
   const rows=async()=>(await (await page.request.get(path+'/statistics')).json()).find(r=>r.platform==='max')
   const expire=()=>pool.query("UPDATE placement_stat_polls SET checked_at=now()-interval '2 hours' WHERE material_id=$1 AND channel_id='parks-max'",[path.split('/').pop()])
@@ -41,6 +42,6 @@ export async function verifyMaxStatistics(page,path,pool){
   const panel=page.getByRole('region',{name:'Статистика Макс · версия 1',exact:true})
   await panel.getByText(/Проверка Макс.*Данные получить не удалось/).waitFor()
   await panel.getByText(/Автоматический сбор/).first().waitFor()
-  assert.equal(await panel.locator('details').first().locator('dd').first().innerText(),'Нет данных')
+  assert.equal(await panel.locator('details[open]').filter({has:page.locator('summary').filter({hasText:'Макс API'})}).getByText('Просмотры',{exact:true}).locator('..').locator('dd').innerText(),'Нет данных')
   await page.getByText('Статистика размещений',{exact:true}).click()
 }

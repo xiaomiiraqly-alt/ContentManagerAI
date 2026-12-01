@@ -15,8 +15,9 @@ export async function verifyVkStatistics(page,path,pool){
     return Response.json({response:{items:[{owner_id:-23457,id:71,views:{count:0},comments:{count:4},likes:{count:2}}]}})
   }
   await registerVkStatisticsWorker(boss,pool,env,transport)
-  assert.equal(worker,undefined)
-  await registerVkStatisticsWorker(boss,pool,{...env,STATISTICS_VK_ENABLED_PARKS:'true'},transport)
+  await worker()
+  assert.equal(calls,0)
+  env.STATISTICS_VK_ENABLED_PARKS='true'
   assert.equal(cron,'*/5 * * * *')
   await worker()
   await worker()

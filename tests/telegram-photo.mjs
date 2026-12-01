@@ -9,6 +9,8 @@ import {drizzle} from 'drizzle-orm/node-postgres'
 import {randomUUID} from 'node:crypto'
 import {writeFile,readFile} from 'node:fs/promises'
 import {scanPass} from '../server/scan-quarantine.mjs'
+import sharp from 'sharp'
+import {publishBytes} from '../server/publication-copy.mjs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 import {deliverText} from '../server/text-delivery.mjs'
@@ -83,13 +85,17 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
     await deliverText(db,'telegram',config,accept)
     assert.equal((await offered(accepted)).external_id,'89')
     const jpeg64=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/jpeg').split(',')[1])
-    const uploaded=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'second.jpg',base64:jpeg64}})
+    const jpeg=await sharp(Buffer.from(jpeg64,'base64')).withExif({IFD0:{Artist:'Private fixture'}}).jpeg().toBuffer()
+    const publishedJpeg=(await publishBytes(jpeg,'second.jpg')).bytes
+    assert.ok((await sharp(jpeg).metadata()).exif)
+    assert.equal((await sharp(publishedJpeg).metadata()).exif,undefined)
+    const uploaded=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'second.jpg',base64:jpeg.toString('base64')}})
     assert.equal(uploaded.status(),200)
     const second=await uploaded.json()
     const album={...original,channelFiles:{telegram:[{id:second.id,name:'second.jpg',caption:'_Второй кадр_'}]}}
     await queue('Альбом на проверке',album,409)
     assert.equal(calls,1)
-    await scanFixtures(Buffer.from(jpeg64,'base64'))
+    await scanFixtures(jpeg)
     let albumCalls=0
     const albumResponse=async(endpoint,options)=>{
       albumCalls++
@@ -100,7 +106,7 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
         {type:'photo',media:'attach://photo0',caption:'Лес сегодня',caption_entities:[{type:'bold',offset:0,length:3}]},
         {type:'photo',media:'attach://photo1',caption:'Второй кадр',caption_entities:[{type:'italic',offset:0,length:'Второй кадр'.length}]}])
       assert.deepEqual(Buffer.from(await form.get('photo0').arrayBuffer()),png)
-      assert.deepEqual(Buffer.from(await form.get('photo1').arrayBuffer()),Buffer.from(jpeg64,'base64'))
+      assert.deepEqual(Buffer.from(await form.get('photo1').arrayBuffer()),publishedJpeg)
       const ids=albumCalls===1?[201,202]:[301]
       return Response.json({ok:true,result:ids.map(message_id=>({message_id,date:1796100000,chat:{id:-100111},
         media_group_id:'test-group',photo:[{file_id:'photo-'+message_id}]}))})

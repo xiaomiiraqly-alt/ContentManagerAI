@@ -157,7 +157,7 @@ function Queue({organization, queued, searchOnly, filterAction, onSelect, select
       <strong>{row.title}</strong>{queued?.id === row.id && ' · Новый запрос'}
       <p>{actions[row.action] || row.action} · {states[row.state] || row.state} · {date(row.created_at)}</p>
       {row.detail && <p>{row.detail}</p>}
-      {row.state === 'waiting' && <>{row.next_at && <p>Следующая попытка — {date(row.next_at)}</p>}
+      {['waiting','paused','running'].includes(row.state) && <>{row.state==='running' && <p>При отмене ответ текущего запроса будет отброшен.</p>}{row.state==='waiting' && row.next_at && <p>Следующая попытка — {date(row.next_at)}</p>}
         <button type="button" className="secondary" disabled={busy} onClick={() => act(row, true)}>Отменить запрос</button></>}
       {row.state === 'done' && (detail?.id === row.id ? <>
         <Result action={row.action} organization={organization} value={detail.result} onSelect={onSelect} selectionBlocked={selectionBlocked}/><button type="button" className="secondary" onClick={() => setDetail(null)}>Скрыть ответ</button>

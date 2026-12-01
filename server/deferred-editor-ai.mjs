@@ -43,7 +43,7 @@ export function registerDeferredEditorAi(app,db,user,fail){
   })
   app.post(path+'/:job/cancel',async req=>{
     const filter=await scope(req),id=z.uuid().parse(req.params.job)
-    const updated=await db.execute(sql`UPDATE deferred_editor_ai SET state='cancelled',updated_at=now() WHERE ${filter} AND id=${id} AND state IN ('waiting','paused')`)
+    const updated=await db.execute(sql`UPDATE deferred_editor_ai SET state='cancelled',lease=NULL,result=NULL,updated_at=now() WHERE ${filter} AND id=${id} AND state IN ('waiting','paused','running')`)
     if(!updated.rowCount)fail(409,'Задание уже изменилось')
     return {cancelled:true}
   })
@@ -76,7 +76,9 @@ export async function runDeferredEditorAi(db,execute=runEditorialAi){
     else response=await execute(db,{id:job.actor_id},job.payload)
   }catch(error){response={status:error.statusCode??503,error:'Не удалось выполнить отложенное задание'}}
   finally{clearInterval(heartbeat)}
-  const state=response.status===200?'done':([429,503].includes(response.status)||response.retryable)?'waiting':'failed'
+  const retryable=[429,503].includes(response.status)||response.retryable
+  const state=response.status===200?'done':retryable && job.attempts<6?'waiting':'failed'
+  if(state==='failed' && retryable)response.error='После шести попыток задание остановлено. '+(response.error || 'Бесплатный маршрут недоступен.')
   const delay=Math.min(3600,60*2**Math.min(job.attempts,6))
   await db.execute(sql`UPDATE deferred_editor_ai SET state=${state},lease=NULL,next_at=coalesce(${response.retryAt??null}::timestamptz,now()+${delay}*interval '1 second'),updated_at=now(),
     result=${response.data?JSON.stringify(response.data):null}::jsonb,detail=${response.error??null}

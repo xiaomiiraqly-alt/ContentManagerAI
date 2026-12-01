@@ -36,7 +36,7 @@ function IntakeRecognition({id,onAppend}) {
 function RecognitionResult({id,mode,onAppend}) {
   const path='/assets/'+id+'/recognition-jobs'
   const [busy,setBusy]=useState(false),[job,setJob]=useState(null),[refresh,setRefresh]=useState(0)
-  const [text,setText]=useState(''),[message,setMessage]=useState('')
+  const [text,setText]=useState(''),[message,setMessage]=useState(''),[stale,setStale]=useState(false)
   useEffect(()=>{
     let live=true,timer
     async function read(){
@@ -51,8 +51,8 @@ function RecognitionResult({id,mode,onAppend}) {
         }
         const {result}=await api('/assets/'+id+'/'+mode)
         if(live && result){
-          setText(result.text)
-          setMessage(result.text?'Загружен сохранённый результат распознавания.':'В сохранённом результате текст не найден.')
+          setText(result.text);setStale(Boolean(result.stale))
+          setMessage(result.stale?'Модель или программа изменилась. Можно повторить распознавание.':result.text?'Загружен сохранённый результат распознавания.':'В сохранённом результате текст не найден.')
         }
       }catch(e){if(live)setMessage(e.message)}
     }
@@ -69,7 +69,7 @@ function RecognitionResult({id,mode,onAppend}) {
   }
   const label={queued:'В очереди',running:'Обрабатывается',done:'Обработка завершена',failed:'Ошибка обработки',cancelled:'Отменено'}
   return <div>
-    {!job && <button type="button" className="secondary" disabled={busy || Boolean(text)} onClick={()=>change('create')}>
+    {(!job || stale && job.state==='done') && <button type="button" className="secondary" disabled={busy || Boolean(text) && !stale} onClick={()=>change('create')}>
       {mode==='transcript'?'Расшифровать аудиозапись':'Распознать текст изображения'}</button>}
     {job && <p role="status">{label[job.state]}{job.detail?' · '+job.detail:''}</p>}
     {['queued','running'].includes(job?.state) && <button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>Обновить состояние</button>}

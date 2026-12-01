@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp,readFile,readdir} from 'node:fs/promises'
+import {mkdtemp} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
@@ -22,8 +24,25 @@ test('editor schedules a confirmed version, resolves a withdrawal and exports a 
   const {pool,closePool}=testDatabasePool({connectionString:'postgres://postgres:'+password+'@127.0.0.1:'+port+'/postgres'})
   const db=drizzle(pool),app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
-  const dir=new URL('../server/',import.meta.url)
-  for(const name of (await readdir(dir)).filter(n=>/^\d{3}\.sql$/.test(n)).sort())await pool.query(await readFile(new URL(name,dir),'utf8'))
+  const httpSocket=createServer()
+  await new Promise(resolve=>httpSocket.listen(0,'127.0.0.1',resolve))
+  const httpPort=httpSocket.address().port
+  await new Promise(resolve=>httpSocket.close(resolve))
+  const service=spawn(process.execPath,['server/app.ts'],{stdio:['ignore','pipe','pipe'],env:{...process.env,
+    DATABASE_URL:'postgres://postgres:'+password+'@127.0.0.1:'+port+'/postgres',PORT:String(httpPort),
+    FILE_ROOT:await mkdtemp(join(tmpdir(),'cm-social-files-')),COOKIE_SECURE:'false'}})
+  let logs=''
+  service.stdout.on('data',data=>{logs=(logs+data).slice(-6000)})
+  service.stderr.on('data',data=>{logs=(logs+data).slice(-6000)})
+  try{
+    let ready=false
+    for(let i=0;i<200 && service.exitCode===null;i++){
+      ready=await fetch('http://127.0.0.1:'+httpPort+'/api/health').then(r=>r.ok).catch(()=>false)
+      if(ready)break
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+    assert.ok(ready,logs)
+  }finally{if(service.exitCode===null){const exited=once(service,'exit');service.kill();await exited}}
   const actor=randomUUID(),post=randomUUID(),token='mock'
   const user=async()=>({id:actor}),fail=(code,msg)=>{throw Object.assign(new Error(msg),{statusCode:code})}
   app.setErrorHandler((e,req,res)=>res.code(e.statusCode??(e instanceof z.ZodError?422:500)).send({error:e.message,cause:e.cause?.message}))

@@ -43,9 +43,10 @@ export async function previewSeries(db,actor,org,from,to,onlyRule=null){
 }
 export async function applySeries(db,actor,org,rows,automatic=false){
   return db.transaction(async tx=>{
-    const member=await tx.execute(sql`SELECT 1 FROM memberships WHERE org_id=${org} AND user_id=${actor.id} FOR SHARE`)
-    if(automatic && !(await tx.execute(sql`SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.org_id=${org} AND u.id=${actor.id} AND m.role='admin' AND NOT u.disabled FOR SHARE`)).rowCount)fail(403,'Нет прав на автосоздание')
-    if(!member.rowCount) fail(403,'Нет доступа')
+    const member=(await tx.execute(sql`SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+      WHERE m.org_id=${org} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
+    if(!member || !['admin','editor','approver'].includes(member.role))fail(403,'Недостаточно прав для изменения плана')
+    if(automatic && member.role!=='admin')fail(403,'Нет прав на автосоздание')
     await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org} FOR UPDATE`)
     const batch=randomUUID()
     const days=rows.map(row=>row.date).sort()

@@ -49,7 +49,7 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto'
 import { hashPassword, verifyPassword } from './passwords.ts'
-import { readFile, mkdir, writeFile, unlink } from 'node:fs/promises'
+import { readFile, readdir, mkdir, writeFile, unlink } from 'node:fs/promises'
 import { resolve } from 'node:path'
 const unknownUserHash=await hashPassword(randomBytes(32).toString('hex'))
 const digest = (s:string) => createHash('sha256').update(s).digest('hex')
@@ -311,9 +311,12 @@ await db.transaction(async tx=>{
     await tx.execute(sql.raw(await readFile(new URL('./063.sql',import.meta.url),'utf8')))
     await tx.execute(sql`INSERT INTO schema_versions VALUES(63)`)
   }
-  for(const version of [64,65,66,67,68,69,70,71,72,73,74,75,76,77,79,80,81,82,83,84,85,86,87]){
+  const migrations=(await readdir(new URL('./',import.meta.url)))
+    .filter(name=>/^\d{3}\.sql$/.test(name) && Number(name.slice(0,3))>=64).sort()
+  for(const filename of migrations){
+    const version=Number(filename.slice(0,3))
     if(!(await tx.execute(sql`SELECT 1 FROM schema_versions WHERE version=${version}`)).rowCount){
-      await tx.execute(sql.raw(await readFile(new URL('./'+String(version).padStart(3,'0')+'.sql',import.meta.url),'utf8')))
+      await tx.execute(sql.raw(await readFile(new URL(filename,import.meta.url),'utf8')))
       await tx.execute(sql`INSERT INTO schema_versions VALUES(${version})`)
     }
   }
@@ -1118,8 +1121,9 @@ app.post('/api/organizations/:id/planning-reserves',async req=>{
   const org=z.string().parse(req.params.id),actor=await user(req)
   const {platform,day}=z.object({platform:z.string(),day:z.iso.date()}).parse(req.body)
   return db.transaction(async tx=>{
-    const permission=await tx.execute(sql`SELECT 1 FROM organizations o JOIN memberships m ON m.org_id=o.id JOIN channels c ON c.org_id=o.id
-      WHERE o.id=${org} AND m.user_id=${actor.id} AND c.platform=${platform} FOR UPDATE OF o FOR SHARE OF m`)
+    await requireMaterialEditor(tx,actor,org)
+    const permission=await tx.execute(sql`SELECT 1 FROM organizations o JOIN channels c ON c.org_id=o.id
+      WHERE o.id=${org} AND c.platform=${platform} FOR UPDATE OF o FOR SHARE OF c`)
     if(!permission.rowCount) fail(403,'Площадка учреждения недоступна')
     const existing=await tx.execute(sql`SELECT id FROM planning_reserves WHERE org_id=${org} AND platform=${platform} AND day=${day}`)
     if(existing.rowCount) return existing.rows[0]
@@ -1131,9 +1135,12 @@ app.post('/api/organizations/:id/planning-reserves',async req=>{
 })
 app.delete('/api/organizations/:id/planning-reserves/:reserve',async req=>{
   const org=z.string().parse(req.params.id),id=z.uuid().parse(req.params.reserve),actor=await user(req)
-  const result=await db.execute(sql`DELETE FROM planning_reserves r USING memberships m WHERE r.org_id=m.org_id AND r.org_id=${org} AND r.id=${id} AND m.user_id=${actor.id}`)
-  if(!result.rowCount) fail(404,'Резерв уже снят или недоступен')
-  return {removed:true}
+  return db.transaction(async tx=>{
+    await requireMaterialEditor(tx,actor,org)
+    const result=await tx.execute(sql`DELETE FROM planning_reserves WHERE org_id=${org} AND id=${id}`)
+    if(!result.rowCount) fail(404,'Резерв уже снят или недоступен')
+    return {removed:true}
+  })
 })
 app.get('/api/weekly-series/preview',async req=>{
   const actor=await user(req)
@@ -1159,6 +1166,7 @@ app.post('/api/organizations/:id/idea-plan',async req=>{
   const {selected}=z.object({selected:z.array(z.object({id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive()})).min(1).max(500)}).parse(req.body)
   return db.transaction(async tx=>{
     await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org} FOR UPDATE`)
+    await requireMaterialEditor(tx,actor,org)
     const current=await planIdeas(tx,org,from,to,options)
     const batch=randomUUID(),days=selected.map(r=>r.date).sort()
     await tx.execute(sql`INSERT INTO planning_batches(id,org_id,author,first_day,last_day,created_count) VALUES(${batch},${org},${actor.id},${days[0]},${days.at(-1)},${selected.length})`)
@@ -1184,6 +1192,7 @@ app.get('/api/organizations/:id/planning-batches',async req=>{
 app.post('/api/organizations/:id/planning-batches/:batch/undo',async req=>{
   const org=z.string().parse(req.params.id),id=z.uuid().parse(req.params.batch),actor=await user(req)
   return db.transaction(async tx=>{
+    await requireMaterialEditor(tx,actor,org)
     const batch=(await tx.execute(sql`SELECT b.*,m.role FROM planning_batches b JOIN memberships m ON m.org_id=b.org_id AND m.user_id=${actor.id}
       WHERE b.id=${id} AND b.org_id=${org} FOR UPDATE OF b FOR SHARE OF m`)).rows[0]
     if(!batch) fail(404,'Пакет недоступен')
@@ -1216,12 +1225,15 @@ app.post('/api/ecology-dates',async req=>{
     lead:z.number().int().min(0).max(365),url:z.url({protocol:/^https?$/}).max(2048).refine(value=>{
       const parsed=new URL(value);return !parsed.username && !parsed.password
     }),excerpt:z.string().trim().min(1).max(4000),sourceDate:z.iso.date()}).parse(req.body)
-  await organization(req,input.org)
-  const result=await db.execute(sql`INSERT INTO ecology_dates(id,org_id,title,event_date,lead_days,source_url,source_excerpt,source_date)
+  const actor=await user(req)
+  return db.transaction(async tx=>{
+    await requireMaterialEditor(tx,actor,input.org)
+    const result=await tx.execute(sql`INSERT INTO ecology_dates(id,org_id,title,event_date,lead_days,source_url,source_excerpt,source_date)
     VALUES(${input.id},${input.org},${input.title},${input.date},${input.lead},${input.url},${input.excerpt},${input.sourceDate})
     ON CONFLICT DO NOTHING RETURNING id`)
   if(!result.rowCount) fail(409,'Дата с этим идентификатором уже существует')
-  return {id:input.id}
+    return {id:input.id}
+  })
 })
 app.post('/api/ecology-dates/:id/draft',async req=>{
   const actor=await user(req),id=z.uuid().parse(req.params.id)
@@ -1229,6 +1241,7 @@ app.post('/api/ecology-dates/:id/draft',async req=>{
     const row=(await tx.execute(sql`SELECT e.*,e.event_date::text AS day,e.source_date::text AS cited FROM ecology_dates e
       JOIN memberships m ON m.org_id=e.org_id AND m.user_id=${actor.id} WHERE e.id=${id} FOR UPDATE OF e FOR SHARE OF m`)).rows[0]
     if(!row) fail(404,'Дата недоступна')
+    await requireMaterialEditor(tx,actor,row.org_id)
     if(row.material_id) return {id:row.material_id}
     const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${row.org_id} ORDER BY (platform='telegram') DESC,id LIMIT 1`)).rows[0]
     if(!channel) fail(422,'У учреждения нет доступного канала')

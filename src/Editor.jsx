@@ -635,7 +635,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     try {
       const response = await fetch('/api/editor-ai', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1' },
-        body: JSON.stringify({ organization:draft.organization, action, ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
+        body: JSON.stringify({ organization:draft.organization, action, sourceCapacity:Math.min(8,30-(draft.sources?.length??0)), ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
@@ -649,15 +649,17 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         tell('Материал изменился во время запроса. Для текущей версии запросите ответ ещё раз.')
         return
       }
+      const picked=result.selectedSources||[],usedSources=[...evidence,...picked]
+      const mergedSources=[...(draft.sources||[]),...picked.filter(s=>!draft.sources?.some(old=>old.id===s.id))]
       if(editorialTasks[action]){
         setTaskResult({action,title:draft.title,org:draft.organization,sections:result.sections,context:result.editorialContext})
         return
       }
       const attribution=result.editorialContext?{lastEditorialContext:result.editorialContext}:{}
       if(action==='review') {
-        const record={text,target:targetVersion,org:draft.organization,findings:result.findings,evidence:[...evidence],createdAt:new Date().toISOString()}
+        const record={text,target:targetVersion,org:draft.organization,findings:result.findings,evidence:usedSources,createdAt:new Date().toISOString()}
         setReview(record)
-        setDraft(previous=>({...previous,...attribution,aiReviews:{...previous.aiReviews,[targetVersion]:record}}))
+        setDraft(previous=>({...previous,...attribution,sources:mergedSources,aiReviews:{...previous.aiReviews,[targetVersion]:record}}))
         return
       }
       if(fragment) {
@@ -674,7 +676,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       }
       const hashtags = result.hashtags.join(' ') || draft.hashtags
       setDraft((previous) => ({ ...previous, ...attribution, hashtags,
-        ...(action === 'generate' ? {body:result.body,generatedCitations:(result.citations??[]).map(({quote,source})=>({quote,sourceId:source?evidence[source-1]?.id:null}))}: {}),
+        ...(action === 'generate' ? {body:result.body,sources:mergedSources,generatedCitations:(result.citations??[]).map(({quote,source})=>({quote,sourceId:source?usedSources[source-1]?.id:null}))}: {}),
         ...(action === 'hashtags' ? {} : { versions: { ...makeVersions(result.body, result.versions, hashtags), ...previous.versions } }),
       }))
       tell(action === 'hashtags' ? 'Хештеги добавлены в отдельное поле.' : 'Обработка завершена. Ранее подготовленные версии сохранены.')

@@ -411,7 +411,7 @@ for(const action of ['search','image-search']){
 app.post('/api/editor-ai',{bodyLimit:300000},async(req,res)=>{
   const input=z.object({
     organization:z.string().min(1),action:z.enum(['generate','adapt','hashtags','revise','review','feed-topics',...Object.keys(editorialTasks)]),
-    title:z.string().trim().min(1).max(180),category:z.string().max(120),body:z.string().max(30000),
+    sourceCapacity:z.number().int().min(0).max(8).optional(),title:z.string().trim().min(1).max(180),category:z.string().max(120),body:z.string().max(30000),
     evidence:z.array(z.object({date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000),knowledgeRef:knowledgeRef.optional()})).max(8).default([]),
     materialContext:z.strictObject({brief:z.string().max(4000),signature:z.string().max(4000),
       layouts:z.record(z.string().max(64),z.object({layout:z.string().max(8000),tag:z.string().max(500)})),

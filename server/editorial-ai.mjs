@@ -1,5 +1,6 @@
 import {operationInstructions} from '../src/editor-prompts.js'
 import {taskContext,contextLabels} from '../src/editorial-tasks.js'
+import {collectEditorialSources} from './editorial-source-context.mjs'
 import {verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -28,6 +29,9 @@ export function monthlyAiLimit(org,env=process.env) {
 export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,previewPrompt,signal,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
   if(!(await db.execute(sql`SELECT automation_allowed('generation',${input.organization}) AS allowed`)).rows[0]?.allowed)
     return {status:409,error:'Генерация отключена в центре автоматизации'}
+  const picked=!previewPrompt && !input.allowExternal && ['generate','review','factcheck','science','legal'].includes(input.action)
+    ? await collectEditorialSources(db,input,Math.min(input.sourceCapacity??4,8-(input.evidence?.length??0))) : []
+  if(picked.length)input={...input,evidence:[...(input.evidence??[]),...picked.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})}))]}
   await verifyKnowledgeCitations(db,input.organization,input.evidence??[])
   const rule=(await db.execute(sql`SELECT revision,rule_text FROM ai_editorial_rules WHERE org_id=${input.organization} ORDER BY revision DESC LIMIT 1`)).rows[0]
   const routes=(await db.execute(sql`SELECT action,model,fallback FROM local_model_routes WHERE org_id=${input.organization}`)).rows
@@ -56,7 +60,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const context=input.action==='process-step'?null:{
     promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:rule?.rule_text??''
   }
-  const resultWithContext=(data,model)=>context?{...data,editorialContext:{...context,model,action:input.action,org:input.organization}}:data
+  const resultWithContext=(data,model)=>context?{...data,...(picked.length?{selectedSources:picked}:{}),editorialContext:{...context,model,action:input.action,org:input.organization}}:data
   // External routes accept only a package the editor explicitly classified as public.
   // Linked evidence, conflicts and internal editorial instructions stay on the local server.
   const sharePublic=input.allowExternal===true && !processJob && !payload.materialContext && !payload.evidence?.length &&

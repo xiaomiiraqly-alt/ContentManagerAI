@@ -1,3 +1,4 @@
+import {nativeStep} from './process-native.mjs'
 import {randomUUID} from 'node:crypto'
 import {advanceProcess} from '../src/process-graph.js'
 
@@ -39,7 +40,7 @@ async function claim(pool){
     if(!gate || gate.paused)return null
     const {rows:[run]}=await client.query(`SELECT r.*,step.key AS step_id,clock_timestamp() AS db_now
       FROM editorial_process_runs r CROSS JOIN LATERAL jsonb_each(r.state) step
-      WHERE NOT r.paused AND (step.value->>'held') IS DISTINCT FROM 'true' AND NOT EXISTS (
+      WHERE automation_allowed('generation',r.org_id,NULL,r.definition_id::text) AND (r.batch_id IS NULL OR automation_allowed('batches',r.org_id,NULL,r.definition_id::text)) AND NOT r.paused AND (step.value->>'held') IS DISTINCT FROM 'true' AND NOT EXISTS (
         SELECT 1 FROM editorial_process_batches b WHERE b.id=r.batch_id AND (b.paused OR b.cancelled)
       ) AND (
         step.value->>'status'='queued'
@@ -54,6 +55,12 @@ async function claim(pool){
       run.state[stepId]={status:'failed',error:'Автор запуска больше не имеет прав на выполнение сценария'}
       await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
       return {outcome:'failed'}
+    }
+    const definition=run.blueprint.steps.find(step=>step.id===stepId)
+    if(definition.kind!=='model'){
+      run.state[stepId]=await nativeStep(client,run,definition,previous.prompt||'')
+      await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
+      return {outcome:run.state[stepId].status}
     }
     const token=randomUUID()
     const active={status:'running',prompt:previous.prompt,promptVersion:previous.promptVersion,model:previous.model,

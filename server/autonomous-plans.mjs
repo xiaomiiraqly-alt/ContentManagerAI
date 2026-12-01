@@ -7,7 +7,7 @@ const defaults={enabled:false,intervalHours:24,horizonDays:7,dailyTarget:1,actio
 const fields=sql`enabled,interval_hours AS "intervalHours",horizon_days AS "horizonDays",daily_target AS "dailyTarget",action,revision`
 const runFields=sql`id,started_at AS "startedAt",trigger,action,status,reason,days`
 const settings=z.object({enabled:z.boolean(),intervalHours:z.number().int().min(1).max(168),horizonDays:z.number().int().min(1).max(31),
-  dailyTarget:z.number().int().min(1).max(20),action:z.enum(['observe','schedule-drafts']),revision:z.number().int().nonnegative()})
+  dailyTarget:z.number().int().min(1).max(20),action:z.enum(['observe','schedule-drafts','event-drafts']),revision:z.number().int().nonnegative()})
 
 async function role(tx,org,id){
   return (await tx.execute(sql`SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
@@ -19,11 +19,11 @@ async function applyRule(tx,org,trigger,actor=null){
     FROM autonomous_plan_rules WHERE org_id=${org} FOR UPDATE`)).rows[0]
   if(!rule?.enabled || (trigger==='timer' && !rule.due))return null
   const allowed=await role(tx,org,rule.owner_id)
-  const gate=(await tx.execute(sql`SELECT paused FROM process_worker_control WHERE singleton FOR SHARE`)).rows[0]
+  const gate=(await tx.execute(sql`SELECT paused OR NOT automation_allowed('planning',${org}) AS paused FROM process_worker_control WHERE singleton FOR SHARE`)).rows[0]
   const reason=allowed!=='admin'?'У владельца правила нет прав администратора':gate?.paused!==false?'Включена общая пауза':''
   const days=[]
   if(!reason){
-    if(rule.action==='schedule-drafts') {
+    if(rule.action!=='observe') {
       // The reserve and weekly-series writers take this same organization lock.
       await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
     }
@@ -55,6 +55,20 @@ async function applyRule(tx,org,trigger,actor=null){
             content=jsonb_set(m.content,'{date}',to_jsonb(${date}::text)) FROM available a
           WHERE m.id=a.id AND m.revision=a.revision AND m.planned_on IS NULL RETURNING m.id`)
         materials=moved.rows.map(row=>row.id)
+      }
+      if(needed && rule.action==='event-drafts'){
+        const platform=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} ORDER BY platform LIMIT 1`)).rows[0]?.platform
+        const events=(await tx.execute(sql`SELECT e.* FROM production_events e WHERE e.org_id=${org} AND e.event_date=${date}::date
+          AND NOT EXISTS(SELECT 1 FROM autonomous_event_drafts l WHERE l.event_id=e.id)
+          AND NOT EXISTS(SELECT 1 FROM planning_reserves r WHERE r.org_id=e.org_id AND r.day=e.event_date AND r.platform=${platform||''})
+          ORDER BY e.id LIMIT ${needed} FOR UPDATE OF e`)).rows
+        for(const e of platform?events:[]){
+          const id=randomUUID(),content={organization:org,title:e.title,editorialBrief:e.description,body:'',status:'draft',platforms:[platform],date,time:'',sources:[]}
+          await tx.execute(sql`INSERT INTO materials(id,org_id,title,content,planned_on) VALUES(${id},${org},${e.title},${JSON.stringify(content)}::jsonb,${date}::date)`)
+          await tx.execute(sql`INSERT INTO production_event_materials(event_id,material_id) VALUES(${e.id},${id})`)
+          await tx.execute(sql`INSERT INTO autonomous_event_drafts(event_id,material_id) VALUES(${e.id},${id})`)
+          materials.push(id)
+        }
       }
       days.push({date,planned,assigned:materials.length,remaining:needed-materials.length,materials})
     }

@@ -89,6 +89,19 @@ export function parseFeed(xml,feedUrl){
   return {feed,items,skipped}
 }
 
+export async function storeFeedItems(tx,org,actor,feed,{items,skipped}){
+    const source=(await tx.execute(sql`SELECT enabled FROM feed_sources WHERE org_id=${org} AND url=${feed} FOR UPDATE`)).rows[0]
+    if(!source?.enabled)throw Object.assign(new Error('Источник отключён или недоступен. Проверьте каталог.'),{statusCode:409})
+    let added=0
+    for(const entry of items.sort((a,b)=>a.url<b.url?-1:a.url>b.url?1:0)){
+      const result=await tx.execute(sql`INSERT INTO feed_candidates(id,org_id,feed_url,entry_key,article_url,title,source_excerpt,published_at,imported_by)
+        VALUES(${randomUUID()},${org},${feed},${entry.key},${entry.url},${entry.title},${entry.excerpt},${entry.publishedAt},${actor})
+        ON CONFLICT DO NOTHING RETURNING id`)
+      added+=result.rowCount
+    }
+    return {added,duplicates:items.length-added,skipped}
+  }
+
 export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await import('./read-public-feed.mjs')).readPublicFeed(url)){
   const base='/api/organizations/:id/feed-candidates'
   const decision=z.enum(['pending','accepted','dismissed'])
@@ -107,7 +120,7 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
   const sourceFields=z.object({title:z.string().trim().min(1).max(240),group:z.string().trim().max(120).default('')})
   app.get(base+'/sources',async req=>{
     const actor=await access(db,req,false,await user(req))
-    const result=await db.execute(sql`SELECT s.id,s.url,s.title,s.group_name,s.enabled,s.revision FROM feed_sources s
+    const result=await db.execute(sql`SELECT s.id,s.url,s.title,s.group_name,s.enabled,s.revision,s.poll_minutes,s.poll_checked_at,s.poll_result FROM feed_sources s
       JOIN memberships m ON m.org_id=s.org_id AND m.user_id=${actor.id} WHERE s.org_id=${req.params.id} ORDER BY s.group_name,s.title,s.id`)
     return result.rows
   })
@@ -120,10 +133,10 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
     if(!row.rowCount)fail(409,'Источник с этим адресом уже существует')
     return row.rows[0]
   }))
-  app.patch(base+'/sources/:source',async req=>write(req,async tx=>{
+  app.patch(base+'/sources/:source',async req=>write(req,async (tx,actor)=>{
     const id=z.uuid().parse(req.params.source)
-    const input=sourceFields.extend({enabled:z.boolean(),revision:z.number().int().positive()}).parse(req.body)
-    const row=await tx.execute(sql`UPDATE feed_sources SET title=${input.title},group_name=${input.group},enabled=${input.enabled},revision=revision+1
+    const input=sourceFields.extend({enabled:z.boolean(),pollMinutes:z.coerce.number().int().refine(n=>[0,15,60,360,1440].includes(n)).optional(),revision:z.number().int().positive()}).parse(req.body)
+    const row=await tx.execute(sql`UPDATE feed_sources SET title=${input.title},group_name=${input.group},enabled=${input.enabled},poll_minutes=coalesce(${input.pollMinutes??null},poll_minutes),poll_actor=CASE WHEN ${input.pollMinutes!==undefined} THEN ${actor.id}::uuid ELSE poll_actor END,next_poll_at=now(),revision=revision+1
       WHERE org_id=${req.params.id} AND id=${id} AND revision=${input.revision} RETURNING id,revision`)
     if(!row.rowCount)fail(409,'Источник изменён или недоступен. Обновите список.')
     return row.rows[0]
@@ -131,30 +144,18 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
   app.get(base,async req=>{
     const actor=await access(db,req,false,await user(req))
     const q=z.object({decision:decision.default('pending'),page:z.coerce.number().int().min(0).max(1000000).default(0)}).parse(req.query)
-    const found=await db.execute(sql`SELECT c.id,c.title,c.source_excerpt,c.feed_url,c.article_url,c.discovered_at,c.published_at,c.decision,c.material_id
+    const found=await db.execute(sql`SELECT c.id,c.title,c.source_excerpt,c.feed_url,c.article_url,c.research_sources,c.discovered_at,c.published_at,c.decision,c.material_id
       FROM feed_candidates c JOIN memberships m ON m.org_id=c.org_id AND m.user_id=${actor.id}
       WHERE c.org_id=${req.params.id} AND c.decision=${q.decision} ORDER BY c.discovered_at DESC,c.id LIMIT 31 OFFSET ${q.page*30}`)
     return {rows:found.rows.slice(0,30),hasMore:found.rows.length>30}
   })
-  async function importItems(tx,req,actor,feed,{items,skipped}){
-    const source=(await tx.execute(sql`SELECT enabled FROM feed_sources WHERE org_id=${req.params.id} AND url=${feed} FOR UPDATE`)).rows[0]
-    if(!source?.enabled)fail(409,'Источник отключён или недоступен. Проверьте каталог.')
-    let added=0
-    for(const entry of items.sort((a,b)=>a.url<b.url?-1:a.url>b.url?1:0)){
-      const result=await tx.execute(sql`INSERT INTO feed_candidates(id,org_id,feed_url,entry_key,article_url,title,source_excerpt,published_at,imported_by)
-        VALUES(${randomUUID()},${req.params.id},${feed},${entry.key},${entry.url},${entry.title},${entry.excerpt},${entry.publishedAt},${actor.id})
-        ON CONFLICT DO NOTHING RETURNING id`)
-      added+=result.rowCount
-    }
-    return {added,duplicates:items.length-added,skipped}
-  }
   app.post(base+'/import',{bodyLimit:7*maxBytes},async req=>write(req,async (tx,actor)=>{
     const {url,xml}=z.object({url:z.string().max(2048),xml:z.string().max(maxBytes)}).parse(req.body)
     const feed=httpUrl(url)
     if(!feed)fail(422,'Введите полный адрес RSS или Atom')
     await tx.execute(sql`INSERT INTO feed_sources(id,org_id,url,title) VALUES(${randomUUID()},${req.params.id},${feed},${new URL(feed).hostname})
       ON CONFLICT(org_id,url) DO NOTHING`)
-    return importItems(tx,req,actor,feed,parseFeed(xml,feed))
+    return storeFeedItems(tx,req.params.id,actor.id,feed,parseFeed(xml,feed))
   }))
   app.post(base+'/sources/:source/articles',async req=>write(req,async(tx,actor)=>{
     const id=z.uuid().parse(req.params.source)
@@ -164,7 +165,7 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
     if(!url)fail(422,'Введите полный адрес публикации')
     const source=(await tx.execute(sql`SELECT url FROM feed_sources WHERE org_id=${req.params.id} AND id=${id} FOR UPDATE`)).rows[0]
     if(!source)fail(404,'Источник недоступен')
-    return importItems(tx,req,actor,source.url,{items:[{
+    return storeFeedItems(tx,req.params.id,actor.id,source.url,{items:[{
       url,title:entry.title,excerpt:entry.excerpt,key:createHash('sha256').update(url).digest('hex'),
       publishedAt:entry.publicationDate?entry.publicationDate+'T00:00:00+03:00':null
     }],skipped:0})
@@ -177,8 +178,21 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
     if(!source?.enabled)fail(409,'Источник отключён или недоступен')
     if(!source.url.startsWith('https://'))fail(422,'Для сетевого чтения нужен адрес HTTPS')
     const xml=await readFeed(source.url)
-    return write(req,(tx,currentActor)=>importItems(tx,req,currentActor,source.url,parseFeed(xml,source.url)))
+    return write(req,(tx,currentActor)=>storeFeedItems(tx,req.params.id,currentActor.id,source.url,parseFeed(xml,source.url)))
   })
+  app.post(base+'/:candidate/research',async req=>write(req,async tx=>{
+    const id=z.uuid().parse(req.params.candidate)
+    const input=z.object({url:z.string().max(2048),excerpt:z.string().trim().min(1).max(3500),date:z.iso.date()}).parse(req.body)
+    const url=httpUrl(input.url)
+    if(!url)fail(422,'Введите полный адрес публикации')
+    const row=(await tx.execute(sql`SELECT research_sources,decision FROM feed_candidates WHERE id=${id} AND org_id=${req.params.id} FOR UPDATE`)).rows[0]
+    if(row?.decision!=='pending')fail(409,'Кандидат недоступен для исследования')
+    const sources=row.research_sources.filter(source=>source.url!==url)
+    if(sources.length>=20)fail(422,'Можно сохранить до 20 дополнительных источников')
+    sources.push({...input,url,id:randomUUID()})
+    await tx.execute(sql`UPDATE feed_candidates SET research_revision=research_revision+1,research_sources=${JSON.stringify(sources)}::jsonb WHERE id=${id}`)
+    return {sources}
+  }))
   app.post(base+'/:candidate/review',async req=>write(req,async (tx,actor)=>{
     const id=z.uuid().parse(req.params.candidate)
     const input=z.object({decision:z.enum(['accepted','dismissed']),publicationDate:z.iso.date().optional(),
@@ -195,7 +209,7 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
       if(!channel)fail(409,'Для учреждения не настроены площадки')
       material=randomUUID()
       const title=input.title??row.title
-      const content={organization:req.params.id,title,editorialBrief:input.editorialBrief??'',body:'',date:'',time:'',status:'draft',platforms:[channel.platform],sources:[{id:randomUUID(),date,url:row.article_url,excerpt:row.source_excerpt||row.title}]}
+      const content={organization:req.params.id,title,editorialBrief:input.editorialBrief??'',body:'',date:'',time:'',status:'draft',platforms:[channel.platform],sources:[{id:randomUUID(),date,url:row.article_url,excerpt:row.source_excerpt||row.title},...row.research_sources.filter(source=>source.url!==row.article_url)]}
       await tx.execute(sql`INSERT INTO materials(id,org_id,title,content) VALUES(${material},${req.params.id},${title},${JSON.stringify(content)}::jsonb)`)
     }
     await tx.execute(sql`UPDATE feed_candidates SET decision=${input.decision},material_id=${material},reviewed_by=${actor.id},reviewed_at=now() WHERE id=${id}`)

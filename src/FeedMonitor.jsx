@@ -1,5 +1,6 @@
 import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
 import {useEffect,useState} from 'react'
+import {SourceSearch} from './SourceSearch'
 import {api} from './Access'
 
 const statuses={pending:'На проверке',accepted:'В банке идей',dismissed:'Отклонённые'}
@@ -38,6 +39,9 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
         {editable && <><form className="fields" onSubmit={e=>save(e,row)}>
           <label>Название<input name="title" required defaultValue={row.title} maxLength="240"/></label>
           <label>Группа<input name="group" defaultValue={row.group_name} maxLength="120"/></label>
+          <label>Период опроса<select name="pollMinutes" defaultValue={row.poll_minutes||0} disabled={!row.url.startsWith('https://')}>
+            {[[0,'Вручную'],[15,'15 минут'],[60,'Час'],[360,'6 часов'],[1440,'Сутки']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+          {row.poll_checked_at && <small>{dateFormat.format(new Date(row.poll_checked_at))} · {row.poll_result}</small>}
           <label><input type="checkbox" name="enabled" defaultChecked={row.enabled}/> Источник включён</label>
           <button className="secondary" disabled={busy}>Сохранить источник</button>
         </form>{row.enabled && row.url.startsWith('https://') && <button className="secondary" disabled={busy} onClick={()=>perform(async()=>{
@@ -46,6 +50,26 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
         })}>Получить свежие записи</button>}</>}
       </details>)}
     </section>)}
+  </details>
+}
+
+function CandidateResearch({row,base,organization}){
+  const [fields,setFields]=useState({url:'',date:'',excerpt:''}),[sources,setSources]=useState(row.research_sources||[])
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  async function save(event){
+    event.preventDefault();setBusy(true);setError('')
+    try{
+      const data=await api(base+'/'+row.id+'/research','POST',fields)
+      setSources(data.sources);setFields({url:'',date:'',excerpt:''})
+    }catch(cause){setError(cause.message)}finally{setBusy(false)}
+  }
+  return <details><summary>Исследовать тему и прикрепить источники</summary>
+    <SourceSearch organization={organization} onSelect={item=>setFields({url:item.url,date:item.date||'',excerpt:item.excerpt||''})} selectionBlocked={busy}/>
+    <form className="fields" onSubmit={save}><fieldset disabled={busy}>{[['url','Ссылка на источник','url'],['date','Проверенная дата публикации','date'],['excerpt','Проверенная выдержка','text']].map(([key,title,type])=>
+      <label key={key}>{title}<input type={type} required maxLength={key==='url'?2048:3500} value={fields[key]} onChange={event=>setFields({...fields,[key]:event.target.value})}/></label>)}
+      <button className="secondary">Прикрепить к кандидату</button></fieldset></form>
+    {error && <p role="alert">{error}</p>}
+    <ul>{sources.map(source=><li key={source.id}><a href={source.url} target="_blank" rel="noreferrer">{source.date}</a> · {source.excerpt}</li>)}</ul>
   </details>
 }
 
@@ -181,6 +205,7 @@ function FeedQueue({organization,onAccepted}){
         <a href={row.article_url} target="_blank" rel="noopener noreferrer">{row.title}</a>
         <small>Источник: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{row.feed_url}</a></small>
         <small>{row.published_at?'Опубликовано '+dateFormat.format(new Date(row.published_at)):'Дата публикации не указана'} · Обнаружено {dateFormat.format(new Date(row.discovered_at))}</small>
+        {editable && decision==='pending' && <CandidateResearch row={row} base={base} organization={organization.id}/>}
         {editable && decision==='pending' && <CandidateReview row={row} organizationId={organization.id} busy={busy} onReview={review} onQueued={setQueuedAi}/>}
       </li>)}</ul>:<p>Кандидатов с этим статусом нет.</p>}
       {(page>0||result.hasMore) && <nav aria-label="Страницы кандидатов">

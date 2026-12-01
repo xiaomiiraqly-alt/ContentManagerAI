@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 
-const actionLabels={observe:'Только показать дефицит','schedule-drafts':'Распределить черновики банка по свободным датам'}
+const actionLabels={'event-drafts':'Создавать черновики из зарегистрированных событий на свободные даты',observe:'Только показать дефицит','schedule-drafts':'Распределить черновики банка по свободным датам'}
 const statusLabels={completed:'Завершён',done:'Завершён',skipped:'Пропущен',failed:'Ошибка',paused:'Пауза'}
 
 export function AutonomousPlan({organization,onChanged}){

@@ -30,6 +30,8 @@ export function registerEditorialProcesses(app,db,user,fail){
       }
       const runs=(await tx.execute(sql`SELECT id,definition_id,definition_revision,blueprint,input,state,paused,revision,
         to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+        (SELECT jsonb_agg(j ORDER BY j.id DESC) FROM (SELECT id,step,state,happened_at FROM process_step_events WHERE run_id=r.id ORDER BY id DESC LIMIT 200) j) AS journal,
+        (SELECT jsonb_agg(op ORDER BY op.started_at DESC) FROM (SELECT id,process_step_id,started_at,model,tokens,response_status FROM ai_operations WHERE process_run_id=r.id AND org_id=r.org_id ORDER BY started_at DESC LIMIT 200) op) AS usage,
         coalesce((SELECT jsonb_agg(jsonb_build_object('revision',h.revision,'input',h.input,'steps',h.steps,'changed_at',h.changed_at) ORDER BY h.revision DESC)
           FROM editorial_process_input_history h WHERE h.run_id=r.id),'[]'::jsonb) AS revisions FROM editorial_process_runs r
         WHERE org_id=${org} ${filter} ORDER BY r.created_at DESC,r.id LIMIT 51`)).rows

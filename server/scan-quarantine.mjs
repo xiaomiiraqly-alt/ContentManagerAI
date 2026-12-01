@@ -4,6 +4,7 @@ import {registerKnowledgeIndexWorker} from './knowledge-index-worker.mjs'
 import {registerDeferredAiWorker} from './deferred-editor-ai.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {processModelExecutor} from './editorial-ai.mjs'
+import {registerFeedPollWorker} from './feed-poll-worker.mjs'
 import {registerAutonomousWorker} from './autonomous-plans.mjs'
 import {registerProcessWorker} from './process-worker.mjs'
 import {registerMaxStatisticsWorker} from './max-statistics.mjs'
@@ -67,6 +68,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   const pool=new pg.Pool({connectionString:process.env.DATABASE_URL})
   const boss=await openQueue(process.env.DATABASE_URL)
   await registerScanWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
+  await registerFeedPollWorker(boss,pool)
   await registerAutonomousWorker(boss,pool)
   await registerDeferredAiWorker(boss,pool)
   await registerArchiveImportWorker(boss,pool)

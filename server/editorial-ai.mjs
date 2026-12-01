@@ -26,6 +26,8 @@ export function monthlyAiLimit(org,env=process.env) {
 }
 
 export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,previewPrompt,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
+  if(!(await db.execute(sql`SELECT automation_allowed('generation',${input.organization}) AS allowed`)).rows[0]?.allowed)
+    return {status:409,error:'Генерация отключена в центре автоматизации'}
   await verifyKnowledgeCitations(db,input.organization,input.evidence??[])
   const rule=(await db.execute(sql`SELECT revision,rule_text FROM ai_editorial_rules WHERE org_id=${input.organization} ORDER BY revision DESC LIMIT 1`)).rows[0]
   const routes=(await db.execute(sql`SELECT action,model,fallback FROM local_model_routes WHERE org_id=${input.organization}`)).rows

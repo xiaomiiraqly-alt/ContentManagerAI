@@ -101,9 +101,19 @@ function QueryResult({organizationNames,result,empty,page,setPage,onMaterial,sea
     <PageNav page={page} hasMore={result.data.hasMore} select={setPage}/></>
 }
 
-function Desk({organizationNames,organization,onMaterial,focusSearch,initialSection,initialType}){
-  const [scope,setScope]=useState(organization),[section,setSection]=useState(Object.hasOwn(sections,initialSection)?initialSection:'today'),[page,setPage]=useState(0)
-  const [term,setTerm]=useState(''),[query,setQuery]=useState(''),[type,setType]=useState(Object.hasOwn(searchTypes,initialType)?initialType:'all'),[searchPage,setSearchPage]=useState(0)
+function Desk({userId,organizationNames,organization,onMaterial,focusSearch,initialSection,initialType}){
+  const storageKey=userId?'cm.search.'+JSON.stringify([userId,organization,initialType,focusSearch]):null
+  const [saved]=useState(()=>{
+    try{return JSON.parse(sessionStorage.getItem(storageKey))||{}}catch{return {}}
+  })
+  const allowedScope=organization==='all' && organizationNames.has(saved.scope)?saved.scope:organization
+  const [scope,setScope]=useState(allowedScope),[section,setSection]=useState(Object.hasOwn(sections,initialSection)?initialSection:'today'),[page,setPage]=useState(0)
+  const [term,setTerm]=useState(String(saved.term||'').slice(0,160)),[query,setQuery]=useState(String(saved.query||'').slice(0,160))
+  const [type,setType]=useState(Object.hasOwn(searchTypes,saved.type)?saved.type:Object.hasOwn(searchTypes,initialType)?initialType:'all')
+  const [searchPage,setSearchPage]=useState(Number.isInteger(saved.searchPage)?Math.max(0,Math.min(10000,saved.searchPage)):0)
+  useEffect(()=>{
+    try{if(storageKey)sessionStorage.setItem(storageKey,JSON.stringify({scope,term,query,type,searchPage}))}catch{/* Storage is optional. */}
+  },[storageKey,scope,term,query,type,searchPage])
   const [revision,setRevision]=useState(0)
   const inputRef=useRef(null),detailsRef=useRef(null)
   const overviewPath='/operations/overview?'+new URLSearchParams({organization:scope,section,page})
@@ -173,6 +183,6 @@ function Desk({organizationNames,organization,onMaterial,focusSearch,initialSect
   </main>
 }
 
-export function OperationsDesk({organizationNames,organization='all',onMaterial,focusSearch=false,initialSection='today',initialType='all'}){
-  return <Desk organizationNames={organizationNames} key={[organization,initialSection,initialType,focusSearch].join('/')} organization={organization} onMaterial={onMaterial} focusSearch={focusSearch} initialSection={initialSection} initialType={initialType}/>
+export function OperationsDesk({userId,organizationNames,organization='all',onMaterial,focusSearch=false,initialSection='today',initialType='all'}){
+  return <Desk userId={userId} organizationNames={organizationNames} key={[organization,initialSection,initialType,focusSearch].join('/')} organization={organization} onMaterial={onMaterial} focusSearch={focusSearch} initialSection={initialSection} initialType={initialType}/>
 }

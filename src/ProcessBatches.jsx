@@ -57,10 +57,10 @@ function BatchPanel({organization,open,onDraft}){
   useEffect(()=>{
     let active=true
     const number=++requestNumber.current
-    Promise.all([api(pageUrl),editable?api('/posts'):[],editable?api(base+'/processes'):{definitions:[]}])
-      .then(([result,materials,processes])=>{
+    Promise.all([api(pageUrl),editable?api('/posts'):[],editable?api(base+'/processes'):{definitions:[]},editable?api(collection+'/inputs'):[]])
+      .then(([result,materials,processes,inputs])=>{
         if(!active || number!==requestNumber.current)return
-        setHasMore(result.hasMore);setBatches(result.batches);setPosts(materials.filter(post=>post.organization===organization.id));setDefinitions(processes.definitions)
+        setHasMore(result.hasMore);setBatches(result.batches);setPosts([...materials.filter(post=>post.organization===organization.id),...inputs]);setDefinitions(processes.definitions)
         setError('');setPollError('')
       }).catch(e=>{if(active && number===requestNumber.current)setError(e.message)})
     return ()=>{active=false}
@@ -115,7 +115,7 @@ function BatchPanel({organization,open,onDraft}){
     setSelection(previous=>{
       const ids=new Set(previous.map(item=>item.id))
       const extra=items.filter(item=>!ids.has(item.id)).slice(0,maxItems-previous.length)
-      return [...previous,...extra.map(({id,revision,title})=>({id,revision,title}))]
+      return [...previous,...extra.map(({id,revision,title,kind})=>({id,revision,title,kind}))]
     })
   }
   async function start(event){
@@ -123,7 +123,7 @@ function BatchPanel({organization,open,onDraft}){
     if(!selection.length || !definition || stale.length)return
     await perform(async()=>{
       const payload={name:name.trim(),definitionId:definition.id,definitionRevision:definition.revision,
-        materials:selection.map(({id,revision})=>({id,revision})),tokenLimit:limit===''?null:Number(limit)}
+        materials:selection.map(({id,revision,kind})=>({id,revision,kind})),tokenLimit:limit===''?null:Number(limit)}
       const signature=JSON.stringify(payload)
       if(pendingRequest.current?.signature!==signature)pendingRequest.current={id:crypto.randomUUID(),signature}
       await api(collection,'POST',{...payload,id:pendingRequest.current.id})
@@ -161,7 +161,7 @@ function BatchPanel({organization,open,onDraft}){
       <div className="wide grid max-h-72 gap-2 overflow-auto">{visible.map(post=><label key={post.id}>
         <input type="checkbox" checked={selectedIds.has(post.id)} disabled={!selectedIds.has(post.id) && selection.length>=maxItems}
           onChange={e=>e.target.checked?add([post]):setSelection(list=>list.filter(item=>item.id!==post.id))}/>
-        {' '}{post.title} · {post.date || 'Банк идей'} · {statuses[post.status] || post.status}
+        {' '}{post.title} · {post.date || 'Банк идей'} · {({event:'Событие',candidate:'Кандидат мониторинга'})[post.kind] || statuses[post.status] || post.status}
       </label>)}
       {!visible.length && <p>{posts.length?'Материалы по запросу не найдены':'В учреждении пока нет материалов'}</p>}</div>
       <button className="primary" disabled={!name.trim() || !selection.length || !definition || stale.length>0}>Запустить пакет</button>

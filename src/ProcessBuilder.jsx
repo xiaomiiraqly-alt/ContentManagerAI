@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {validateProcess} from './process-graph'
 
-const kinds={input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
+const kinds={search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
 const statuses={pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 
 function newDefinition(organization,preset='publication'){
@@ -82,6 +82,12 @@ function RunView({run,busy,editable,canApprove,act}){
       <p>Зависимые этапы пересчитаются. Прежние подтверждения этих этапов потребуется получить заново.</p>
       <button className="secondary" disabled={busy || newInput===run.input} onClick={()=>act(run,'change-input',undefined,undefined,newInput)}>Применить к запуску</button>
     </details>}
+    {!!run.journal?.length && <details><summary>Журнал выполнения</summary><ol>{run.journal.map(event=><li key={event.id}>
+      {new Date(event.happened_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {event.step} · {statuses[event.state]||event.state}
+    </li>)}</ol></details>}
+    {!!run.usage?.length && <details><summary>Модель и расход по шагам</summary><ul>{run.usage.map(op=><li key={op.id}>
+      {op.process_step_id} · {op.model||'Модель не сообщена'} · {op.tokens==null?'Расход неизвестен':op.tokens+' токенов'} · {op.response_status||'Выполняется'}
+    </li>)}</ul></details>}
     {run.revisions?.length>0 && <details><summary>История заменённых результатов</summary>
       {run.revisions.map(record=><details key={record.revision}><summary>Версия {record.revision} · {new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'}).format(new Date(record.changed_at))} МСК</summary>
         <p className="whitespace-pre-wrap">{record.input}</p>{Object.entries(record.steps).map(([id,step])=>
@@ -121,7 +127,7 @@ function Builder({organization,open}){
   const retry=useRef(null),requestNumber=useRef(0)
   const [pollError,setPollError]=useState('')
   const watch=(data?.runs || []).filter(run=>!run.paused && run.blueprint.steps.some(step=>
-    step.kind==='model' && (run.state[step.id]?.status==='running' || (!run.state[step.id]?.held && ['queued','deferred'].includes(run.state[step.id]?.status))))).map(run=>run.id).join(',')
+    ['model','search','render','fact','handoff'].includes(step.kind) && (run.state[step.id]?.status==='running' || (!run.state[step.id]?.held && ['queued','deferred'].includes(run.state[step.id]?.status))))).map(run=>run.id).join(',')
   const poll=open && !busy && Boolean(watch)
   useEffect(()=>{
     let active=true

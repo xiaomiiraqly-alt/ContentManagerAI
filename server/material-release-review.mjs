@@ -3,7 +3,7 @@ import {runEditorialAi} from './editorial-ai.mjs'
 import {editorialInputs} from '../src/editorial-evidence.js'
 import {assessEditorialHistory} from './editorial-repeats.mjs'
 import {mediaIds} from './perceptual-repeats.mjs'
-import {compareSources} from '../src/source-comparison.js'
+import {compareSources,comparisonKey} from '../src/source-comparison.js'
 const reject=(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})}
 export async function independentReleaseReview(db,id,revision,actor,root){
   const row=(await db.execute(sql`SELECT p.*,m.role FROM materials p JOIN memberships m ON m.org_id=p.org_id
@@ -13,7 +13,7 @@ export async function independentReleaseReview(db,id,revision,actor,root){
   const open=facts.find(f=>['disputed','outdated'].includes(f.state)||f.due&&f.due<today)
   if(open)reject(409,'Перед согласованием обновите утверждение: '+open.claim)
   const conflict=compareSources(sources)
-  if(conflict.length && !post.sourceConflict?.trim())reject(409,'Сверьте расхождения источников и запишите решение: '+conflict[0].reason)
+  if(conflict.length && !(post.sourceResolution?.note?.trim() && post.sourceResolution.key===comparisonKey(sources)))reject(409,'Сверьте расхождения источников и запишите решение: '+conflict[0].reason)
   const configured=process.env.EDITOR_AI_REVIEW_MODEL || (await db.execute(sql`SELECT 1 FROM local_model_routes WHERE org_id=${row.org_id} AND action='review'
     UNION ALL SELECT 1 FROM free_ai_routes r JOIN free_ai_providers p ON p.id=r.provider_id WHERE p.org_id=${row.org_id} AND p.enabled AND r.operation='review' LIMIT 1`)).rowCount
   const history=await assessEditorialHistory(db,root,row.org_id,actor,{id,days:90,offset:0,title:row.title,body:row.body,tag:post.tag??'',

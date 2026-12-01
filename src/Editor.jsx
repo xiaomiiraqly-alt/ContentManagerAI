@@ -4,6 +4,7 @@ import {editorialTasks,taskLabels} from './editorial-tasks'
 import {EditorialRepeats} from './EditorialRepeats'
 import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
+import {compareSources,comparisonKey} from './source-comparison'
 import {IntakeScenario} from './IntakeScenario'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import VisualProject,{VideoStoryboard} from './VisualProject'
@@ -309,7 +310,7 @@ function MaterialFacts({facts,sources,onChange,materials}) {
   </details>
 }
 
-function MaterialSources({organization,items,note,onItems,onNote,topic}) {
+function MaterialSources({organization,items,note,onItems,onNote,topic,resolution,onResolution}) {
   const empty={url:'',date:'',excerpt:''}
   const [entry,setEntry]=useState(empty)
   const [error,setError]=useState('')
@@ -374,6 +375,9 @@ function MaterialSources({organization,items,note,onItems,onNote,topic}) {
     </div>}
     <label>В чём расходятся источники<textarea value={note} rows={2} maxLength={2000}
       onChange={e=>onNote(e.target.value)} placeholder="Укажите спорные сведения для сверки"/></label>
+    {compareSources(items).map((hit,i)=><details key={i}><summary>{hit.reason}</summary><blockquote>{hit.left}</blockquote><blockquote>{hit.right}</blockquote></details>)}
+    {compareSources(items).length>0 && <label>Какое утверждение принято и на каком основании?<textarea maxLength={2000}
+      value={resolution?.key===comparisonKey(items)?resolution.note:''} onChange={e=>onResolution({key:comparisonKey(items),note:e.target.value})}/></label>}
     {note.trim() && <p className="text-amber-800">Есть расхождение в источниках</p>}
   </details>
 }
@@ -902,7 +906,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             {post.archiveOrigin && <p className="wide">Архивная публикация от {post.archiveOrigin.date} · <a href={post.archiveOrigin.url} target="_blank" rel="noreferrer">Открыть оригинал</a></p>}
             <MaterialSources topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
-                fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)}/>
+                fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)} resolution={draft.sourceResolution} onResolution={v=>update('sourceResolution',v)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
             <VisualProject key={draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
             <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>

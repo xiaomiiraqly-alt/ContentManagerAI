@@ -132,6 +132,7 @@ test('реестр проверяет права, бесплатность, об
   const sharedTake=(id,model)=>reserveFreeAiRoute(db,{...common,id,model,revision:1,tokens:10})
   const simultaneous=await Promise.all([sharedTake(sharedA,name),sharedTake(sharedB,name)])
   assert.equal(simultaneous.filter(s=>s.ok).length,1)
+  assert.ok(new Date(simultaneous.find(s=>!s.ok).retryAt).getTime()>Date.now()+23*3600000)
   assert.equal(simultaneous.find(s=>s.ok).route.modelOptions.temperature,0.3)
   assert.ok((await sharedTake(sharedB,'other-group-model')).ok)
   await pool.query("UPDATE memberships SET role='viewer' WHERE user_id=$1",[actors.editor])

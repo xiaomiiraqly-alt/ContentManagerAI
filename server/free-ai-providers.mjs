@@ -185,8 +185,25 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
       const keys=['concurrency','requestsMinute','requestsDay','tokensMinute','tokensDay']
       if(!controls.some(c=>keys.some(k=>c[k]!=null)))continue
       const used=await counters(onlyModel)
-      if(controls.some(c=>keys.some(k=>c[k]!=null && Number(used[k])+(k.startsWith('tokens')?tokens:1)>c[k])))
-        return {ok:false,reason:'quota',retryAt:new Date(Date.now()+60000)}
+      let retry=0
+      for(const key of keys){
+        const limits=controls.map(c=>c[key]).filter(n=>n!=null)
+        if(!limits.length)continue
+        const cap=Math.min(...limits),weight=key.startsWith('tokens')?tokens:1
+        const shortage=Number(used[key])+weight-cap
+        if(shortage<=0)continue
+        // Determine when enough reservations leave this sliding window to admit the request.
+        const seconds=key.endsWith('Day')?86400:key==='concurrency'?1800:60
+        const amount=key.startsWith('tokens')?sql`reserved_tokens`:sql`1`
+        const released=(await tx.execute(sql`SELECT reserved_at+${seconds}*interval '1 second' AS available FROM (
+          SELECT reserved_at,id,sum(${amount}) OVER(ORDER BY reserved_at,id) AS freed FROM free_ai_reservations
+          WHERE provider_id IN (${ids}) AND (${onlyModel}::text IS NULL OR model=${onlyModel}) AND reserved_at>now()-${seconds}*interval '1 second'
+            AND (${key}!='concurrency' OR completed_at IS NULL)
+        ) slots WHERE freed>=${shortage} ORDER BY reserved_at,id LIMIT 1`)).rows[0]
+        const next=key==='concurrency'?Date.now()+60000:released?new Date(released.available).getTime():Date.now()+seconds*1000
+        retry=Math.max(retry,next)
+      }
+      if(retry)return {ok:false,reason:'quota',retryAt:new Date(retry)}
     }
     const requestId=randomUUID()
     await tx.execute(sql`INSERT INTO free_ai_reservations(id,provider_id,provider_revision,actor_id,operation,model) VALUES(

@@ -1,3 +1,4 @@
+import {registerPublicationCopies} from './publication-copy.mjs'
 import {registerPhotoAnalysis} from './photo-analysis.mjs'
 import {registerVisualLayouts} from './visual-layout.mjs'
 import {registerMediaPreview} from './media-preview.mjs'
@@ -14,6 +15,7 @@ const filters=z.object({q:z.string().trim().max(200).default(''),folder:z.string
 const pageSize=30
 
 export function registerMediaLibrary(app,db,user,fail){
+  registerPublicationCopies(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
   registerPhotoAnalysis(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
   registerVisualLayouts(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
   registerMediaPreview(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))

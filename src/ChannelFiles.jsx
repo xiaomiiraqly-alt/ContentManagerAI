@@ -31,9 +31,11 @@ export async function makePackage(post,platform,{approved=false}={}) {
     const expected=approved?post.approvedFiles?.[file.id]:null
     if(approved && post.approvedFiles && !expected)throw new Error('Вложение отсутствует в согласованной версии.')
     if(expected?.sha256 && asset.sha256!==expected.sha256)throw new Error('Файл «'+asset.name+'» отличается от согласованной версии.')
-    const name=String(index+1).padStart(2,'0')+'-'+archiveName(expected?.name??asset.name)
-    const download='/api'+path+'/download?sha256='+encodeURIComponent(asset.sha256)
-    originals.push({name,originalName:asset.name,bytes:asset.bytes,sha256:asset.sha256,download})
+    const base=path+'/publication-copy?sha256='+encodeURIComponent(asset.sha256)
+    const copy=await api(base+'&info=1')
+    const name=String(index+1).padStart(2,'0')+'-'+archiveName(copy.name)
+    const download='/api'+base+'&copy='+encodeURIComponent(copy.sha256)
+    originals.push({name,originalName:asset.name,bytes:copy.bytes,sha256:copy.sha256,sourceSha256:asset.sha256,download})
     const latest=await api(path+'/rights')
     const rights=approved?expected?.rights:latest
     if(rights?.revision)attributions.push(rightsText(name,rights))

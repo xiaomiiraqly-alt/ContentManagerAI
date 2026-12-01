@@ -1,3 +1,4 @@
+import {publishBytes} from './publication-copy.mjs'
 import {readFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {createHash} from 'node:crypto'
@@ -34,17 +35,18 @@ async function loadAttachment(tx,file,expected,organization,caption,root,platfor
   try{bytes=await readFile(resolve(root,file.id))}catch{return {reason:'Не удалось прочитать оригинал'}}
   if(bytes.length!==asset.bytes || createHash('sha256').update(bytes).digest('hex')!==expected.sha256)
     return {reason:'Оригинал отличается от согласованной версии'}
-  const png=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
-  const jpeg=bytes.subarray(0,3).toString('hex')==='ffd8ff'
+  let copy
+  try{copy=await publishBytes(bytes,expected.name)}catch(e){return {reason:e.message}}
+  bytes=copy.bytes
   let kind='document',mime='application/octet-stream'
-  if(png || jpeg){
-    if(platform==='telegram' && asset.bytes>10*1024*1024)return {reason:'Фото превышает 10 МБ. Используйте ручную выдачу'}
+  if(copy.photo){
+    if(platform==='telegram' && bytes.length>10*1024*1024)return {reason:'Фото превышает 10 МБ. Используйте ручную выдачу'}
     kind='photo'
-    mime=png?'image/png':'image/jpeg'
+    mime=copy.mime
   }else if(/\.mp4$/i.test(expected.name)){
     if(bytes.length<16 || bytes.toString('ascii',4,8)!=='ftyp')return {reason:'Файл MP4 не распознан. Проверьте оригинал'}
     kind='video'
     mime='video/mp4'
   }
-  return {kind,caption,blob:new Blob([bytes],{type:mime}),name:expected.name}
+  return {kind,caption,blob:new Blob([bytes],{type:mime}),name:copy.name}
 }

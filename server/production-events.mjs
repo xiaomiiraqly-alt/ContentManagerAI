@@ -1,3 +1,5 @@
+import {registerEvidence} from './intake-evidence.mjs'
+import {registerFactNotices} from './fact-notices.mjs'
 import {registerBotSettings} from './intake-bot-settings.mjs'
 import {registerQuestions} from './intake-questions.mjs'
 import {registerIdeaRanking} from './idea-ranking.mjs'
@@ -28,7 +30,7 @@ const fact = z.strictObject({
 }).refine(f=>f.state!=='confirmed' || Boolean(f.sourceUrl && f.sourceDate && f.excerpt))
 const event = z.strictObject({
   revision:z.number().int().nonnegative(),mutation:z.uuid(),title:z.string().trim().min(1).max(240),
-  ownerId:z.uuid().nullable().optional(),description:z.string().trim().max(8000),eventDate:date,validUntil:date,materialIds:ids,facts:z.array(fact).max(80),
+  organizer:z.string().trim().max(500).optional(),attachmentIds:z.array(z.uuid()).max(10).optional(),ownerId:z.uuid().nullable().optional(),description:z.string().trim().max(8000),eventDate:date,validUntil:date,materialIds:ids,facts:z.array(fact).max(80),
 }).refine(e=>(!e.eventDate || !e.validUntil || e.validUntil>=e.eventDate) &&
   new Set(e.facts.map(f=>f.id)).size===e.facts.length && e.facts.every(f=>f.materialIds.every(id=>e.materialIds.includes(id))))
 const tracking = z.strictObject({
@@ -46,6 +48,8 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
       WHERE org_id=${org} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
     if(!row || (write && !['editor','approver','admin'].includes(row.role)))fail(403,'Недостаточно прав в организации.')
   }
+  registerEvidence(app,db,user,access,fail,env)
+  registerFactNotices(app,db,user,access,fail)
   registerBotSettings(app,db,user,access,fail,env)
   registerQuestions(app,db,user,access,fail,env,transport)
   registerIntakeBots(app,db,fail,env,transport)
@@ -107,7 +111,7 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
     return db.transaction(async tx=>{
       await access(tx,actor,org)
       const header=(await tx.execute(sql`SELECT id,title,description,coalesce(event_date::text,'') AS "eventDate",
-        coalesce(valid_until::text,'') AS "validUntil",owner_id AS "ownerId",revision FROM production_events WHERE id=${id} AND org_id=${org} FOR SHARE`)).rows[0]
+        coalesce(valid_until::text,'') AS "validUntil",proposal,organizer,attachment_ids AS "attachmentIds",owner_id AS "ownerId",revision FROM production_events WHERE id=${id} AND org_id=${org} FOR SHARE`)).rows[0]
       if(!header)fail(404,'Информационный повод недоступен.')
       const materials=(await tx.execute(sql`SELECT m.id,m.title FROM production_event_materials l JOIN materials m ON m.id=l.material_id
         WHERE l.event_id=${id} AND m.org_id=${org} ORDER BY m.title,m.id`)).rows
@@ -118,7 +122,7 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
         FROM production_event_facts f LEFT JOIN users u ON u.id=f.checked_by WHERE f.event_id=${id} ORDER BY f.ordinal,f.id`)).rows
       const assets=(await tx.execute(sql`SELECT DISTINCT a.id,a.name,a.state FROM production_intake_links l JOIN materials m ON m.id=l.intake_id
         CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(m.content->'intakeAssetIds',jsonb_build_array(m.content->>'intakeAssetId'))) f(id)
-        JOIN assets a ON a.id::text=f.id AND a.org_id=${org} WHERE l.event_id=${id} ORDER BY a.name,a.id`)).rows
+        JOIN assets a ON a.id::text=f.id AND a.org_id=${org} WHERE l.event_id=${id} UNION SELECT a.id,a.name,a.state FROM assets a WHERE a.org_id=${org} AND ${JSON.stringify(header.attachmentIds)}::jsonb ? a.id::text ORDER BY name,id`)).rows
       return {...header,materials,facts,assets}
     })
   })
@@ -144,6 +148,12 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,event_date=excluded.event_date,
           owner_id=CASE WHEN ${data.ownerId===undefined} THEN production_events.owner_id ELSE excluded.owner_id END,valid_until=excluded.valid_until,updated_by=excluded.updated_by,updated_at=now(),revision=production_events.revision+1,
           last_mutation=excluded.last_mutation,mutation_hash=excluded.mutation_hash`)
+      if(data.attachmentIds){
+        const found=await tx.execute(sql`SELECT 1 FROM assets WHERE org_id=${org} AND state IN ('clean','quarantine') AND ${JSON.stringify(data.attachmentIds)}::jsonb ? id::text FOR SHARE`)
+        if(found.rowCount!==data.attachmentIds.length)fail(422,'Выберите доступные оригиналы своей организации.')
+      }
+      await tx.execute(sql`UPDATE production_events SET organizer=coalesce(${data.organizer??null},organizer),
+        attachment_ids=coalesce(${data.attachmentIds?JSON.stringify(data.attachmentIds):null}::jsonb,attachment_ids) WHERE id=${id}`)
       await tx.execute(sql`INSERT INTO production_event_materials SELECT ${id},value::uuid FROM jsonb_array_elements_text(${JSON.stringify(data.materialIds)}::jsonb)
         ON CONFLICT DO NOTHING`)
       const rows=data.facts.map((f,ordinal)=>({...f,ordinal}))
@@ -176,7 +186,7 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
       await access(tx,actor,org)
       const rows=await tx.execute(sql`SELECT m.id,m.title,m.body,m.content->'intakeOrigin' AS origin,coalesce(t.status,'new') AS status,t.assignee,
         coalesce(t.requested_details,'') AS "requestedDetails",coalesce(t.revision,0) AS revision
-        FROM materials m LEFT JOIN intake_tracking t ON t.material_id=m.id WHERE m.org_id=${org} AND m.content->>'intake'='true'
+        FROM materials m LEFT JOIN intake_tracking t ON t.material_id=m.id WHERE m.org_id=${org} AND m.content->>'intake'='true' AND NOT EXISTS(SELECT 1 FROM intake_merges g WHERE g.child_id=m.id)
         AND ${status==='all'?sql`true`:sql`coalesce(t.status,'new')=${status}`}
         AND ${owner==='mine'?sql`t.assignee=${actor.id}`:owner==='unassigned'?sql`t.assignee IS NULL`:sql`true`}
         AND strpos(lower(m.title),lower(${q}))>0 ORDER BY m.title,m.id LIMIT 50 OFFSET ${offset}`)

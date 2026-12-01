@@ -1,3 +1,4 @@
+import {FactNotices} from './FactNotices'
 import {ProductionTasks} from './ProductionTasks'
 import {useEffect,useState} from 'react'
 import {api} from './Access'
@@ -33,6 +34,7 @@ export function MaterialNotifications({organization,onMaterial}){
   }
   const current=result?.organization===organization?result:null
   return <section aria-labelledby="notifications-title"><h1 id="notifications-title">Уведомления</h1>
+    <FactNotices organization={organization} onMaterial={onMaterial}/>
     <ProductionTasks organization={organization} onMaterial={onMaterial}/>
     {current?.error && <p role="alert">{current.error}</p>}
     {!current && <p role="status">Загрузка…</p>}

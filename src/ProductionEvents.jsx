@@ -1,3 +1,4 @@
+import {uploadOriginal} from './original-upload'
 import {IntakeBots,BotQuestions} from './IntakeBots'
 import {EventMaterial,IntakeProposal} from './IntakeProduction'
 import {useEffect,useRef,useState} from 'react'
@@ -57,7 +58,7 @@ function EventForm({path,initial,onClose,onSaved}){
     setBusy(true);setError('')
     try{
       const {revision,title,description,eventDate,validUntil}=draft
-      await api(path+'/'+draft.id,'PUT',{revision,title,description,eventDate,validUntil,mutation:mutation.current,...(draft.ownerId!==undefined?{ownerId:draft.ownerId}:{}),
+      await api(path+'/'+draft.id,'PUT',{revision,title,description,eventDate,validUntil,mutation:mutation.current,organizer:draft.organizer??'',attachmentIds:draft.attachmentIds??[],...(draft.ownerId!==undefined?{ownerId:draft.ownerId}:{}),
         materialIds:draft.materials.map(m=>m.id),facts:draft.facts.map(({checkedBy,checkedAt,...fields})=>fields)})
       onSaved()
     }catch(e){setError(e.message)}finally{setBusy(false)}
@@ -66,6 +67,13 @@ function EventForm({path,initial,onClose,onSaved}){
     <legend>{initial.revision?'Информационный повод':'Новый информационный повод'}</legend>
     <label>Название повода<input required maxLength={240} value={draft.title} onChange={e=>edit({title:e.target.value})}/></label>
     <label>Описание<textarea rows={3} maxLength={8000} value={draft.description} onChange={e=>edit({description:e.target.value})}/></label>
+    <label>Организатор<input maxLength={500} value={draft.organizer||''} onChange={e=>edit({organizer:e.target.value})}/></label>
+    <label>Приложить оригинал к событию<input type="file" disabled={(draft.attachmentIds?.length||0)>=10} onChange={async e=>{
+      const file=e.target.files[0];if(!file)return
+      setBusy(true);try{const a=await uploadOriginal(file,decodeURIComponent(path.split('/')[2]));edit({attachmentIds:[...(draft.attachmentIds||[]),a.id],
+        assets:[...(draft.assets||[]),{id:a.id,name:file.name,state:a.state}]})}catch(err){setError(err.message)}finally{setBusy(false)}
+    }}/></label>
+    {(draft.attachmentIds||[]).map(id=><button type="button" key={id} onClick={()=>edit({attachmentIds:draft.attachmentIds.filter(a=>a!==id),assets:draft.assets.filter(a=>a.id!==id)})}>Убрать вложение · {draft.assets?.find(a=>a.id===id)?.name||id}</button>)}
     <label>Ответственный за повод<select value={draft.ownerId??''} onChange={e=>edit({ownerId:e.target.value||null})}>
       <option value="">Не назначен</option>{people.value?.people.map(p=><option key={p.id} value={p.id}>{p.login}</option>)}</select></label>
     {draft.assets?.length>0 && <div>Исходные вложения{draft.assets.map(a=><div key={a.id}>{a.state==='clean'?<a href={'/api/assets/'+a.id+'/download'}>{a.name}</a>:a.name+' · проверяется'}</div>)}</div>}

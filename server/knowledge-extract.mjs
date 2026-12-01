@@ -16,7 +16,7 @@ function decode(bytes){
 }
 
 // Inspect the ZIP directory first; inflate only the requested local XML part with a hard output cap.
-function archive(data){
+function archive(data,names){
   let end=data.length-22
   const earliest=Math.max(0,end-65535)
   while(end>=earliest && (data.readUInt32LE(end)!==0x06054b50 || end+22+data.readUInt16LE(end+20)!==data.length))end--
@@ -41,6 +41,7 @@ function archive(data){
     at=next
   }
   if(at!==end)invalid()
+  if(names)names.push(...entries.keys())
   return function part(name,optional=false){
     const row=entries.get(name)
     if(!row){if(optional)return null;invalid()}
@@ -238,4 +239,16 @@ export async function extractKnowledgePages(bytes,name){
     return logicalParts(text,true)
   }
   fail(422,'Поддерживаются PDF, DOCX, XLSX, TXT и HTML.')
+}
+
+export function intakeZipParts(bytes){
+  const names=[],part=archive(bytes,names)
+  if(names.length>100)limit()
+  const excerpts=[]
+  for(const name of names.filter(n=>/\.(?:txt|csv|tsv|md|html?)$/i.test(n)).slice(0,20)){
+    const value=part(name)
+    const text=/\.html?$/i.test(name)?extractSourcePage({raw:Buffer.from(value),contentType:'text/html'}).text:value
+    if(text.trim())excerpts.push({name,text:text.slice(0,8000)})
+  }
+  return excerpts
 }

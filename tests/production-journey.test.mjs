@@ -25,7 +25,7 @@ test('из входящей заявки в повод, версия, запро
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
 
-  for(const name of ['001','006','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101','114','124']){
+  for(const name of ['001','006','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101','114','124','134']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text DEFAULT 'quarantine', name text, sha256 text, bytes bigint)")

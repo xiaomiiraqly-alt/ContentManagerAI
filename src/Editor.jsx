@@ -118,7 +118,7 @@ function OriginalFile({id,references,channel,channelFiles,onAttach,disabled}) {
       onClick={()=>onAttach(channel,{id,name:asset.name,caption:''})}>
       {channelFiles.some(file=>file.id===id)?'Добавлено во вложения':'Добавить во вложения'} · {platforms[channel]}
     </button>}
-    <AssetRights key={id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={id} id={id} organization={asset.organization} onAttach={channel && onAttach ? file=>onAttach(channel,file):undefined}/>}</>:
+    <AssetRights key={'rights-'+id} id={id} references={references}/>{/\.(mp4|mov|m4v)$/i.test(asset.name) && <VideoExport key={'video-'+id} id={id} organization={asset.organization} onAttach={channel && onAttach ? file=>onAttach(channel,file):undefined}/>}</>:
     <><small>{asset.name} · {asset.state==='quarantine'?'Оригинал в карантине':'Оригинал недоступен для скачивания'}</small><AssetRights key={id} id={id} references={references}/></>
 }
 
@@ -811,7 +811,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
             <label className="wide">Заголовок<input {...field('title')} autoFocus required maxLength={180} placeholder="Тема публикации" /></label>
             {!draft.date && <details><summary>Развитие идеи</summary><FieldList kind="idea" value={draft.ideaDetails||{}} onChange={v=>update('ideaDetails',v)}/></details>}
-            <StructureFields key={draft.organization} data={catalog} draft={draft} current={current} updateBody={(body,strictStructure)=>setDraft(prev=>({...prev,body,strictStructure}))}/>
+            <StructureFields key={'structure-'+draft.organization} data={catalog} draft={draft} current={current} updateBody={(body,strictStructure)=>setDraft(prev=>({...prev,body,strictStructure}))}/>
             <label>Рубрика<select value={draft.tag} onChange={event=>{const tag=event.target.value; setDraft(previous=>({...previous,tag,rubricSignature:orgRubrics.find(row=>row.name===tag)?.signature || ''}))}}><option value="">Выбрать рубрику</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}</select></label>
             <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
               <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
@@ -942,7 +942,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)} resolution={draft.sourceResolution} onResolution={v=>update('sourceResolution',v)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
-            <VisualProject brand={catalog?.settings.find(s=>s.kind==='profile')?.value} key={draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
+            <VisualProject brand={catalog?.settings.find(s=>s.kind==='profile')?.value} key={'visual-'+draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
             <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>
             <ImageReferences publicSearchSubject={publicSearchSubject} key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
               onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
@@ -1057,8 +1057,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               {canApprove && <PostDeliveries post={post} channels={workspace.channels} disabled={dirty || uploading || Boolean(busy)}/>}
               {revisionTask && <RevisionTask key={revisionTask.revision} task={revisionTask} org={post.organization} canApprove={canApprove}/>}
               <PlacementStatistics key={'statistics-'+post.id} post={post}/>
-              <PlacementEdits key={post.id} post={post} canApprove={canApprove}/>
-              <TextEditions key={post.id} id={post.id} draft={draft} onRestore={snapshot=>setDraft(value=>({...value,...snapshot,versions:Object.fromEntries(Object.entries(snapshot.versions||{}).filter(([p])=>value.platforms.includes(p)))}))}/>
+              <PlacementEdits key={'placement-edits-'+post.id} post={post} canApprove={canApprove}/>
+              <TextEditions key={'text-editions-'+post.id} id={post.id} draft={draft} onRestore={snapshot=>setDraft(value=>({...value,...snapshot,versions:Object.fromEntries(Object.entries(snapshot.versions||{}).filter(([p])=>value.platforms.includes(p)))}))}/>
               <WorkflowHistory post={post}/>
               {dirty && ['ready','review','published'].includes(post.status) && <small>Сохраните правки для проверки новой версии.</small>}
             </section>}

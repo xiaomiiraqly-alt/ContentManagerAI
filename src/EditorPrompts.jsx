@@ -54,16 +54,17 @@ function PromptVersions({path}){
       {more && <button type="button" className="secondary" disabled={busy} onClick={older}>Более ранние версии</button>}
       <button type="button" className="secondary" disabled={busy} onClick={()=>setText(base)}>Взять встроенный промт</button>
     </details>}
-    {rows.length>0 && <ComparePrompts key={rows[0].revision} path={path} rows={rows}/>}
+    {base && <ComparePrompts key={current?.revision??0} path={path} rows={rows} draft={text}/>}
     <p role="status">{message}</p>
   </div>
 }
 
-function ComparePrompts({path,rows}){
+function ComparePrompts({path,rows,draft}){
   const [title,setTitle]=useState(''),[body,setBody]=useState('')
-  const [first,setFirst]=useState(0),[second,setSecond]=useState(rows[0].revision)
+  const [first,setFirst]=useState(0),[second,setSecond]=useState(rows[0]?.revision??-1)
   const [results,setResults]=useState([]),[busy,setBusy]=useState(false)
-  const options=[...rows.map(row=>row.revision),0]
+  const options=[...rows.map(row=>row.revision),0,-1]
+  const labelFor=n=>n===-1?'Черновик инструкции':n?'Промт v'+n:'Встроенный промт'
   async function compare(event){
     event.preventDefault()
     setResults([]);setBusy(true)
@@ -71,7 +72,7 @@ function ComparePrompts({path,rows}){
       for(const revision of [first,second]){
         let value
         try{
-          const {editorialContext,...answer}=await api(path+'/preview','POST',{revision,title,body})
+          const {editorialContext,...answer}=await api(path+'/preview','POST',{...(revision===-1?{instruction:draft}:{revision}),title,body})
           value=JSON.stringify(answer,null,2)
         }catch(e){value=e.message}
         setResults(previous=>[...previous,{revision,value}])
@@ -84,13 +85,13 @@ function ComparePrompts({path,rows}){
       <label>Текст примера<textarea required maxLength={30000} value={body} onChange={e=>setBody(e.target.value)}/></label>
       {[[first,setFirst,'Первая версия'],[second,setSecond,'Вторая версия']].map(([value,set,label])=>
         <label key={label}>{label}<select value={value} onChange={e=>set(Number(e.target.value))}>
-          {options.map(n=><option key={n} value={n}>{n?'v'+n:'Встроенный промт'}</option>)}
+          {options.map(n=><option key={n} value={n}>{labelFor(n)}</option>)}
         </select></label>)}
       <p>Два запроса к локальной модели учитываются в бюджете организации. Для примера выбрана площадка Telegram.</p>
-      <button type="submit" className="secondary" disabled={first===second || !body.trim() || !title.trim()}>Получить два ответа</button>
+      <button type="submit" className="secondary" disabled={first===second || ([first,second].includes(-1) && !draft.trim()) || !body.trim() || !title.trim()}>Получить два ответа</button>
     </fieldset></form>
     <div aria-live="polite">{results.map(row=><div key={row.revision}>
-      <strong>{row.revision?'Промт v'+row.revision:'Встроенный промт'}</strong><p className="whitespace-pre-wrap">{row.value}</p>
+      <strong>{labelFor(row.revision)}</strong><p className="whitespace-pre-wrap">{row.value}</p>
     </div>)}</div>
   </details>
 }

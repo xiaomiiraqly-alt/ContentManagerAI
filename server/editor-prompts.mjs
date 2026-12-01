@@ -35,10 +35,12 @@ export function registerEditorPrompts(app,db,user,fail){
   })
   app.post(path+'/preview',async(req,res)=>{
     const actor=await user(req),{id,action}=params.parse(req.params)
-    const {revision,title,body}=z.strictObject({revision:z.number().int().nonnegative(),title:z.string().trim().min(1).max(180),
-      body:z.string().trim().min(1).max(30000)}).parse(req.body)
+    const {revision,instruction,title,body}=z.strictObject({revision:z.number().int().nonnegative().optional(),
+      instruction:z.string().trim().min(1).max(4000).optional(),title:z.string().trim().min(1).max(180),
+      body:z.string().trim().min(1).max(30000)}).refine(v=>(v.revision===undefined)!==(v.instruction===undefined)).parse(req.body)
     const selected=await db.transaction(async tx=>{
       await authorize(tx,actor,id)
+      if(instruction)return {revision:-1,instruction}
       if(!revision)return {revision:0,instruction:operationInstructions[action]}
       const version=(await tx.execute(sql`SELECT revision,instruction FROM editorial_prompt_versions
         WHERE org_id=${id} AND action=${action} AND revision=${revision}`)).rows[0]

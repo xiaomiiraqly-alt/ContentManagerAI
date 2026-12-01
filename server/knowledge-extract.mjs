@@ -223,6 +223,7 @@ export async function extractKnowledgePages(bytes,name){
       let rows=[]
       const flush=()=>{if(rows.length>=2)(tables[index+1]??=[]).push({caption:'Таблица по расположению колонок PDF',rows});rows=[]}
       for(const line of text.split('\n')){
+        if(!line.trim())continue
         const cells=line.trim().split(/\t+| {2,}/)
         if(cells.length>=2 && cells.length<=100)rows.push(cells.map(text=>({text})));else flush()
       }

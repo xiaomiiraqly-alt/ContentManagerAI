@@ -41,7 +41,7 @@ export async function recognizePdfScans(bytes,pages,{execute=run}={}){
           const stdout=await local('tesseract',[image,'stdout','-l','rus+eng'],512*1024,30000)
           const grid=await pageGrid(png)
           if(grid){
-            const tsv=await local('tesseract',[image,'stdout','-l','rus+eng','--psm','6','tsv'],1024*1024,30000)
+            const tsv=await local('tesseract',[image,'stdout','-l','rus+eng','-c','tessedit_create_tsv=1'],1024*1024,30000)
             const table=tableFromGrid(grid,tsvWords(tsv.toString('utf8')))
             if(table)scanTables[index+1]=[table]
           }

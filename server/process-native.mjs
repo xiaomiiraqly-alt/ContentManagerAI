@@ -1,3 +1,7 @@
+import {drizzle} from 'drizzle-orm/node-postgres'
+import {sql} from 'drizzle-orm'
+import {activeDocument} from './knowledge-policy.mjs'
+import {enqueueApprovedDelivery} from './enqueue-approved-delivery.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 
 const photo={width:1080,height:1080,fit:'contain',position:'centre',format:'jpeg',quality:85}
@@ -10,12 +14,12 @@ export async function nativeStep(client,run,step,prompt){
     try{snap=JSON.parse(run.initial_input)}catch{/* Manually entered text has no file references. */}
   }
   if(step.kind==='search'){
-    const {rows}=await client.query(`SELECT d.title,c.document_id,c.revision,c.page,left(c.body,1000) AS excerpt
+    const {rows}=await drizzle(client).execute(sql`SELECT d.title,c.document_id,c.revision,c.page,left(c.body,1000) AS excerpt
       FROM knowledge_chunks c JOIN knowledge_documents d ON d.id=c.document_id AND d.revision=c.revision
       JOIN knowledge_versions v ON v.document_id=c.document_id AND v.revision=c.revision
       JOIN assets a ON a.id=v.asset_id AND a.org_id=d.org_id AND a.state='clean' AND a.sha256=v.source_hash
-      WHERE d.org_id=$1 AND c.search_terms @@ plainto_tsquery('russian',left($2,500))
-      ORDER BY ts_rank(c.search_terms,plainto_tsquery('russian',left($2,500))) DESC,c.document_id,c.page,c.part LIMIT 8`,[run.org_id,prompt])
+      WHERE ${activeDocument(run.org_id)} AND c.search_terms @@ plainto_tsquery('russian',left(${prompt},500))
+      ORDER BY ts_rank(c.search_terms,plainto_tsquery('russian',left(${prompt},500))) DESC,c.document_id,c.page,c.part LIMIT 8`)
     return success(rows)
   }
   if(step.kind==='quality'){
@@ -44,6 +48,17 @@ export async function nativeStep(client,run,step,prompt){
   const hash=createHash('sha256').update(prompt).digest('hex')
   const existing=(await client.query('SELECT output_id FROM process_native_outputs WHERE run_id=$1 AND step=$2 AND input_hash=$3',[run.id,step.id,hash])).rows[0]
   if(existing)return success(existing.output_id)
+  if(step.kind==='delivery'){
+    const approval=step.needs.map(id=>run.state[id]).find(s=>s.approvedBy && s.approvedMaterialRevision)
+    if(!approval || !run.source_material_id)return failure('Требуется ручное согласование версии материала в предыдущем шаге')
+    const channel=(await client.query(`SELECT id FROM channels WHERE org_id=$1 AND platform=$2 AND automation_allowed('delivery',org_id,id,$3)`,[run.org_id,step.channel,run.definition_id])).rows[0]
+    if(!channel)return failure('Канал недоступен или доставка выключена')
+    try{
+      const task=await enqueueApprovedDelivery(drizzle(client),{id:run.source_material_id,actor:{id:approval.approvedBy},channel:channel.id,revision:approval.approvedMaterialRevision},(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})})
+      await client.query('INSERT INTO process_native_outputs VALUES($1,$2,$3,$4)',[run.id,step.id,hash,task.id])
+      return success(task.id)
+    }catch(error){if(error.statusCode)return failure(error.message);throw error}
+  }
   const id=randomUUID()
   if(step.kind==='fact'){
     if(snap.kind!=='event')return failure('Для записи факта выберите событие в пакете')

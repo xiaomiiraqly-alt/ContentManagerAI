@@ -1,10 +1,10 @@
 const maxResult=30000
 const maxSteps=64
-const background=new Set(['model','search','render','quality','fact','handoff'])
+const background=new Set(['model','search','render','quality','fact','handoff','delivery'])
 const kinds=new Set(['input','template','approval',...background])
 const scheduled=new Set(['queued','running','deferred'])
-const statuses=new Set(['pending','waiting','done','skipped','failed',...scheduled])
-const final=new Set(['done','failed','skipped'])
+const statuses=new Set(['pending','waiting','continued','done','skipped','failed',...scheduled])
+const final=new Set(['done','continued','failed','skipped'])
 const reserved=new Set([...Object.getOwnPropertyNames(Object.prototype),'prototype','input'])
 const token=/{{\s*([A-Za-z][A-Za-z0-9_-]{0,63})\s*}}/g
 
@@ -50,6 +50,7 @@ export function validateProcess(blueprint){
     if(!Array.isArray(step.needs)||step.needs.length>=maxSteps||step.needs.some(dep=>!ids.has(dep)||dep===step.id)||new Set(step.needs).size!==step.needs.length)
       return 'Проверьте список зависимостей шага '+step.id
     if(typeof step.template!=='string'||step.template.length>8000)return 'Шаблон шага '+step.id+' должен быть строкой до 8000 символов'
+    if(step.kind==='delivery' && (!shortText(step.channel,64)||!step.needs.some(id=>steps.some(s=>s.id===id && s.kind==='approval'))))return 'Доставка требует площадку и непосредственный шаг ручного подтверждения'
     if(step.onFailure!==undefined && !['stop','continue','skip'].includes(step.onFailure))return 'Неизвестное действие при ошибке'
     if(step.maxAttempts!==undefined && (!Number.isInteger(step.maxAttempts)||step.maxAttempts<1||step.maxAttempts>20))return 'Укажите от 1 до 20 попыток'
     if(step.kind==='model'){
@@ -107,7 +108,7 @@ export function advanceProcess(blueprint,state,input){
       next[step.id]={status:'skipped'}
       continue
     }
-    if(!dependencies.every(status=>status==='done'))continue
+    if(!dependencies.every(status=>status==='done'||status==='continued'))continue
     if(step.condition && next[step.condition.step].result!==step.condition.equals){
       next[step.id]={status:'skipped'}
       continue

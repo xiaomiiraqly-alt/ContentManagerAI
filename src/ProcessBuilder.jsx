@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {validateProcess} from './process-graph'
 
-const kinds={search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',quality:'Контроль качества вложений и источников',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
-const statuses={pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
+const kinds={delivery:'Поставить согласованную версию в очередь доставки',search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',quality:'Контроль качества вложений и источников',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
+const statuses={continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 
 function newDefinition(organization,preset='publication'){
   const nature=organization.id==='parks'
@@ -55,6 +55,7 @@ function StepFields({step,index,steps,onChange,onRename,onRemove}){
         onChange({needs,condition:needs.includes(step.condition?.step)?step.condition:undefined})
       }}/> {other.label || other.id}</label>)}
     </fieldset>}
+    {step.kind==='delivery' && <label>Ключ площадки<input value={step.channel||''} onChange={e=>onChange({channel:e.target.value})} placeholder="telegram" required/></label>}
     {['model','render','quality','search','fact','handoff'].includes(step.kind) && <>
       <label>При ошибке<select value={step.onFailure||'stop'} onChange={e=>onChange({onFailure:e.target.value})}>
         <option value="stop">Ожидать редактора</option><option value="skip">Пропустить ветвь</option><option value="continue">Продолжить с текстом ошибки</option></select></label>

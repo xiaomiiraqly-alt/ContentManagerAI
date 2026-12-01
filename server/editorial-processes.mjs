@@ -137,7 +137,14 @@ export function registerEditorialProcesses(app,db,user,fail){
         else if(action.action==='approve'){
           if(!['approver','admin'].includes(role))fail(403,'Нужны права согласования')
           if(step.kind!=='approval'||previous?.status!=='waiting'||!action.result?.trim())fail(409,'Этап не готов к подтверждению')
-          state[step.id]={status:'done',result:action.result,approvedBy:actor.id,approvedAt:new Date().toISOString()}
+          let approvedMaterialRevision=null
+          if(run.blueprint.steps.some(s=>s.kind==='delivery' && s.needs.includes(step.id))){
+            const approved=(await tx.execute(sql`SELECT m.revision FROM materials m JOIN material_approvals h ON h.material_id=m.id AND h.revision=m.revision
+              WHERE m.id=${run.source_material_id} AND m.org_id=${org} AND m.content->>'status'='ready' FOR SHARE OF m,h`)).rows[0]
+            if(!approved)fail(409,'Сначала согласуйте текущую версию материала в карточке')
+            approvedMaterialRevision=approved.revision
+          }
+          state[step.id]={status:'done',result:action.result,approvedBy:actor.id,approvedAt:new Date().toISOString(),approvedMaterialRevision}
         }else{
           if(previous?.status!=='failed')fail(409,'Повтор доступен для этапа с ошибкой')
           state[step.id]={status:'pending'}

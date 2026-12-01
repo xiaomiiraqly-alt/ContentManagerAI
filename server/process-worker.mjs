@@ -33,7 +33,7 @@ async function authorized(client,run){
 function applyFailurePolicy(state,step){
   if(state.status!=='failed')return state
   if(step.onFailure==='skip')return {...state,status:'skipped'}
-  if(step.onFailure==='continue')return {...state,status:'done',result:state.error}
+  if(step.onFailure==='continue')return {...state,status:'continued',result:state.error}
   return state
 }
 
@@ -67,7 +67,7 @@ async function claim(pool){
     if(definition.kind!=='model'){
       run.state[stepId]=applyFailurePolicy(await nativeStep(client,run,definition,previous.prompt||''),definition)
       await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
-      return {outcome:run.state[stepId].status==='skipped'?'done':run.state[stepId].status}
+      return {outcome:run.state[stepId].status}
     }
     const token=randomUUID()
     const active={status:'running',prompt:previous.prompt,promptVersion:previous.promptVersion,model:previous.model,
@@ -114,7 +114,7 @@ async function complete(pool,job,response){
     run.state[stepId]=applyFailurePolicy(run.state[stepId],definition)
     if(active.held)run.state[stepId].held=true
     await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
-    return run.state[stepId].status==='skipped'?'done':run.state[stepId].status
+    return run.state[stepId].status
   })
 }
 
@@ -126,7 +126,7 @@ export async function runProcessPass(pool,execute,{maxSteps=12,concurrency=3}={}
       remaining--
       const job=await claim(pool)
       if(!job)return
-      if(job.outcome){totals[job.outcome]++;continue}
+      if(job.outcome){totals[job.outcome]=(totals[job.outcome]||0)+1;continue}
       let response,timer
       try{
         response=await Promise.race([execute(job.request),new Promise(resolve=>{
@@ -134,7 +134,8 @@ export async function runProcessPass(pool,execute,{maxSteps=12,concurrency=3}={}
         })])
       }catch(error){response={status:error?.statusCode??error?.status}}
       finally{clearTimeout(timer)}
-      totals[await complete(pool,job,response)]++
+      const status=await complete(pool,job,response)
+      totals[status]=(totals[status]||0)+1
     }
   }
   const workers=await Promise.allSettled(Array.from({length:Math.min(concurrency,maxSteps)},work))

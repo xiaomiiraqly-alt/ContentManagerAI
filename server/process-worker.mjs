@@ -39,7 +39,7 @@ async function claim(pool){
     if(!gate || gate.paused)return null
     const {rows:[run]}=await client.query(`SELECT r.*,step.key AS step_id,clock_timestamp() AS db_now
       FROM editorial_process_runs r CROSS JOIN LATERAL jsonb_each(r.state) step
-      WHERE NOT r.paused AND NOT EXISTS (
+      WHERE NOT r.paused AND (step.value->>'held') IS DISTINCT FROM 'true' AND NOT EXISTS (
         SELECT 1 FROM editorial_process_batches b WHERE b.id=r.batch_id AND (b.paused OR b.cancelled)
       ) AND (
         step.value->>'status'='queued'
@@ -93,6 +93,7 @@ async function complete(pool,job,response){
     if(new Date(active.leaseUntil)<=now)return 'discarded'
     run.state[stepId]=await authorized(client,run)?outcome(response,active,now):
       {status:'failed',error:'Автор запуска больше не имеет прав на выполнение сценария'}
+    if(active.held)run.state[stepId].held=true
     await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
     return run.state[stepId].status
   })

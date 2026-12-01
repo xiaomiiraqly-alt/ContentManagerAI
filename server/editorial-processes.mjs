@@ -83,7 +83,7 @@ export function registerEditorialProcesses(app,db,user,fail){
   })
   app.post(base+'/runs/:run',async req=>{
     const actor=await user(req),org=req.params.id,id=uuid.parse(req.params.run)
-    const action=z.object({revision,action:z.enum(['approve','retry','pause','resume','change-input']),input:z.string().max(8000).optional(),step:z.string().max(80).optional(),result:z.string().max(8000).optional()}).parse(req.body)
+    const action=z.object({revision,action:z.enum(['approve','retry','pause','resume','hold-step','release-step','change-input']),input:z.string().max(8000).optional(),step:z.string().max(80).optional(),result:z.string().max(8000).optional()}).parse(req.body)
     return db.transaction(async tx=>{
       const role=await access(tx,req,actor,true)
       const run=(await tx.execute(sql`SELECT * FROM editorial_process_runs WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
@@ -98,7 +98,7 @@ export function registerEditorialProcesses(app,db,user,fail){
       if(action.action==='pause'){
         paused=true
         for(const [key,step] of Object.entries(state)){
-          if(step.status==='running')state[key]={status:'queued',prompt:step.prompt,model:step.model,promptVersion:step.promptVersion}
+          if(step.status==='running')state[key]={...step,status:'queued',leaseToken:null}
         }
       }
       else if(action.action==='resume')paused=false
@@ -114,7 +114,7 @@ export function registerEditorialProcesses(app,db,user,fail){
         const replaced={}
         for(const key of affected){
           if(state[key])replaced[key]=state[key]
-          state[key]={status:'pending'}
+          state[key]=state[key]?.held?{status:'pending',held:true}:{status:'pending'}
         }
         await tx.execute(sql`INSERT INTO editorial_process_input_history(run_id,revision,input,steps,changed_by)
           VALUES(${id},${run.revision},${run.input},${JSON.stringify(replaced)}::jsonb,${actor.id})`)
@@ -123,7 +123,14 @@ export function registerEditorialProcesses(app,db,user,fail){
         const step=run.blueprint.steps.find(step=>step.id===action.step)
         if(paused||!step)fail(409,'Этап недоступен')
         const previous=state[step.id]
-        if(action.action==='approve'){
+        if(action.action==='hold-step'){
+          if(['done','skipped'].includes(previous.status))fail(409,'Этап уже завершён')
+          previous.held=true
+        }else if(action.action==='release-step'){
+          if(!previous.held)fail(409,'Этап уже выполняется без паузы')
+          delete previous.held
+        }else if(previous.held)fail(409,'Сначала продолжите ветвь')
+        else if(action.action==='approve'){
           if(!['approver','admin'].includes(role))fail(403,'Нужны права согласования')
           if(step.kind!=='approval'||previous?.status!=='waiting'||!action.result?.trim())fail(409,'Этап не готов к подтверждению')
           state[step.id]={status:'done',result:action.result,approvedBy:actor.id,approvedAt:new Date().toISOString()}

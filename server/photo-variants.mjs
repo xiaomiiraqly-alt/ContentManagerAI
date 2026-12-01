@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {renderPhotoVariant} from './render-photo-variant.mjs'
+import {registerPhotoExportJobs} from './photo-export-routes.mjs'
 
 const settingsSchema=z.strictObject({width:z.number().int().min(1).max(4096),height:z.number().int().min(1).max(4096),
   fit:z.enum(['cover','contain']),position:z.enum(['centre','north','south','east','west']),format:z.enum(['jpeg','png','webp']),
@@ -11,20 +12,38 @@ const settingsSchema=z.strictObject({width:z.number().int().min(1).max(4096),hei
 const digest=data=>createHash('sha256').update(data).digest('hex')
 const fields=sql`id,name,width,height,format,octet_length(content) AS bytes`
 
+export async function readPhotoSource(tx,id,actor,writing,root,fail){
+  const row=(await tx.execute(sql`SELECT a.*,m.role FROM assets a JOIN memberships m ON m.org_id=a.org_id
+    JOIN users u ON u.id=m.user_id WHERE a.id=${id} AND u.id=${actor.id} AND NOT u.disabled
+    ${writing?sql`FOR UPDATE OF a`:sql`FOR SHARE OF a`} FOR SHARE OF m,u`)).rows[0]
+  if(!row)fail(404,'Оригинал недоступен.')
+  if(writing && !['editor','approver','admin'].includes(row.role))fail(403,'Недостаточно прав для подготовки копии.')
+  if(row.state!=='clean')fail(409,'Дождитесь проверки безопасности оригинала.')
+  if(!row.sha256 || row.bytes<=0 || row.bytes>20*1024*1024)fail(422,'Размер оригинала не подходит для подготовки копии.')
+  const bytes=await readFile(join(root,id)).catch(()=>fail(409,'Файл оригинала недоступен.'))
+  if(bytes.length!==row.bytes || digest(bytes)!==row.sha256)fail(409,'Содержимое оригинала изменилось.')
+  return {row,bytes}
+}
+
+export async function preparePhotoVariant(tx,row,bytes,settings,render,fail){
+  const id=row.id
+  const config=JSON.stringify(settings)
+  const cached=await tx.execute(sql`SELECT ${fields} FROM asset_photo_variants WHERE source_id=${id}
+    AND source_hash=${row.sha256} AND settings=${config}::jsonb AND renderer_version=1`)
+  if(cached.rowCount)return {...cached.rows[0],fromCache:true}
+  const output=await render(bytes,settings)
+  if(!output.bytes?.length || output.bytes.length>20*1024*1024)fail(422,'Копия превышает допустимый размер файла.')
+  const name=row.name.replace(/\.[^.]*$/,'').slice(0,160)+'-'+settings.width+'x'+settings.height+'.'+output.extension
+  const result=await tx.execute(sql`INSERT INTO asset_photo_variants(id,source_id,source_hash,settings,renderer_version,format,mime,name,width,height,output_hash,content)
+    VALUES(${randomUUID()},${id},${row.sha256},${config}::jsonb,1,${settings.format},${output.mime},${name},${output.width},${output.height},${digest(output.bytes)},${output.bytes})
+    RETURNING ${fields}`)
+  return {...result.rows[0],fromCache:false}
+}
+
 export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoVariant}){
+  registerPhotoExportJobs(app,db,user,fail,settingsSchema)
   const base='/api/assets/:id/photo-variants'
-  async function source(tx,id,actor,writing){
-    const row=(await tx.execute(sql`SELECT a.*,m.role FROM assets a JOIN memberships m ON m.org_id=a.org_id
-      JOIN users u ON u.id=m.user_id WHERE a.id=${id} AND u.id=${actor.id} AND NOT u.disabled
-      ${writing?sql`FOR UPDATE OF a`:sql`FOR SHARE OF a`} FOR SHARE OF m,u`)).rows[0]
-    if(!row)fail(404,'Оригинал недоступен.')
-    if(writing && !['editor','approver','admin'].includes(row.role))fail(403,'Недостаточно прав для подготовки копии.')
-    if(row.state!=='clean')fail(409,'Дождитесь проверки безопасности оригинала.')
-    if(!row.sha256 || row.bytes<=0 || row.bytes>20*1024*1024)fail(422,'Размер оригинала не подходит для подготовки копии.')
-    const bytes=await readFile(join(root,id)).catch(()=>fail(409,'Файл оригинала недоступен.'))
-    if(bytes.length!==row.bytes || digest(bytes)!==row.sha256)fail(409,'Содержимое оригинала изменилось.')
-    return {row,bytes}
-  }
+  const source=(tx,id,actor,writing)=>readPhotoSource(tx,id,actor,writing,root,fail)
   async function getVariant(tx,id,original){
     const item=(await tx.execute(sql`SELECT * FROM asset_photo_variants WHERE id=${id} AND source_id=${original.id} AND source_hash=${original.sha256}`)).rows[0]
     if(!item)fail(404,'Копия недоступна.')
@@ -49,17 +68,7 @@ export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoV
     const actor=await user(req),id=z.uuid().parse(req.params.id),settings=settingsSchema.parse(req.body)
     return db.transaction(async tx=>{
       const {row,bytes}=await source(tx,id,actor,true)
-      const config=JSON.stringify(settings)
-      const cached=await tx.execute(sql`SELECT ${fields} FROM asset_photo_variants WHERE source_id=${id}
-        AND source_hash=${row.sha256} AND settings=${config}::jsonb AND renderer_version=1`)
-      if(cached.rowCount)return {...cached.rows[0],fromCache:true}
-      const output=await render(bytes,settings)
-      if(!output.bytes?.length || output.bytes.length>20*1024*1024)fail(422,'Копия превышает допустимый размер файла.')
-      const name=row.name.replace(/\.[^.]*$/,'').slice(0,160)+'-'+settings.width+'x'+settings.height+'.'+output.extension
-      const result=await tx.execute(sql`INSERT INTO asset_photo_variants(id,source_id,source_hash,settings,renderer_version,format,mime,name,width,height,output_hash,content)
-        VALUES(${randomUUID()},${id},${row.sha256},${config}::jsonb,1,${settings.format},${output.mime},${name},${output.width},${output.height},${digest(output.bytes)},${output.bytes})
-        RETURNING ${fields}`)
-      return {...result.rows[0],fromCache:false}
+      return preparePhotoVariant(tx,row,bytes,settings,render,fail)
     }).catch(error=>{
       if(error.statusCode===503)return res.code(503).send({error:'Sharp недоступен на сервере. Серверная копия не создана.'})
       throw error

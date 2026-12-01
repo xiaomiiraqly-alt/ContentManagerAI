@@ -79,6 +79,15 @@ function EditorialSummary({filters}){
       <p>Одна запись плана — материал на одной площадке. Учитывается подтверждение версии с той же плановой датой.</p>
       <dl>{result.plan.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </section>}
+    {expanded && result?.query===query && result.engagement?.length>0 && <section aria-label="Вовлечённость по форматам">
+      <h3>Взаимодействия на 100 просмотров</h3>
+      <p>Сумма реакций, комментариев и републикаций делится на сумму просмотров. Учитываются размещения с положительным числом просмотров и всеми тремя счётчиками одного наблюдения.</p>
+      <div className="heat-scroll" tabIndex={0} aria-label="Показатели по форматам"><table className="snapshot-table">
+        <thead><tr>{['Площадка','Формат','Взаимодействия на 100 просмотров','Учтено размещений'].map(h=><th key={h} scope="col">{h}</th>)}</tr></thead>
+        <tbody>{result.engagement.map(row=><tr key={row.platform+'/'+row.format}><th scope="row">{row.platform}</th><td>{row.format}</td>
+          <td>{row.rate}</td><td>{row.measured} из {row.total}</td></tr>)}</tbody>
+      </table></div>
+    </section>}
     {expanded && result?.query===query && result.leaders && <section aria-label="Сравнение по реакциям">
       <h3>Публикации с наибольшим числом реакций</h3>
       <dl>{result.leaders.map(([label,value],index)=><div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
@@ -87,14 +96,38 @@ function EditorialSummary({filters}){
 }
 
 export function StatisticsReport({range,organization,channel}){
+  return <FilteredReport key={JSON.stringify([organization,channel])} range={range} organization={organization} channel={channel}/>
+}
+
+function FilteredReport({range,organization,channel}){
   const [age,setAge]=useState('latest')
-  const filters={...range,organization,platform:channel,age}
+  const [selected,setSelected]=useState({channel:'',rubric:'',format:''})
+  const [options,setOptions]=useState(null)
+  const optionsQuery=new URLSearchParams({...range,organization,platform:channel,view:'filters'}).toString()
+  useEffect(()=>{
+    let active=true
+    api('/analytics/statistics?'+optionsQuery).then(data=>{if(active)setOptions(data)})
+      .catch(error=>{if(active)setOptions({error:error.message})})
+    return ()=>{active=false}
+  },[optionsQuery])
+  const filtersList=[
+    ['channel','Конкретный канал','Все каналы',(options?.channels ?? []).map(row=>[row.id,row.organization+' · '+(platforms[row.platform] ?? row.platform)])],
+    ['rubric','Рубрика отчёта','Все рубрики',(options?.rubrics ?? []).map(value=>[value,value])],
+    ['format','Формат материала в отчёте','Все форматы',(options?.formats ?? []).map(value=>[value,value])]
+  ]
+  const selectedPlatform=options?.channels?.find(item=>item.id===selected.channel)?.platform ?? channel
+  const filters={...range,organization,platform:selectedPlatform,age,...selected}
   return <><section className="analysis-panel mt-3" aria-labelledby="snapshot-heading">
     <div className="analysis-panel-heading"><div><h2 id="snapshot-heading">Показатели размещений</h2>
-      <p>Последнее наблюдение до конца периода для каждой публикации. Возраст ручного размещения отсчитывается от подтверждения.</p></div>
+      <p>Последнее наблюдение до конца периода для каждой публикации. Для ручного размещения используется указанное время публикации или время подтверждения.</p></div>
       <label className="analysis-control">Возраст публикации при наблюдении<select value={age} onChange={e=>setAge(e.target.value)}>
         <option value="latest">Любой</option><option value="day">От 24 до 48 часов</option><option value="week">От 6 до 7 суток</option>
       </select></label></div>
+    <div className="flex flex-wrap gap-2 my-3">{filtersList.map(([key,label,all,items])=><label className="analysis-control" key={key}>{label}
+      <select value={selected[key]} onChange={event=>setSelected({...selected,[key]:event.target.value})}>
+        <option value="">{all}</option>{items.map(([value,name])=><option key={value} value={value}>{name}</option>)}
+      </select></label>)}</div>
+    {options?.error && <p role="alert">{options.error}</p>}
     <div className="flex flex-wrap gap-2 my-3" aria-label="Скачать отчёт по размещениям">{['csv','xlsx','docx','pdf'].map(format=>
       <a key={format} className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:format})}>Скачать {format.toUpperCase()}</a>
     )}<a className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:'summary-csv'})}>Сводка в CSV</a></div>

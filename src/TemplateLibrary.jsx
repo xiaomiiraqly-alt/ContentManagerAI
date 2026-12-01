@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
-import {categories,defaultTemplate,templateKey} from './editor-data'
+import {defaultTemplate,templateKey} from './editor-data'
 
 const baseTemplate={layout:defaultTemplate,tag:'',revision:0}
 
@@ -18,7 +18,7 @@ export function TemplateLibrary({workspace,organization,onSaved}){
   const platform=channels.some(row=>row.platform===chosenPlatform)?chosenPlatform:channels[0]?.platform
   const entries=workspace.templates.filter(row=>row.org_id===orgId && row.platform===platform)
   const local=legacy?.[platform]??{}
-  const scopes=[...new Set([...categories,...Object.keys(local).filter(Boolean),...workspace.rubrics.filter(row=>row.org_id===orgId).map(row=>row.name),...entries.map(row=>row.scope).filter(Boolean)])]
+  const scopes=[...new Set([...Object.keys(local).filter(Boolean),...workspace.rubrics.filter(row=>row.org_id===orgId && row.state==='active').map(row=>row.name),...entries.map(row=>row.scope).filter(Boolean)])]
   const scope=scopes.includes(chosenScope)?chosenScope:''
   const key=JSON.stringify([orgId,platform,scope])
   const stored=entries.find(row=>row.scope===scope)

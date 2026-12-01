@@ -1,5 +1,7 @@
+import {productionEventLink} from './ProductionEvents'
 import {useEffect,useRef,useState} from 'react'
 import {CircleX,TriangleAlert,ArrowDownToLine,ArrowRight,ArrowUpRight,CalendarDays,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
+import {knowledgePageUrl} from './KnowledgeSourcePicker'
 import {api} from './Access'
 import {organizations} from './calendar'
 import './operations-desk.css'
@@ -70,8 +72,11 @@ function DeskRows({organizationNames,rows,onMaterial,searching}){
       const external=sourceLink(row.sourceUrl),date=displayDate(row.date)
       const title=row.title || 'Без заголовка'
       let action=<strong>{title}</strong>
-      if(row.materialId)action=<button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
+      if(row.eventId)action=<a className="desk-open" href={productionEventLink(row.org,row.eventId,row.legacyEvent)}>{title}<ArrowRight size={16} aria-hidden="true"/></a>
+      else if(row.materialId)action=<button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
         {title}<ArrowRight size={16} aria-hidden="true"/></button>
+      else if(row.knowledgeRef)action=<a className="desk-open" href={knowledgePageUrl(row.org,row.knowledgeRef)} target="_blank" rel="noopener noreferrer">
+        {title} · Часть {row.knowledgeRef.page}<ArrowUpRight size={16} aria-label="Открыть часть документа"/></a>
       else if(row.assetId)action=<a className="desk-open" href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'} download>
         {title}<ArrowDownToLine size={16} aria-label="Скачать файл"/></a>
       else if(external)action=<a className="desk-open" href={external} target="_blank" rel="noopener noreferrer">{title}<ArrowUpRight size={16} aria-label="Открыть источник"/></a>

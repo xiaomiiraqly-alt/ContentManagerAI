@@ -1,3 +1,4 @@
+import {MediaPicker} from './MediaLibrary'
 import {originalSizeHint} from './original-upload'
 import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
@@ -121,6 +122,8 @@ export default function ChannelFiles({draft,platform,onChange,onAttachVariant,up
     <details><summary>Вложения для {platforms[platform]} · {files.length}</summary>
       <fieldset disabled={disabled || uploading || packing} className="grid gap-2">
         <label>Добавить файлы для {platforms[platform]}<input type="file" multiple onChange={add}/><small>{originalSizeHint}</small></label>
+        <MediaPicker key={draft.organization+'/'+platform} organization={draft.organization} files={files}
+          onSelect={asset=>onChange([...files,{id:asset.id,name:asset.name,caption:''}])}/>
         {files.map((file,index)=><div key={file.id} className="grid gap-1">
           <strong>{index+1}. {file.name}</strong><AssetRights id={file.id} references={draft.imageReferences}/>
           {!file.variantOf && /\.(?:jpe?g|jfif|png|webp|avif|gif)$/i.test(file.name) &&

@@ -58,10 +58,15 @@ function worksheet(rows,widths){
 
 export function editorialGroups(placements){
   const groups=[]
-  for(const dimension of ['Площадка','Рубрика']){
+  const dimensions=[
+    ['Площадка',row=>platforms[row.platform]??row.platform],
+    ['Рубрика',row=>row.rubric?.trim()||'Без рубрики'],
+    ['Формат',row=>row.format?.trim()||'Без формата']
+  ]
+  for(const [dimension,getLabel] of dimensions){
     const buckets=new Map()
     for(const row of placements){
-      const label=dimension==='Площадка'?(platforms[row.platform]??row.platform):(row.rubric?.trim()||'Без рубрики')
+      const label=getLabel(row)
       if(!buckets.has(label))buckets.set(label,{ids:new Set(),count:0,measured:0})
       const bucket=buckets.get(label)
       bucket.ids.add(row.id)
@@ -177,6 +182,9 @@ export async function exportPlacements(reply,q,placements,planSummary=[]){
     ['Площадка',platforms[q.platform]??'Все площадки'],['Возраст наблюдения',{latest:'Любой',day:'24–48 часов',week:'6–7 суток'}[q.age]],
     ['Материалы',new Set(placements.map(r=>r.id)).size],['Согласованные версии',new Set(placements.map(r=>r.id+'/'+r.revision)).size],
     ['Размещения',rows.length],['Размещения со снимком',placements.filter(r=>r.observed_at).length]]
+  if(q.channel)summary.push(['Канал',q.channel])
+  if(q.rubric)summary.push(['Отбор по рубрике',q.rubric])
+  if(q.format)summary.push(['Отбор по формату',q.format])
   const groups=q.view==='csv'?[]:editorialGroups(placements)
   if(q.view!=='csv')summary.push(...planSummary,...reactionLeaders(placements,q.age))
   if(q.view!=='csv'){

@@ -83,7 +83,7 @@ function Heatmap({ range, organization, channel, setChannel }) {
   const peakLabel = peakSlots.slice(0, 3).map(([hour, days]) => `${days.join(', ')} в ${hours[hour]}`).join(' · ')
   return <section className="analysis-panel heat-panel" aria-labelledby="heat-heading">
     <div className="analysis-panel-heading">
-      <div><h2 id="heat-heading">Тепловая карта публикаций</h2><p>По времени публикации, а для ручного размещения — по времени подтверждения, МСК.</p></div>
+      <div><h2 id="heat-heading">Тепловая карта публикаций</h2><p>По времени публикации, МСК. Если оно не указано при ручном размещении, используется время подтверждения.</p></div>
       <label className="analysis-control">Площадка
         <select value={channel} onChange={(event) => setChannel(event.target.value)}>
           <option value="all">Все площадки</option>

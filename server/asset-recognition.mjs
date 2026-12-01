@@ -1,0 +1,183 @@
+import {createHash,randomUUID} from 'node:crypto'
+import {open} from 'node:fs/promises'
+import {join} from 'node:path'
+import {promisify} from 'node:util'
+import {execFile} from 'node:child_process'
+import {sql} from 'drizzle-orm'
+import {drizzle} from 'drizzle-orm/node-postgres'
+import {z} from 'zod'
+import {withMediaInput} from './media-input.mjs'
+
+const kindType=z.enum(['ocr','transcript']),maxBytes=25*1024*1024,run=promisify(execFile)
+const editors=['editor','approver','admin']
+const fields=sql`id,kind,state,attempts,detail,next_at,updated_at`
+const failure=(statusCode,message)=>Object.assign(new Error(message),{statusCode})
+function requireClean(asset){
+  if(asset.state!=='clean' || !asset.sha256)throw failure(409,'Оригинал должен пройти проверку')
+  if(asset.bytes>maxBytes)throw failure(413,'Выберите оригинал размером до 25 МБ')
+}
+async function cached(db,asset,kind){
+  const query=kind==='ocr'
+    ? sql`SELECT recognized_text AS text FROM asset_ocr WHERE asset_id=${asset.id} AND source_hash=${asset.sha256}`
+    : sql`SELECT transcript AS text FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} AND btrim(transcript)<>''`
+  return (await db.execute(query)).rows[0] ?? null
+}
+async function recognize(db,root,asset,kind){
+  requireClean(asset)
+  const file=await open(join(root,asset.id),'r')
+  let bytes
+  try{
+    const stat=await file.stat()
+    if(!stat.isFile() || stat.size!==asset.bytes)throw failure(409,'Размер оригинала изменился.')
+    bytes=Buffer.alloc(asset.bytes)
+    let pos=0
+    while(pos<bytes.length){
+      const {bytesRead}=await file.read(bytes,pos,bytes.length-pos,pos)
+      if(!bytesRead)throw failure(409,'Не удалось прочитать весь оригинал.')
+      pos+=bytesRead
+    }
+  }finally{await file.close()}
+  if(createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw failure(409,'Контрольная сумма оригинала не совпадает')
+  const existing=await cached(db,asset,kind)
+  if(existing)return existing
+  let text
+  if(kind==='transcript'){
+    if(!process.env.WHISPER_MODEL_PATH)throw failure(503,'Локальная модель Whisper.cpp не настроена.')
+    if(bytes.toString('ascii',0,4)!=='RIFF' || bytes.toString('ascii',8,12)!=='WAVE')throw failure(422,'Для расшифровки выберите запись WAV')
+    try{
+      const result=await withMediaInput(bytes,path=>run(process.env.WHISPER_CLI_PATH || 'whisper-cli',
+        ['-m',process.env.WHISPER_MODEL_PATH,'-f',path,'-l','ru','-nt','-np'],{timeout:300000,killSignal:'SIGKILL',maxBuffer:2*1024*1024,windowsHide:true}))
+      text=result.stdout.trim()
+    }catch{throw failure(503,'Whisper.cpp не завершил расшифровку. Проверьте программу, модель и формат WAV.')}
+    if(!text)throw failure(422,'Речь не распознана. Проверьте аудиозапись и формат WAV.')
+    await db.execute(sql`INSERT INTO asset_transcripts(asset_id,source_hash,transcript) VALUES(${asset.id},${asset.sha256},${text})
+      ON CONFLICT(asset_id) DO UPDATE SET transcript=excluded.transcript,source_hash=excluded.source_hash,created_at=now()
+      WHERE asset_transcripts.source_hash<>excluded.source_hash OR btrim(asset_transcripts.transcript)=''`)
+  }else{
+    const png=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
+    if(!png && bytes.subarray(0,3).toString('hex')!=='ffd8ff')throw failure(422,'Распознавание поддерживает изображения PNG и JPEG')
+    try{
+      const result=await withMediaInput(bytes,path=>run('tesseract',[path,'stdout','-l','rus+eng'],{timeout:60000,killSignal:'SIGKILL',maxBuffer:1024*1024,windowsHide:true}))
+      text=result.stdout.trim()
+    }catch(e){throw failure(503,e.code==='ENOENT'?'На сервере не установлен Tesseract.':'Распознавание не завершено. Проверьте изображение и языковые пакеты Tesseract.')}
+    await db.execute(sql`INSERT INTO asset_ocr(asset_id,source_hash,recognized_text) VALUES(${asset.id},${asset.sha256},${text})
+      ON CONFLICT(asset_id) DO UPDATE SET source_hash=excluded.source_hash,recognized_text=excluded.recognized_text,created_at=now()
+      WHERE asset_ocr.source_hash<>excluded.source_hash`)
+  }
+  return await cached(db,asset,kind)
+}
+
+export function registerAssetRecognition(app,db,user,fail,root){
+  const base='/api/assets/:id'
+  const active={ocr:0,transcript:0}
+  async function access(tx,req,actor,writing){
+    const id=z.uuid().parse(req.params.id)
+    const asset=(await tx.execute(sql`SELECT a.id,a.state,a.bytes,a.sha256,m.role FROM assets a JOIN memberships m ON m.org_id=a.org_id
+      JOIN users u ON u.id=m.user_id WHERE a.id=${id} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF a,m,u`)).rows[0]
+    if(!asset)fail(404,'Оригинал недоступен')
+    if(writing && !editors.includes(asset.role))fail(403,'Нет прав для управления обработкой.')
+    return asset
+  }
+  for(const kind of kindType.options){
+    app.get(base+'/'+kind,async req=>{
+      const actor=await user(req),asset=await access(db,req,actor,false)
+      return {result:asset.state==='clean'?await cached(db,asset,kind):null}
+    })
+    app.post(base+'/'+kind,async(req,res)=>{
+      const actor=await user(req),asset=await access(db,req,actor,false)
+      requireClean(asset)
+      if(active[kind]>=(kind==='ocr'?2:1))fail(429,'Обработка занята. Повторите позже.')
+      active[kind]++
+      try{
+        const value=await recognize(db,root,asset,kind)
+        return kind==='ocr'?{id:asset.id,...value}:value
+      }catch(e){
+        if(e.statusCode===503)return res.code(503).send({error:e.message})
+        throw e
+      }finally{active[kind]--}
+    })
+  }
+  app.post(base+'/recognition-jobs',async(req,res)=>{
+    const actor=await user(req),{kind}=z.strictObject({kind:kindType}).parse(req.body)
+    const job=await db.transaction(async tx=>{
+      const asset=await access(tx,req,actor,true)
+      requireClean(asset)
+      const inserted=await tx.execute(sql`INSERT INTO asset_recognition_jobs(id,asset_id,actor_id,kind,source_hash,state)
+        VALUES(${randomUUID()},${asset.id},${actor.id},${kind},${asset.sha256},'queued')
+        ON CONFLICT(asset_id,source_hash,kind) DO NOTHING RETURNING ${fields}`)
+      return inserted.rows[0] ?? (await tx.execute(sql`SELECT ${fields} FROM asset_recognition_jobs
+        WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} AND kind=${kind}`)).rows[0]
+    })
+    return res.code(['queued','running'].includes(job.state)?202:200).send(job)
+  })
+  app.get(base+'/recognition-jobs',async req=>{
+    const actor=await user(req)
+    return db.transaction(async tx=>{
+      const asset=await access(tx,req,actor,false)
+      if(asset.state!=='clean')return []
+      return (await tx.execute(sql`SELECT ${fields} FROM asset_recognition_jobs
+        WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} ORDER BY created_at DESC`)).rows
+    })
+  })
+  app.post(base+'/recognition-jobs/:job/:action',async req=>{
+    const actor=await user(req),id=z.uuid().parse(req.params.job),action=z.enum(['retry','cancel']).parse(req.params.action)
+    return db.transaction(async tx=>{
+      const asset=await access(tx,req,actor,true)
+      if(action==='retry')requireClean(asset)
+      const job=(await tx.execute(sql`SELECT ${fields} FROM asset_recognition_jobs WHERE asset_id=${asset.id} AND id=${id}
+        AND source_hash=${asset.sha256} FOR UPDATE`)).rows[0]
+      if(!job)fail(404,'Задание недоступно.')
+      if(action==='cancel' && job.state==='cancelled')return job
+      if(action==='retry' && ['running','queued','done'].includes(job.state))return job
+      if(action==='cancel' && job.state!=='queued')fail(409,'Обработка уже начата или завершена.')
+      return (await tx.execute(sql`UPDATE asset_recognition_jobs SET state=${action==='retry'?'queued':'cancelled'},
+        actor_id=${actor.id},attempts=CASE WHEN ${action}='retry' THEN 0 ELSE attempts END,
+        next_at=now(),detail=NULL,updated_at=now() WHERE id=${id} RETURNING ${fields}`)).rows[0]
+    })
+  })
+}
+
+export async function runRecognition(db,root){
+  const lease=randomUUID()
+  const job=await db.transaction(async tx=>{
+    // One expensive local recognition across all workers, including after a restart.
+    if(!(await tx.execute(sql`SELECT pg_try_advisory_xact_lock(684208) AS locked`)).rows[0].locked)return
+    const result=await tx.execute(sql`WITH candidate AS (
+      SELECT id FROM asset_recognition_jobs WHERE state IN ('queued','running') AND next_at<=now()
+        AND NOT EXISTS(SELECT 1 FROM asset_recognition_jobs active WHERE active.state='running' AND active.next_at>now())
+      ORDER BY next_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
+      UPDATE asset_recognition_jobs j SET state='running',attempts=attempts+1,updated_at=now(),lease=${lease},
+        next_at=now()+interval '8 minutes' FROM candidate c WHERE j.id=c.id RETURNING j.*`)
+    return result.rows[0]
+  })
+  if(!job)return false
+  try{
+    await db.transaction(async tx=>{
+      const owned=(await tx.execute(sql`SELECT 1 FROM asset_recognition_jobs WHERE id=${job.id} AND lease=${lease}`)).rowCount
+      if(!owned)return
+      const asset=(await tx.execute(sql`SELECT a.id,a.state,a.sha256,a.bytes FROM assets a JOIN memberships m ON m.org_id=a.org_id
+        JOIN users u ON u.id=m.user_id WHERE a.id=${job.asset_id} AND a.sha256=${job.source_hash} AND u.id=${job.actor_id}
+        AND NOT u.disabled AND m.role IN ('admin','editor','approver') FOR SHARE OF a,m,u`)).rows[0]
+      if(!asset)throw failure(403,'Доступ к обработке отозван или оригинал изменился.')
+      if(job.attempts>3)throw failure(409,'Обработка прервалась несколько раз. Проверьте оригинал и повторите вручную.')
+      await recognize(tx,root,asset,job.kind)
+      const finished=await tx.execute(sql`UPDATE asset_recognition_jobs SET state='done',lease=NULL,updated_at=now(),detail=NULL
+        WHERE id=${job.id} AND lease=${lease}`)
+      if(!finished.rowCount)throw failure(409,'Задание было передано другому обработчику.')
+    })
+  }catch(e){
+    const retry=job.attempts<3 && (e.statusCode===503 || !e.statusCode)
+    await db.execute(sql`UPDATE asset_recognition_jobs SET state=${retry?'queued':'failed'},lease=NULL,updated_at=now(),
+      next_at=now()+${60*2**(job.attempts-1)}*interval '1 second',detail=${e.statusCode?e.message:'Не удалось обработать оригинал.'}
+      WHERE id=${job.id} AND lease=${lease}`)
+  }
+  return true
+}
+
+export async function registerRecognitionWorker(boss,pool,root){
+  const queue='asset-recognition',db=drizzle(pool)
+  await boss.createQueue(queue)
+  await boss.work(queue,{batchSize:1},()=>runRecognition(db,root))
+  await boss.schedule(queue,'* * * * *')
+  await boss.send(queue,{},{singletonKey:'startup',singletonSeconds:60})
+}

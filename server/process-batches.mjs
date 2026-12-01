@@ -121,7 +121,7 @@ export function registerProcessBatches(app,db,user,fail){
           }
           await tx.execute(sql`UPDATE editorial_process_runs SET paused=true,revision=revision+1,state=${JSON.stringify(run.state)}::jsonb WHERE id=${run.id}`)
         }else{
-          const failed=Object.keys(run.state).filter(key=>run.state[key].status==='failed')
+          const failed=Object.keys(run.state).filter(key=>run.state[key].status==='failed' && !run.state[key].held)
           if(!failed.length)continue
           for(const key of failed)run.state[key]={status:'pending'}
           const state=advanceProcess(run.blueprint,run.state,run.input)

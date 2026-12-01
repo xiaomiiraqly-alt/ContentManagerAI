@@ -43,7 +43,7 @@ export function registerDeferredEditorAi(app,db,user,fail){
   })
   app.post(path+'/:job/cancel',async req=>{
     const filter=await scope(req),id=z.uuid().parse(req.params.job)
-    const updated=await db.execute(sql`UPDATE deferred_editor_ai SET state='cancelled',updated_at=now() WHERE ${filter} AND id=${id} AND state='waiting'`)
+    const updated=await db.execute(sql`UPDATE deferred_editor_ai SET state='cancelled',updated_at=now() WHERE ${filter} AND id=${id} AND state IN ('waiting','paused')`)
     if(!updated.rowCount)fail(409,'Задание уже изменилось')
     return {cancelled:true}
   })

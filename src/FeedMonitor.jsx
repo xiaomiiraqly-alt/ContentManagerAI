@@ -125,6 +125,17 @@ function FeedQueue({organization,onAccepted}){
     }catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
+  async function addArticle(event){
+    event.preventDefault()
+    const form=event.currentTarget
+    const {source,publicationDate,...entry}=Object.fromEntries(new FormData(form))
+    setBusy(true);setMessage('')
+    try{
+      imported(await api(base+'/sources/'+source+'/articles','POST',{...entry,publicationDate:publicationDate||undefined}))
+      form.reset()
+    }catch(error){setMessage(error.message)}
+    finally{setBusy(false)}
+  }
   async function review(event,row,next){
     event.preventDefault()
     const fields=new FormData(event.currentTarget)
@@ -150,6 +161,17 @@ function FeedQueue({organization,onAccepted}){
       <label>Файл RSS или Atom<input type="file" required name="feed" accept=".xml,.rss,.atom,text/xml,application/xml,application/rss+xml,application/atom+xml"/></label>
       <button className="secondary" disabled={busy}>Импортировать кандидатов</button>
     </form>}
+    {editable && sources.some(row=>row.enabled) && <details><summary>Добавить публикацию сайта или канала</summary>
+      <form className="fields" onSubmit={addArticle}><fieldset disabled={busy} className="wide grid gap-2">
+        <label>Источник публикации<select name="source" required>{sources.filter(row=>row.enabled).map(row=>
+          <option key={row.id} value={row.id}>{row.title}</option>)}</select></label>
+        <label>Ссылка на публикацию<input name="url" type="url" required maxLength={2048}/></label>
+        <label>Исходный заголовок<input name="title" required maxLength={180}/></label>
+        <label>Выдержка из публикации<textarea name="excerpt" required maxLength={3500}/></label>
+        <label>Дата публикации, если известна<input type="date" name="publicationDate"/></label>
+        <button className="secondary">Добавить на проверку</button>
+      </fieldset></form>
+    </details>}
     <p role="status">{message}</p>
     <label>Кандидаты<select value={decision} onChange={event=>{setDecision(event.target.value);setPage(0)}}>
       {Object.entries(statuses).map(([key,title])=><option key={key} value={key}>{title}</option>)}
@@ -157,7 +179,7 @@ function FeedQueue({organization,onAccepted}){
     {result?.query!==query?<p>Загрузка…</p>:result.error?<p role="alert">{result.error}</p>:<>
       {result.rows.length?<ul>{result.rows.map(row=><li key={row.id} className="grid gap-1 my-3">
         <a href={row.article_url} target="_blank" rel="noopener noreferrer">{row.title}</a>
-        <small>Лента: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{row.feed_url}</a></small>
+        <small>Источник: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{row.feed_url}</a></small>
         <small>{row.published_at?'Опубликовано '+dateFormat.format(new Date(row.published_at)):'Дата публикации не указана'} · Обнаружено {dateFormat.format(new Date(row.discovered_at))}</small>
         {editable && decision==='pending' && <CandidateReview row={row} organizationId={organization.id} busy={busy} onReview={review} onQueued={setQueuedAi}/>}
       </li>)}</ul>:<p>Кандидатов с этим статусом нет.</p>}

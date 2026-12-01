@@ -56,6 +56,11 @@ export function registerOperationsOverview(app,db,user,fail){
           FROM revision_tasks t JOIN cards m ON m.id=t.material_id CROSS JOIN bounds b WHERE NOT t.closed AND t.due_on<b.today
         UNION ALL SELECT 'events',e.id::text,e.title,e.org_id,'Зарегистрирован '||to_char(e.created_at AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD')
           ||' · связанных материалов: '||e.linked_count,e.material_id,'event',(e.created_at AT TIME ZONE 'Europe/Moscow')::date FROM recent_events e
+        UNION ALL SELECT 'events',e.id::text,e.title,e.org_id,'Зарегистрирован '||to_char(e.created_at AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD')
+          ||' · фактов: '||(SELECT count(*) FROM production_event_facts f WHERE f.event_id=e.id),
+          NULL::uuid,'production-event',(e.created_at AT TIME ZONE 'Europe/Moscow')::date
+          FROM production_events e JOIN orgs o USING(org_id) CROSS JOIN bounds b
+          WHERE e.created_at>=((b.today-6)::timestamp AT TIME ZONE 'Europe/Moscow') AND e.created_at<=b.observed
         UNION ALL SELECT 'ideas',f.id::text,f.title,f.org_id,'Обнаружено '||to_char(f.discovered_at AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD')
           ||' · ожидает проверки',NULL::uuid,'idea',(f.discovered_at AT TIME ZONE 'Europe/Moscow')::date
           FROM feed_candidates f JOIN orgs o USING(org_id) CROSS JOIN bounds b WHERE f.decision='pending'
@@ -78,7 +83,8 @@ export function registerOperationsOverview(app,db,user,fail){
       )
       SELECT b.today::text,EXISTS(SELECT 1 FROM orgs) AS permitted,
         (SELECT jsonb_object_agg(section,n) FROM (SELECT section,count(*)::int AS n FROM records GROUP BY section) counts) AS counts,
-        ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('id',r.id,'title',r.title,'org',r.org,'detail',r.detail,'materialId',r.material_id,'kind',r.kind,'deliveryState',d.state,'attemptTime',to_char(d.occurred AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')))
+        ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('id',r.id,'title',r.title,'org',r.org,'detail',r.detail,'materialId',r.material_id,'kind',r.kind,'eventId',CASE WHEN r.section='events' THEN r.id END,
+          'legacyEvent',CASE WHEN r.section='events' THEN r.kind='event' END,'deliveryState',d.state,'attemptTime',to_char(d.occurred AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')))
           FROM records r LEFT JOIN latest_delivery d ON r.kind='delivery' AND d.id::text=r.id WHERE r.section=${q.section} ORDER BY CASE WHEN r.section IN ('events','ideas','errors') THEN r.sort_day END DESC NULLS LAST,
           r.sort_day NULLS LAST,r.title,r.id LIMIT ${pageSize+1} OFFSET ${q.page*pageSize}) AS rows,
         ARRAY(SELECT jsonb_build_object('org',o.org_id,'planned',count(p.id)::int,'fulfilled',count(p.id) FILTER(WHERE p.fulfilled)::int)

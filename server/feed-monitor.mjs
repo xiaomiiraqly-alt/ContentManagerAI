@@ -136,8 +136,7 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
       WHERE c.org_id=${req.params.id} AND c.decision=${q.decision} ORDER BY c.discovered_at DESC,c.id LIMIT 31 OFFSET ${q.page*30}`)
     return {rows:found.rows.slice(0,30),hasMore:found.rows.length>30}
   })
-  async function importItems(tx,req,actor,feed,xml){
-    const {items,skipped}=parseFeed(xml,feed)
+  async function importItems(tx,req,actor,feed,{items,skipped}){
     const source=(await tx.execute(sql`SELECT enabled FROM feed_sources WHERE org_id=${req.params.id} AND url=${feed} FOR UPDATE`)).rows[0]
     if(!source?.enabled)fail(409,'Источник отключён или недоступен. Проверьте каталог.')
     let added=0
@@ -155,7 +154,20 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
     if(!feed)fail(422,'Введите полный адрес RSS или Atom')
     await tx.execute(sql`INSERT INTO feed_sources(id,org_id,url,title) VALUES(${randomUUID()},${req.params.id},${feed},${new URL(feed).hostname})
       ON CONFLICT(org_id,url) DO NOTHING`)
-    return importItems(tx,req,actor,feed,xml)
+    return importItems(tx,req,actor,feed,parseFeed(xml,feed))
+  }))
+  app.post(base+'/sources/:source/articles',async req=>write(req,async(tx,actor)=>{
+    const id=z.uuid().parse(req.params.source)
+    const entry=z.strictObject({url:z.string().trim().min(1).max(2048),title:z.string().trim().min(1).max(180),
+      excerpt:z.string().trim().min(1).max(3500),publicationDate:z.iso.date().optional()}).parse(req.body)
+    const url=httpUrl(entry.url)
+    if(!url)fail(422,'Введите полный адрес публикации')
+    const source=(await tx.execute(sql`SELECT url FROM feed_sources WHERE org_id=${req.params.id} AND id=${id} FOR UPDATE`)).rows[0]
+    if(!source)fail(404,'Источник недоступен')
+    return importItems(tx,req,actor,source.url,{items:[{
+      url,title:entry.title,excerpt:entry.excerpt,key:createHash('sha256').update(url).digest('hex'),
+      publishedAt:entry.publicationDate?entry.publicationDate+'T00:00:00+03:00':null
+    }],skipped:0})
   }))
   app.post(base+'/sources/:source/refresh',async req=>{
     const sourceId=z.uuid().parse(req.params.source)
@@ -165,7 +177,7 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
     if(!source?.enabled)fail(409,'Источник отключён или недоступен')
     if(!source.url.startsWith('https://'))fail(422,'Для сетевого чтения нужен адрес HTTPS')
     const xml=await readFeed(source.url)
-    return write(req,(tx,currentActor)=>importItems(tx,req,currentActor,source.url,xml))
+    return write(req,(tx,currentActor)=>importItems(tx,req,currentActor,source.url,parseFeed(xml,source.url)))
   })
   app.post(base+'/:candidate/review',async req=>write(req,async (tx,actor)=>{
     const id=z.uuid().parse(req.params.candidate)

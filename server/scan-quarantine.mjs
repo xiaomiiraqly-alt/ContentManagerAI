@@ -1,3 +1,5 @@
+import {registerRecognitionWorker} from './asset-recognition.mjs'
+import {registerArchiveImportWorker} from './archive-imports.mjs'
 import {registerKnowledgeIndexWorker} from './knowledge-index-worker.mjs'
 import {registerDeferredAiWorker} from './deferred-editor-ai.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
@@ -8,6 +10,7 @@ import {registerMaxStatisticsWorker} from './max-statistics.mjs'
 import {registerVkStatisticsWorker} from './vk-statistics.mjs'
 import {registerDeliveryWorkers} from './text-delivery.mjs'
 import {registerSeriesWorker} from './series-worker.mjs'
+import {registerPhotoWorker} from './photo-export-worker.mjs'
 import {registerVideoWorker} from './video-worker.mjs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -65,12 +68,15 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await registerScanWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerAutonomousWorker(boss,pool)
   await registerDeferredAiWorker(boss,pool)
+  await registerArchiveImportWorker(boss,pool)
   await registerKnowledgeIndexWorker(boss,pool)
   await registerProcessWorker(boss,pool,processModelExecutor(drizzle(pool)))
   await registerSeriesWorker(boss,pool)
   const configured=await registerDeliveryWorkers(boss,pool)
   await registerVkStatisticsWorker(boss,pool)
   await registerMaxStatisticsWorker(boss,pool)
+  await registerPhotoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
+  await registerRecognitionWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerVideoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await boss.schedule(quarantineQueue,'* * * * *')
   await boss.send(quarantineQueue,{}, {singletonKey:'startup',singletonSeconds:60})

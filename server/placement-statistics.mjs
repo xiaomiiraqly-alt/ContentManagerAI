@@ -1,4 +1,5 @@
 import {editorialGroups,exportPlacements,reactionLeaders,coveredEvents,editorialFindings} from './placement-export.mjs'
+import {engagementSummary} from './report-engagement.mjs'
 import {parseStatisticsCsv} from './statistics-csv.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -11,6 +12,11 @@ const input=z.object({
   observedAt:z.iso.datetime(),
   metrics:z.strictObject(Object.fromEntries(Object.keys(placementCounters).map(key=>[key,counter])))
 })
+
+function reportContentFilter(q,content){
+  return sql`AND (${q.rubric}='' OR btrim(${content}->>'tag')=${q.rubric})
+    AND (${q.format}='' OR btrim(${content}->>'format')=${q.format})`
+}
 
 export function registerPlacementStatistics(app,db,user,fail){
   const base='/api/posts/:id/statistics'
@@ -41,13 +47,34 @@ export function registerPlacementStatistics(app,db,user,fail){
   app.get('/api/analytics/statistics',async (req,reply)=>{
     const actor=await user(req)
     const q=z.object({start:z.iso.date(),end:z.iso.date(),organization:z.string(),platform:z.string().default('all'),
-      view:z.enum(['rows','response','groups','summary-csv','csv','xlsx','docx','pdf']).default('rows'),age:z.enum(['latest','day','week']).default('latest'),page:z.coerce.number().int().min(0).max(10000000).default(0)}).parse(req.query)
+      channel:z.string().max(240).default(''),rubric:z.string().trim().max(160).default(''),format:z.string().trim().max(160).default(''),
+      view:z.enum(['filters','rows','response','groups','summary-csv','csv','xlsx','docx','pdf']).default('rows'),age:z.enum(['latest','day','week']).default('latest'),page:z.coerce.number().int().min(0).max(10000000).default(0)}).parse(req.query)
     if(q.start>q.end)fail(422,'Проверьте границы периода')
+    const channelFilter=sql`AND (${q.channel}='' OR c.id=${q.channel})`
+    if(q.view==='filters'){
+      return db.transaction(async tx=>{
+        const channels=(await tx.execute(sql`SELECT c.id,c.platform,o.name AS organization FROM channels c
+          JOIN organizations o ON o.id=c.org_id JOIN memberships member ON member.org_id=c.org_id
+          WHERE member.user_id=${actor.id} AND (${q.organization}='all' OR c.org_id=${q.organization})
+            AND (${q.platform}='all' OR c.platform=${q.platform}) ORDER BY o.name,c.platform,c.id`)).rows
+        const labels=(await tx.execute(sql`WITH visible AS (
+          SELECT m.id,m.content FROM materials m JOIN memberships member ON member.org_id=m.org_id
+          WHERE member.user_id=${actor.id} AND (${q.organization}='all' OR m.org_id=${q.organization})
+        ), editions AS (
+          SELECT content FROM visible UNION ALL
+          SELECT a.snapshot FROM material_approvals a JOIN visible m ON m.id=a.material_id
+        ) SELECT array_agg(DISTINCT rubric ORDER BY rubric) FILTER (WHERE rubric<>'') AS rubrics,
+          array_agg(DISTINCT format ORDER BY format) FILTER (WHERE format<>'') AS formats
+          FROM (SELECT btrim(content->>'tag') AS rubric,btrim(content->>'format') AS format FROM editions
+            WHERE ${q.platform}='all' OR coalesce(content->'platforms',jsonb_build_array(content->>'platform')) ? ${q.platform}) labels`)).rows[0]
+        return {channels,rubrics:labels.rubrics??[],formats:labels.formats??[]}
+      },{isolationLevel:'repeatable read',accessMode:'read only'})
+    }
     const ageFilter={latest:sql``,day:sql`AND s.observed_at>=p.confirmed_at+interval '24 hours' AND s.observed_at<p.confirmed_at+interval '48 hours'`,
       week:sql`AND s.observed_at>=p.confirmed_at+interval '144 hours' AND s.observed_at<p.confirmed_at+interval '168 hours'`}[q.age]
     const end=sql`((${q.end}::date+1)::timestamp AT TIME ZONE 'Europe/Moscow')`
     const placements=sql`SELECT p.material_id AS id,p.channel_id,p.revision,p.confirmed_at,c.platform,c.org_id,o.name AS organization_name,
-      a.snapshot->>'title' AS title,a.snapshot->>'tag' AS rubric,e.id AS event_id,e.title AS event_title,
+      a.snapshot->>'title' AS title,a.snapshot->>'tag' AS rubric,a.snapshot->>'format' AS format,e.id AS event_id,e.title AS event_title,
       coalesce(e.event_date::text,nullif(a.snapshot->>'eventDate','')) AS event_date,last_sample.source,last_sample.observed_at,last_sample.metrics
       FROM confirmed_channel_placements p JOIN channels c ON c.id=p.channel_id JOIN organizations o ON o.id=c.org_id
       JOIN materials m ON m.id=p.material_id AND m.org_id=c.org_id
@@ -59,7 +86,7 @@ export function registerPlacementStatistics(app,db,user,fail){
         AND s.observed_at>=p.confirmed_at AND s.observed_at<${end} ${ageFilter}
         ORDER BY s.observed_at DESC,s.recorded_at DESC,s.source LIMIT 1) last_sample ON true
       WHERE p.confirmed_at>=(${q.start}::date::timestamp AT TIME ZONE 'Europe/Moscow') AND p.confirmed_at<${end}
-        AND (${q.organization}='all' OR c.org_id=${q.organization}) AND (${q.platform}='all' OR c.platform=${q.platform})`
+        AND (${q.organization}='all' OR c.org_id=${q.organization}) AND (${q.platform}='all' OR c.platform=${q.platform}) ${channelFilter} ${reportContentFilter(q,sql`a.snapshot`)}`
     if(q.view==='response'){
       if(q.platform==='all')fail(422,'Выберите одну площадку для сравнения отклика')
       const cells=(await db.execute(sql`WITH placements AS (${placements})
@@ -82,6 +109,7 @@ export function registerPlacementStatistics(app,db,user,fail){
           SELECT m.id,m.planned_on,c.id AS channel_id FROM visible m JOIN channels c ON c.org_id=m.org_id
           AND coalesce(m.content->'platforms',jsonb_build_array(m.content->>'platform')) ? c.platform
           WHERE m.planned_on BETWEEN ${q.start}::date AND ${q.end}::date AND (${q.platform}='all' OR c.platform=${q.platform})
+          ${channelFilter} ${reportContentFilter(q,sql`m.content`)}
         )
         SELECT count(*)::int AS planned,count(*) FILTER(WHERE EXISTS(
           SELECT 1 FROM confirmed_channel_placements p JOIN material_approvals a
@@ -91,6 +119,9 @@ export function registerPlacementStatistics(app,db,user,fail){
         ))::int AS fulfilled,(SELECT count(DISTINCT a.material_id)::int FROM material_approvals a
           JOIN visible m ON m.id=a.material_id WHERE a.approved_at>=(${q.start}::date::timestamp AT TIME ZONE 'Europe/Moscow')
           AND a.approved_at<${end} AND (${q.platform}='all' OR coalesce(a.snapshot->'platforms',jsonb_build_array(a.snapshot->>'platform')) ? ${q.platform})
+          ${reportContentFilter(q,sql`a.snapshot`)}
+          AND (${q.channel}='' OR EXISTS(SELECT 1 FROM channels c WHERE c.id=${q.channel} AND c.org_id=m.org_id
+            AND coalesce(a.snapshot->'platforms',jsonb_build_array(a.snapshot->>'platform')) ? c.platform))
         ) AS prepared,now()>=${end} AS period_ended FROM targets t`)).rows[0]
         const audience=(await tx.execute(sql`SELECT c.id,c.org_id,o.name AS organization_name,c.platform,member.role IN ('editor','approver','admin') AS editable,
           first_sample.day AS first_day,first_sample.subscribers AS first_count,first_sample.source AS first_source,
@@ -98,7 +129,7 @@ export function registerPlacementStatistics(app,db,user,fail){
           FROM channels c JOIN organizations o ON o.id=c.org_id JOIN memberships member ON member.org_id=c.org_id AND member.user_id=${actor.id}
           LEFT JOIN LATERAL (SELECT observed_on::text AS day,subscribers,source FROM channel_audience WHERE channel_id=c.id AND observed_on BETWEEN ${q.start}::date AND ${q.end}::date ORDER BY observed_on LIMIT 1) first_sample ON true
           LEFT JOIN LATERAL (SELECT observed_on::text AS day,subscribers,source FROM channel_audience WHERE channel_id=c.id AND observed_on BETWEEN ${q.start}::date AND ${q.end}::date ORDER BY observed_on DESC LIMIT 1) last_sample ON true
-          WHERE (${q.organization}='all' OR c.org_id=${q.organization}) AND (${q.platform}='all' OR c.platform=${q.platform}) ORDER BY c.org_id,c.platform`)).rows
+          WHERE (${q.organization}='all' OR c.org_id=${q.organization}) AND (${q.platform}='all' OR c.platform=${q.platform}) ${channelFilter} ORDER BY c.org_id,c.platform`)).rows
         const organizationName=q.organization==='all'?null:audience[0]?.organization_name ??
           (await tx.execute(sql`SELECT o.name FROM organizations o JOIN memberships m ON m.org_id=o.id
             WHERE o.id=${q.organization} AND m.user_id=${actor.id}`)).rows[0]?.name
@@ -111,6 +142,7 @@ export function registerPlacementStatistics(app,db,user,fail){
         ['Подтверждено к концу периода по этому плану',plan.fulfilled],
         ['Исполнение контент-плана',plan.planned?new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1}).format(plan.fulfilled/plan.planned):'Нет запланированных размещений']
       ]
+      const engagement=engagementSummary(records)
       const findings=editorialFindings(records,plan,plan.period_ended)
       if(q.view!=='groups'){
         const notes=findings.flatMap(([issue,action])=>[['Выявленная проблема',issue],['Рекомендация на следующий период',action]])
@@ -124,9 +156,9 @@ export function registerPlacementStatistics(app,db,user,fail){
           }else observations.push(row.first_day?'Для сравнения нужен второй замер':'Нет наблюдений')
           notes.push([label,observations.join(' · ')])
         }
-        return exportPlacements(reply,{...q,organizationName:report.organizationName},records,[...planSummary,...notes])
+        return exportPlacements(reply,{...q,organizationName:report.organizationName},records,[...planSummary,...engagement.map(r=>[r.platform+' · '+r.format+' · взаимодействия на 100 просмотров',r.rate+' ('+r.measured+' из '+r.total+' размещений)']),...notes])
       }
-      return {groups:editorialGroups(records),leaders:reactionLeaders(records,q.age),plan:planSummary,audience,findings,events:coveredEvents(records)}
+      return {engagement,groups:editorialGroups(records),leaders:reactionLeaders(records,q.age),plan:planSummary,audience,findings,events:coveredEvents(records)}
     }
     if(q.view==='csv')return exportPlacements(reply,q,(await db.execute(ordered)).rows)
     const rows=(await db.execute(sql`${ordered} LIMIT 31 OFFSET ${q.page*30}`)).rows

@@ -23,7 +23,7 @@ test('шаг сценария использует общий бюджет, ке
   await pg.start()
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   t.after(async()=>{await closePool();await pg.stop()})
-  for(const name of ['001','009','010','011','014','015','016','017','064']){
+  for(const name of ['001','009','010','011','014','015','016','017','064','081']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   const actor=randomUUID(),org='parks'

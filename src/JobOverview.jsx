@@ -1,0 +1,122 @@
+import {useEffect,useState} from 'react'
+import {api} from './Access'
+import {platforms} from './calendar'
+
+const types={all:'Все типы',archive:'Импорт архива',ai:'ИИ и поиск',delivery:'Доставка',index:'Индексация',video:'Экспорт видео',recognition:'Распознавание',photo:'Обработка фотографий'}
+const groups={all:'Все состояния',active:'Незавершённые',attention:'Требуют внимания',complete:'Завершённые'}
+const states={queued:'В очереди',waiting:'Ожидает',running:'Выполняется',paused:'На паузе',sending:'Отправляется',
+  unknown:'Нужна сверка',failed:'Ошибка',ready:'Готово',done:'Завершено',sent:'Опубликовано',cancelled:'Отменено',manual:'Ручная выдача'}
+const actions={pause:'Приостановить',resume:'Продолжить',retry:'Повторить',cancel:'Отменить'}
+const parts={clip:'Фрагмент',cover:'Обложка',captions:'Субтитры',ocr:'Текст изображения',transcript:'Аудиозапись WAV'}
+const format=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'})
+
+function usePage(path,revision){
+  const [result,setResult]=useState(null)
+  useEffect(()=>{
+    let live=true
+    api(path).then(data=>{if(live)setResult({path,revision,data})}).catch(e=>{if(live)setResult({path,revision,error:e.message})})
+    return ()=>{live=false}
+  },[path,revision])
+  return result?.path===path && result.revision===revision?result:{}
+}
+function Navigation({page,setPage,more}){
+  if(!page && !more)return null
+  return <nav aria-label="Страницы заданий">
+    <button type="button" className="secondary" disabled={!page} onClick={()=>setPage(page-1)}>Назад</button>
+    {' '+(page+1)+' '}
+    <button type="button" className="secondary" disabled={!more} onClick={()=>setPage(page+1)}>Далее</button>
+  </nav>
+}
+function History({path}){
+  const [page,setPage]=useState(0)
+  const {data,error}=usePage(path+'?page='+page,0)
+  if(error)return <p role="alert">{error}</p>
+  if(!data)return <p role="status">Загрузка журнала…</p>
+  return <><ol>{data.rows.map(e=><li key={e.id}>{format.format(new Date(e.happened_at))+' МСК · '+states[e.state]+' · попыток '+e.attempt}</li>)}</ol>
+    <Navigation page={page} setPage={setPage} more={data.hasMore}/></>
+}
+
+function RecognitionText({asset,kind}){
+  const [open,setOpen]=useState(false)
+  return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>Распознанный текст</summary>
+    {open && <SavedText path={'/assets/'+asset+'/'+kind}/>}</details>
+}
+function SavedText({path}){
+  const {data,error}=usePage(path,0)
+  if(error)return <p role="alert">{error}</p>
+  return <p className="whitespace-pre-wrap">{!data?'Загрузка…':!data.result?'Оригинал недоступен.':data.result.text||'Текст не найден.'}</p>
+}
+
+function Jobs({organization,onMaterial}){
+  const [type,setType]=useState('all'),[group,setGroup]=useState('active'),[page,setPage]=useState(0)
+  const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [history,setHistory]=useState('')
+  const base='/organizations/'+encodeURIComponent(organization)
+  const {data,error}=usePage(base+'/jobs?'+new URLSearchParams({type,group,page}),revision)
+  async function change(job,action){
+    if(busy)return
+    setBusy(true);setMessage('')
+    try{
+      if(job.type==='archive')await api(base+'/archive/import-jobs/'+job.id,'POST',{action})
+      else if(job.type==='delivery')await api('/posts/'+job.material+'/deliveries/'+job.id+'/cancel','POST',{})
+      else if(job.type==='recognition')await api('/assets/'+job.asset+'/recognition-jobs/'+job.id+'/'+action,'POST',{})
+      else if(job.type==='photo')await api('/assets/'+job.asset+'/photo-variants/jobs/'+job.id+'/'+action,'POST',{})
+      else if(job.type==='video')await api('/assets/'+job.asset+'/video-jobs','POST',
+        {kind:job.kind,start:Number(job.start_ms)/1000,end:Number(job.end_ms)/1000})
+      else if(action==='cancel')await api(base+'/deferred-ai/'+job.id+'/cancel','POST',{})
+      else await api(base+'/jobs/ai/'+job.id,'POST',{action})
+    }catch(e){setMessage(e.message)}
+    finally{setBusy(false);setRevision(n=>n+1)}
+  }
+  return <section className="analysis-panel">
+    <div className="fields"><label>Тип задачи<select value={type} onChange={e=>{setType(e.target.value);setPage(0)}}>
+      {Object.entries(types).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+      <label>Состояние<select value={group} onChange={e=>{setGroup(e.target.value);setPage(0)}}>
+        {Object.entries(groups).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+      <button className="secondary" onClick={()=>{setMessage('');setRevision(n=>n+1)}}>Обновить</button>
+    </div>
+    {message && <p role="alert">{message}</p>}
+    {error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка заданий…</p>:<>
+      {data.rows.length===0 && <p>Заданий с выбранными условиями нет.</p>}
+      <ul>{data.rows.map(row=>{
+        const editable=['admin','editor','approver'].includes(data.role)
+        let controls=[]
+        if(row.type==='archive' && editable)controls=({queued:['cancel'],running:['cancel'],failed:['retry','cancel']})[row.state] ?? []
+        if(row.type==='ai' && editable)controls=({waiting:['pause','cancel'],paused:['resume','cancel'],failed:['retry']})[row.state] ?? []
+        if(row.type==='delivery' && row.state==='queued' && ['admin','approver'].includes(data.role))controls=['cancel']
+        if(row.type==='video' && row.state==='failed' && editable)controls=['retry']
+        if(['recognition','photo'].includes(row.type) && editable){
+          if(row.state==='queued')controls=['cancel']
+          if(['failed','cancelled'].includes(row.state))controls=['retry']
+        }
+        return <li key={row.type+'/'+row.id}><strong>{row.title}</strong>
+          <p>{[types[row.type],platforms[row.channel],parts[row.kind],states[row.state]].filter(Boolean).join(' · ')}</p>
+          {row.updated && <small>{format.format(new Date(row.updated))} МСК </small>}
+          {row.state==='waiting' && row.scheduled && <small>Следующий запуск {format.format(new Date(row.scheduled))} МСК </small>}
+          {row.attempts!=null && <small>Попыток {row.attempts}</small>}
+          {row.detail && <p>{row.detail}</p>}
+          <div className="flex flex-wrap gap-2">{controls.map(action=><button type="button" className="secondary" key={action} disabled={busy}
+            onClick={()=>change(row,action)}>{actions[action]}</button>)}
+            {row.material && onMaterial && <button type="button" className="secondary" onClick={()=>onMaterial(row.material)}>Открыть материал</button>}
+            {row.type==='photo' && row.variant && <a className="secondary" href={'/api/assets/'+row.asset+'/photo-variants/'+row.variant+'/download'} download>Скачать фотографию</a>}
+            {row.type==='recognition' && row.state==='done' && <RecognitionText asset={row.asset} kind={row.kind}/>}
+            {row.type==='video' && row.state==='ready' && <a className="secondary" href={'/api/assets/'+row.asset+'/video-jobs/'+row.id+'/download'} download>Скачать результат</a>}
+            {row.type==='ai' && <button type="button" className="secondary" aria-expanded={history===row.id} onClick={()=>setHistory(history===row.id?'':row.id)}>Журнал запроса</button>}
+          </div>
+          {row.type==='ai' && history===row.id && <History key={row.id+'/'+revision} path={base+'/jobs/ai/'+row.id+'/history'}/>}
+        </li>
+      })}</ul>
+      <Navigation page={page} setPage={setPage} more={data.hasMore}/>
+    </>}
+  </section>
+}
+
+export function JobOverview({organization,organizations,onMaterial}){
+  const [selection,setSelection]=useState('')
+  const id=organization==='all'?(organizations.some(org=>org.id===selection)?selection:organizations[0]?.id):organization
+  return <main className="shell page"><h1>Фоновые задания</h1>
+    {organization==='all' && <label>Организация очереди<select value={id ?? ''} onChange={e=>setSelection(e.target.value)}>
+      {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label>}
+    {id && <Jobs key={id} organization={id} onMaterial={onMaterial}/>}
+  </main>
+}

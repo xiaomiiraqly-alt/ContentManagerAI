@@ -1,3 +1,5 @@
+import {LinkedProductionFacts} from './ProductionEvents'
+import {EditorialContext} from './EditorPrompts'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
@@ -7,7 +9,7 @@ import {SourceSearch} from './SourceSearch'
 import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
 import {PlacementStatistics} from './PlacementStatistics'
 import {PlacementEdits} from './PlacementEdits'
-import {PostDeliveries} from './Delivery'
+import {ManualPlacement,PostDeliveries} from './Delivery'
 import ChannelFiles,{makePackage,PackageOriginals} from './ChannelFiles'
 import {AssignmentFields,RevisionTask} from './RevisionTasks'
 import VideoExport from './VideoExport'
@@ -17,7 +19,7 @@ import { pendingSave, replaySave, writeRecovery } from './editor-recovery'
 import { api } from './Access'
 import { Bold, ImagePlus, Italic, List, Settings2, Sparkles, X } from 'lucide-react'
 import { platforms, statuses, todayKey } from './calendar'
-import { effectivePlatformFiles, categories, materialFormats, telegramCaption, plainText, publicationText, postPlatforms, renderTemplate, resizeImage, seriesLayout, templateFor, templateKey } from './editor-data'
+import { effectivePlatformFiles, materialFormats, telegramCaption, plainText, publicationText, postPlatforms, renderTemplate, resizeImage, seriesLayout, templateFor, templateKey } from './editor-data'
 
 import {uploadOriginal} from './original-upload'
 function IntakeRecognition({id,onAppend}) {
@@ -27,30 +29,47 @@ function IntakeRecognition({id,onAppend}) {
     <RecognitionResult key={id+mode} id={id} mode={mode} onAppend={onAppend}/></div>
 }
 function RecognitionResult({id,mode,onAppend}) {
-  const [busy,setBusy]=useState(false)
-  const [text,setText]=useState('')
-  const [message,setMessage]=useState('')
+  const path='/assets/'+id+'/recognition-jobs'
+  const [busy,setBusy]=useState(false),[job,setJob]=useState(null),[refresh,setRefresh]=useState(0)
+  const [text,setText]=useState(''),[message,setMessage]=useState('')
   useEffect(()=>{
-    let active=true
-    setBusy(true)
-    api('/assets/'+id+'/'+mode).then(({result})=>{
-      if(!active || !result) return
-      setText(result.text)
-      setMessage(result.text?'Загружен сохранённый результат распознавания.':'В сохранённом результате текст не найден.')
-    }).catch(error=>{if(active)setMessage(error.message)}).finally(()=>{if(active)setBusy(false)})
-    return ()=>{active=false}
-  },[id,mode])
-  async function recognize() {
+    let live=true,timer
+    async function read(){
+      try{
+        const rows=await api(path)
+        if(!live)return
+        const current=rows.find(row=>row.kind===mode)
+        setJob(current ?? null)
+        if(current && ['queued','running'].includes(current.state)){
+          timer=setTimeout(read,4000)
+          return
+        }
+        const {result}=await api('/assets/'+id+'/'+mode)
+        if(live && result){
+          setText(result.text)
+          setMessage(result.text?'Загружен сохранённый результат распознавания.':'В сохранённом результате текст не найден.')
+        }
+      }catch(e){if(live)setMessage(e.message)}
+    }
+    read()
+    return ()=>{live=false;clearTimeout(timer)}
+  },[path,id,mode,refresh])
+  async function change(action){
     setBusy(true);setMessage('')
-    try {
-      const result=await api('/assets/'+id+'/'+mode,'POST',{})
-      setText(result.text)
-      if(!result.text) setMessage('Текст не найден.')
-    } catch(error) {setMessage(error.message)}
-    finally {setBusy(false)}
+    try{
+      const row=action==='create'?await api(path,'POST',{kind:mode}):await api(path+'/'+job.id+'/'+action,'POST',{})
+      setJob(row)
+    }catch(e){setMessage(e.message)}
+    finally{setBusy(false);setRefresh(n=>n+1)}
   }
-  return <div><button type="button" className="secondary" disabled={busy || Boolean(text)} onClick={recognize}>
-    {busy?'Распознавание…':mode==='transcript'?'Расшифровать аудиозапись':'Распознать текст изображения'}</button>
+  const label={queued:'В очереди',running:'Обрабатывается',done:'Обработка завершена',failed:'Ошибка обработки',cancelled:'Отменено'}
+  return <div>
+    {!job && <button type="button" className="secondary" disabled={busy || Boolean(text)} onClick={()=>change('create')}>
+      {mode==='transcript'?'Расшифровать аудиозапись':'Распознать текст изображения'}</button>}
+    {job && <p role="status">{label[job.state]}{job.detail?' · '+job.detail:''}</p>}
+    {['queued','running'].includes(job?.state) && <button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>Обновить состояние</button>}
+    {job?.state==='queued' && <button type="button" className="secondary" disabled={busy} onClick={()=>change('cancel')}>Отменить обработку</button>}
+    {['failed','cancelled'].includes(job?.state) && <button type="button" className="secondary" disabled={busy} onClick={()=>change('retry')}>Повторить обработку</button>}
     {text && <><label>Проверьте распознанный текст<textarea rows={5} value={text} onChange={event=>setText(event.target.value)}/></label>
       <button type="button" className="secondary" onClick={()=>{onAppend(text);setText('');setMessage('Текст добавлен в черновик.')}}>Добавить к общему тексту</button>
     </>}
@@ -191,6 +210,9 @@ function WorkflowHistory({post}) {
       result.events.length?<ol>{result.events.map(event=><li key={[event.revision,event.kind,event.platform].join('-')}>
         <strong>{event.kind==='return'?'Возврат на доработку':event.kind==='approve'?'Согласование':'Размещение · '+platforms[event.platform]}</strong>
         {event.reason && <p>{event.reason}</p>}
+        {event.published_at && <p>Время публикации · {new Date(event.published_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</p>}
+        {event.external_id && <p>ID публикации · {event.external_id}</p>}
+        {event.publication_url && <a href={event.publication_url} target="_blank" rel="noopener noreferrer">Открыть публикацию</a>}
         <div>Версия {event.revision} · {event.login} · {new Date(event.occurred).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</div>
         {event.kind==='approve' && <ApprovalSnapshot postId={post.id} revision={event.revision}/>}
       </li>)}</ol>:<p>Подтверждений пока нет.</p>)}
@@ -497,8 +519,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const composedPreview=draft.versions[current]!=null || Boolean(seriesLayout(draft,current)) || (['max','vk'].includes(current) && draft.channelFiles?.[current]?.some(file=>file.caption))
   const preview=composedPreview?publicationText(draft,current):draft.body
   const text = editing === 'base' ? draft.body : (draft.versions[current] ?? draft.body)
-  const orgRubrics=workspace.rubrics.filter(row=>row.org_id===draft.organization)
-  const rubrics = [...new Set([...categories,...orgRubrics.map(row=>row.name), ...(draft.tag ? [draft.tag] : [])])]
+  const orgRubrics=workspace.rubrics.filter(row=>row.org_id===draft.organization && row.state==='active')
+  const rubrics = [...new Set([...orgRubrics.map(row=>row.name), ...(draft.tag ? [draft.tag] : [])])]
   const publication=publicationText(draft,current)
   const telegramFiles=effectivePlatformFiles(draft,'telegram')
   const telegramMediaCount=telegramFiles.length+Number(Boolean(draft.image && !draft.imageAssetId))
@@ -609,18 +631,19 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         tell('Материал изменился во время запроса. Для текущей версии запросите ответ ещё раз.')
         return
       }
+      const attribution=result.editorialContext?{lastEditorialContext:result.editorialContext}:{}
       if(action==='review') {
         const record={text,target:targetVersion,org:draft.organization,findings:result.findings,evidence:[...evidence],createdAt:new Date().toISOString()}
         setReview(record)
-        setDraft(previous=>({...previous,aiReviews:{...previous.aiReviews,[targetVersion]:record}}))
+        setDraft(previous=>({...previous,...attribution,aiReviews:{...previous.aiReviews,[targetVersion]:record}}))
         return
       }
       if(fragment) {
-        setSuggestion({...fragment,replacement:result.body})
+        setSuggestion({...fragment,replacement:result.body,attribution})
         return
       }
       const hashtags = result.hashtags.join(' ') || draft.hashtags
-      setDraft((previous) => ({ ...previous, hashtags,
+      setDraft((previous) => ({ ...previous, ...attribution, hashtags,
         ...(action === 'generate' ? { body: result.body } : {}),
         ...(action === 'hashtags' ? {} : { versions: { ...makeVersions(result.body, result.versions, hashtags), ...previous.versions } }),
       }))
@@ -721,9 +744,9 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               const organization=event.target.value
               const allowed=workspace.channels.filter(channel=>channel.org_id===organization).map(channel=>channel.platform)
               const selected=draft.platforms.filter(key=>allowed.includes(key))
-              const localRubric=workspace.rubrics.find(row=>row.org_id===organization && row.name===draft.tag)
-              const tag=localRubric?.name ?? (categories.includes(draft.tag)?draft.tag:'')
-              setDraft(previous=>({...previous,organization,platforms:selected,tag,rubricSignature:localRubric?.signature ?? ''}))
+              const localRubric=workspace.rubrics.find(row=>row.org_id===organization && row.name===draft.tag && row.state==='active')
+              const tag=localRubric?.name ?? ''
+              setDraft(previous=>({...previous,organization,lastEditorialContext:undefined,platforms:selected,tag,rubricSignature:localRubric?.signature ?? ''}))
               setTemplateScope('')
               if(!selected.includes(current)){setCurrent(selected[0]);setEditing('base')}
             }} disabled={uploading || Boolean(busy) || draft.sources?.some(item=>item.knowledgeRef || item.snapshotId) ||
@@ -742,6 +765,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               </div>
               <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Напиши текст или начни с заголовка и рубрики" />
             </div>
+            {draft.lastEditorialContext?.org===draft.organization && <EditorialContext value={draft.lastEditorialContext}/>}
             {draft.sources?.length>0 && <fieldset className="wide"><legend>Источники для локального ИИ</legend>
               <p>Выберите до восьми выдержек. Модель получит их текст и даты, а также заметку о расхождении, если она есть.</p>
               {draft.sources.map(source=><label key={source.id} className="flex items-start gap-2">
@@ -768,6 +792,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <strong>Вариант ИИ</strong><p className="whitespace-pre-wrap">{suggestion.replacement}</p>
               {canApply ? <button className="secondary" type="button" onClick={()=>{
                 setText(text.slice(0,suggestion.start)+suggestion.replacement+text.slice(suggestion.end))
+                setDraft(previous=>({...previous,...suggestion.attribution}))
                 setSuggestion(null)
               }}>Заменить выделенный фрагмент</button> : <p>Текст или версия изменились. Запросите новую правку.</p>}
               <button className="secondary" type="button" onClick={()=>setSuggestion(null)}>Отбросить вариант</button>
@@ -791,6 +816,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 tell('Версия для '+platforms[current]+' обновлена.')
               }}>Пересобрать для {platforms[current]}</button>}
             </div>
+            <LinkedProductionFacts organization={draft.organization} materialId={post.id} sources={draft.sources ?? []}
+              onAttach={source=>setDraft(previous=>({...previous,sources:[...(previous.sources ?? []),source]}))}/>
             <MaterialFacts facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
             {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>
               <p>Исходная версия {post.transferSchedule.sourceRevision} · {post.transferSchedule.platforms.map(key=>platforms[key]??key).join(', ')}</p>
@@ -904,9 +931,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy) || !returnReason.trim() || Boolean(assignee && !due)} onClick={()=>workflow({kind:'return',reason:returnReason,...(assignee?{assignment:{assignee,due}}:{})})}>Подтвердить возврат</button>
               </details>}
               {canApprove && ['ready','published'].includes(post.status) && workspace.channels.filter(channel=>channel.org_id===post.organization && post.platforms.includes(channel.platform)).map(channel=>
-                <button key={channel.id} type="button" className="secondary" disabled={dirty || uploading || Boolean(busy) || post.placed?.includes(channel.id)} onClick={()=>workflow({kind:'confirm',channel:channel.id})}>
-                  {post.placed?.includes(channel.id)?'Размещение подтверждено':'Подтвердить ручное размещение'} · {platforms[channel.platform]}
-                </button>)}
+                <ManualPlacement key={channel.id} channel={channel} placed={post.placed?.includes(channel.id)}
+                  disabled={dirty || uploading || Boolean(busy)} workflow={workflow}/>)}
               {canApprove && <PostDeliveries post={post} channels={workspace.channels} disabled={dirty || uploading || Boolean(busy)}/>}
               {revisionTask && <RevisionTask key={revisionTask.revision} task={revisionTask} org={post.organization} canApprove={canApprove}/>}
               <PlacementStatistics key={'statistics-'+post.id} post={post}/>

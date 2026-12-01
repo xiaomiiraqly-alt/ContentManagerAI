@@ -24,7 +24,7 @@ test('оперативный обзор считает доступные кар
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
-  for(const name of ['001','002','003','020','024','025','042','043','051','062']){
+  for(const name of ['001','002','003','020','024','025','042','043','051','062','076']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   const both=randomUUID(),onlyParks=randomUUID()

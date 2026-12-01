@@ -74,7 +74,7 @@ function RunView({run,busy,editable,canApprove,act}){
     previousInput.current=run.input
     setNewInput(value=>value===before?run.input:value)
   },[run.input])
-  const complete=run.blueprint.steps.every(step=>['done','skipped'].includes(run.state[step.id]?.status))
+  const complete=run.blueprint.steps.every(step=>!run.state[step.id]?.held && ['done','skipped'].includes(run.state[step.id]?.status))
   return <details className="rounded border p-3"><summary>{run.blueprint.name} · {run.paused?'Приостановлен':complete?'Завершён':'В работе'} · {run.id.slice(0,8)}</summary>
     <p className="whitespace-pre-wrap">Входные данные · {run.input}</p>
     {editable && <details><summary>Изменить исходные данные</summary>
@@ -95,14 +95,18 @@ function RunView({run,busy,editable,canApprove,act}){
       const state=run.state[step.id] || {status:'pending'}
       const value=edits[step.id] ?? state.result ?? ''
       return <li key={step.id} className="grid gap-1 my-3"><strong>{step.label} · {statuses[state.status] || state.status}</strong>
+        {state.held && <small>Ветвь на паузе{state.status==='running'?' · текущий запрос завершится':''}</small>}
+        {editable && !run.paused && (state.held || !['done','skipped'].includes(state.status)) &&
+          <button type="button" className="secondary" disabled={busy} onClick={()=>act(run,state.held?'release-step':'hold-step',step.id)}>
+            {state.held?'Продолжить ветвь':'Приостановить ветвь'}</button>}
         {state.result!==undefined && <div className="whitespace-pre-wrap">{state.result}</div>}
         {step.kind==='model' && <small>Модель · {state.model || step.model || 'из настроек учреждения'} · Версия промта {step.promptVersion}</small>}
         {state.status==='deferred' && <p role="status">{state.reason || state.error || 'Причина отсрочки пока не указана'}</p>}
         {state.status!=='deferred' && state.error && <p role="alert">{state.error}</p>}
-        {canApprove && !run.paused && state.status==='waiting' && <label>Подтверждаемый результат<textarea value={value}
+        {canApprove && !run.paused && !state.held && state.status==='waiting' && <label>Подтверждаемый результат<textarea value={value}
           onChange={e=>setEdits({...edits,[step.id]:e.target.value})}/><button type="button" className="secondary" disabled={busy || !value.trim()}
           onClick={()=>act(run,'approve',step.id,value)}>Подтвердить этап</button></label>}
-        {editable && !run.paused && state.status==='failed' && <button className="secondary" disabled={busy} onClick={()=>act(run,'retry',step.id)}>Повторить этап</button>}
+        {editable && !run.paused && !state.held && state.status==='failed' && <button className="secondary" disabled={busy} onClick={()=>act(run,'retry',step.id)}>Повторить этап</button>}
       </li>
     })}</ol>
   </details>
@@ -117,7 +121,7 @@ function Builder({organization,open}){
   const retry=useRef(null),requestNumber=useRef(0)
   const [pollError,setPollError]=useState('')
   const watch=(data?.runs || []).filter(run=>!run.paused && run.blueprint.steps.some(step=>
-    step.kind==='model' && ['queued','running','deferred'].includes(run.state[step.id]?.status))).map(run=>run.id).join(',')
+    step.kind==='model' && (run.state[step.id]?.status==='running' || (!run.state[step.id]?.held && ['queued','deferred'].includes(run.state[step.id]?.status))))).map(run=>run.id).join(',')
   const poll=open && !busy && Boolean(watch)
   useEffect(()=>{
     let active=true

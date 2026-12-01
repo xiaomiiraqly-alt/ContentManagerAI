@@ -1,10 +1,11 @@
+import {EditorialContext} from './EditorPrompts'
 import {knowledgePageUrl} from './KnowledgeSourcePicker'
 import {SourcePage} from './SourcePage'
 import {useEffect, useRef, useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
 
-const states = {waiting:'Ожидает', running:'Выполняется', done:'Готово', failed:'Ошибка', cancelled:'Отменён'}
+const states = {waiting:'Ожидает', paused:'На паузе', running:'Выполняется', done:'Готово', failed:'Ошибка', cancelled:'Отменён'}
 const actions = {generate:'Генерация текста', adapt:'Адаптация', revise:'Правка фрагмента', review:'Рецензия',
   'image-search':'Поиск фотографий', search:'Поиск источников', hashtags:'Подбор хештегов', 'feed-topics':'Подбор тем'}
 const date = value => new Date(value).toLocaleString('ru-RU')
@@ -81,6 +82,7 @@ function Result({organization, action, value, onSelect, selectionBlocked}) {
   if (action === 'image-search') return <ImageResults value={value} onSelect={onSelect} selectionBlocked={selectionBlocked}/>
   if (Array.isArray(value.results)) return <SearchResults organization={organization} value={value} onSelect={onSelect} selectionBlocked={selectionBlocked}/>
   return <div aria-label="Результат запроса" className="whitespace-pre-wrap">
+    <EditorialContext value={value.editorialContext}/>
     {value.body && <><strong>Текст</strong><p>{value.body}</p></>}
     {Object.entries(value.versions || {}).map(([channel, body]) =>
       <div key={channel}><strong>{platforms[channel] || channel}</strong><p>{body}</p></div>)}

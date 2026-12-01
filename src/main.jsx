@@ -1,3 +1,7 @@
+import {MediaLibrary} from './MediaLibrary'
+import {JobOverview} from './JobOverview'
+import {ProductionEvents,IntakeTracking,parseEventLocation} from './ProductionEvents'
+import {MaterialNotifications} from './MaterialNotifications'
 import {CalendarMove} from './CalendarMove'
 import {WorkspaceMenu,revealWorkspaceTarget} from './WorkspaceMenu'
 import {KnowledgeDocuments} from './KnowledgeDocuments'
@@ -18,7 +22,7 @@ import { Access, api } from './Access'
 import Analytics from './Analytics.jsx'
 import {TemplateLibrary} from './TemplateLibrary'
 import OrganizationSettings from './OrganizationSettings'
-import { categories, materialFormats, postPlatforms } from './editor-data'
+import { materialFormats, postPlatforms } from './editor-data'
 import { addDays, calendarDays, dateFromKey, examplePosts, firstOfMonth, formatDay, keyFromDate, organizations, periodLabel, platforms, statuses, todayKey, weekdays } from './calendar'
 
 function reviewReasons(post) {
@@ -58,13 +62,27 @@ function PostCard({ post, organizationName, channels, onEdit, onDrag, onEnd, mov
   )
 }
 
+function ProductionPage({route,organization,organizations,onMaterial,eventLocation}){
+  const [selected,setSelected]=useState('')
+  if(eventLocation?.invalid)return <main className="shell page"><h1>Банк инфоповодов</h1><p role="alert">Адрес повода или организация недоступны.</p><a href="#events">К списку поводов</a></main>
+  const id=eventLocation?.org ?? (organization==='all'?(organizations.find(org=>org.id===selected) ?? organizations[0])?.id:organization)
+  const intake=route==='#intake'
+  return <main className="shell page"><h1>{intake?'Входящие материалы':'Банк инфоповодов'}</h1>
+    {organization==='all' && !eventLocation && <label>Организация<select value={id ?? ''} onChange={e=>setSelected(e.target.value)}>
+      {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}
+    </select></label>}
+    {id && (intake?<IntakeTracking organization={id}/>:<ProductionEvents organization={id} eventId={eventLocation?.eventId} legacy={eventLocation?.legacy} onMaterial={onMaterial}/>)}
+  </main>
+}
+
 function App({ workspace: initialWorkspace, initialPosts, logout }) {
   const [workspace,setWorkspace]=useState(initialWorkspace)
   const templateSaved=row=>setWorkspace(previous=>({...previous,templates:[...previous.templates.filter(t=>t.org_id!==row.org_id || t.platform!==row.platform || t.scope!==row.scope),row]}))
   const [section,setSection]=useState(location.hash)
   const [route,targetSection='']=section.split('/')
+  const eventLocation=parseEventLocation(section,workspace.organizations)
   const showDesk=route==='#overview' || route==='#search'
-  useEffect(()=>{if(!showDesk && targetSection)revealWorkspaceTarget(targetSection)},[route,targetSection,showDesk])
+  useEffect(()=>{if(!showDesk && route!=='#events' && targetSection)revealWorkspaceTarget(targetSection)},[route,targetSection,showDesk])
   const showAnalytics=route === "#analytics"
   const [today,setToday] = useState(todayKey)
   useEffect(() => {
@@ -87,15 +105,6 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   const {tasks,error:taskError}=useRevisionTasks()
   const myTasks=tasks.filter(task=>task.assignee===workspace.user.id)
   const [posts, setPosts] = useState(initialPosts)
-  const [anchor, setAnchor] = useState(() => dateFromKey(today))
-  const [view, setView] = useState('week')
-  const [platform, setPlatform] = useState('all')
-  const [showDeadlines,setShowDeadlines]=useState(false)
-  const [query,setQuery]=useState('')
-  const [needsVerification,setNeedsVerification]=useState(false)
-  const [rubric,setRubric]=useState('')
-  const [format,setFormat]=useState('')
-  const [status,setStatus]=useState('')
   const organizationKey='contentmanager.organization.'+workspace.user.id
   const [organization,setOrganization]=useState(()=>{
     try{
@@ -103,7 +112,37 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
       return workspace.organizations.some(org=>org.id===saved)?saved:'all'
     }catch{return 'all'}
   })
+  const calendarKey='contentmanager.calendar.'+workspace.user.id+'.'
+  function restoredCalendar(org){
+    const defaults={anchor:dateFromKey(today),view:'week',platform:'all',showDeadlines:false,
+      query:'',needsVerification:false,rubric:'',format:'',status:''}
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(calendarKey+org))
+      if(!saved)return defaults
+      const day=typeof saved.anchor==='string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.anchor)?dateFromKey(saved.anchor):null
+      if(day && Number.isFinite(day.getTime()) && keyFromDate(day)===saved.anchor)defaults.anchor=day
+      if(['week','list','day','month'].includes(saved.view))defaults.view=saved.view
+      if(workspace.channels.some(c=>(org==='all' || c.org_id===org) && c.platform===saved.platform))defaults.platform=saved.platform
+      if(Object.hasOwn(statuses,saved.status))defaults.status=saved.status
+      for(const field of ['query','rubric','format'])if(typeof saved[field]==='string')defaults[field]=saved[field]
+      defaults.needsVerification=saved.needsVerification===true
+      defaults.showDeadlines=saved.showDeadlines===true
+    }catch{/* Start with the default calendar when storage is unavailable. */}
+    return defaults
+  }
+  const [calendar,setCalendar]=useState(()=>restoredCalendar(organization))
+  const {anchor,view,platform,showDeadlines,query,needsVerification,rubric,format,status}=calendar
+  const fieldSetter=field=>value=>setCalendar(previous=>({...previous,
+    [field]:typeof value==='function'?value(previous[field]):value}))
+  const setAnchor=fieldSetter('anchor'),setView=fieldSetter('view'),setPlatform=fieldSetter('platform')
+  const setShowDeadlines=fieldSetter('showDeadlines'),setQuery=fieldSetter('query'),setNeedsVerification=fieldSetter('needsVerification')
+  const setRubric=fieldSetter('rubric'),setFormat=fieldSetter('format'),setStatus=fieldSetter('status')
+  useEffect(()=>{
+    try{sessionStorage.setItem(calendarKey+organization,JSON.stringify({...calendar,anchor:keyFromDate(calendar.anchor)}))}
+    catch{/* Keep working with the in-memory filters. */}
+  },[calendar,calendarKey,organization])
   function chooseOrganization(id){
+    if(id!==organization)setCalendar(restoredCalendar(id))
     setOrganization(id)
     try{sessionStorage.setItem(organizationKey,id)}catch{/* The choice still applies in this view. */}
   }
@@ -116,7 +155,8 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   const [storageError, setStorageError] = useState(false)
   const days = calendarDays(anchor, view)
   const organizationPosts = posts.filter((post) => organization === 'all' || organization === post.organization || (post.organization === 'both' && ['parks','ministry'].includes(organization)))
-  const rubrics=[...new Set([...categories,...posts.map(post=>post.tag).filter(Boolean)])]
+  const rubrics=[...new Set([...workspace.rubrics.filter(row=>row.state==='active' && (organization==='all' || row.org_id===organization)).map(row=>row.name),
+    ...organizationPosts.map(post=>post.tag).filter(Boolean)])]
   const search=query.trim().toLocaleLowerCase('ru')
   const hasFilters=Boolean(needsVerification || search || rubric || status || format || platform!=='all')
   const filtered = organizationPosts.filter(post =>
@@ -169,6 +209,14 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
     const timeout = setTimeout(() => setNotice(''), 3200)
     return () => clearTimeout(timeout)
   }, [notice])
+
+  async function openMaterial(id){
+    try{
+      const current=await api('/posts/'+encodeURIComponent(id))
+      setPosts(items=>[...items.filter(post=>post.id!==current.id),current])
+      setEditor(current)
+    }catch(error){setNotice(error.message)}
+  }
 
   function createPost(date = '') {
     const preferred=platform==='all'?'telegram':platform
@@ -274,32 +322,31 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
         <div className="shell flex items-center justify-between gap-3">
           <div className="brand"><WorkspaceMenu section={section} admin={workspace.organizations.some(row=>row.role==='admin'&&(organization==='all'||row.id===organization))}/><span className="brand-icon"><CalendarDays size={19} aria-hidden="true" /></span>Пресс-служба</div>
           <button onClick={logout}>Выйти</button><nav className="workspace-nav" aria-label="Разделы">
-            <a href="#calendar" aria-current={!showDesk && !showAnalytics && route !== '#knowledge' && route !== '#templates' && route !== '#settings' ? 'page' : undefined}>Календарь</a>
+            <a href="#calendar" aria-current={(!route || route==='#calendar') ? 'page' : undefined}>Календарь</a>
             <a href="#overview" aria-current={route==='#overview'?'page':undefined}>Обзор</a>
             <a href="#search" aria-keyshortcuts="Control+k Meta+k" aria-current={route==='#search'?'page':undefined}>Поиск</a>
             <a href="#analytics" aria-current={showAnalytics ? 'page' : undefined}>Аналитика</a>
             <a href="#settings" aria-current={route === "#settings" ? "page" : undefined}>Настройки</a>
           </nav>
-          <select className="org-select" aria-label="Учреждение" value={organization} onChange={event=>{
+          <select className="org-select" aria-label="Учреждение" value={eventLocation?.org ?? organization} onChange={event=>{
             const next=event.target.value
+            if(eventLocation)location.hash='#events'
             chooseOrganization(next)
-            if(next!=='all' && !workspace.channels.some(channel=>channel.org_id===next && channel.platform===platform)) setPlatform('all')
           }}>
             <option value="all">Все организации</option>
             {workspace.organizations.map(o => [o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </div>
       </header>
-      {route==='#knowledge' || section==='#search/document' ? <main className="shell page"><h1>База знаний</h1>
-        <KnowledgeDocuments organization={organization} organizations={workspace.organizations}/></main> : route==='#templates' ? <TemplateLibrary workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={async id=>{
-        try{
-          const current=await api('/posts/'+encodeURIComponent(id))
-          setPosts(items=>[...items.filter(post=>post.id!==current.id),current])
-          setEditor(current)
-        }catch(error){setNotice(error.message)}
-      }}/> : route === '#settings' ? <OrganizationSettings onCreated={({organization:added,channels})=>{
+      {route==='#media' ? <MediaLibrary organization={organization} organizations={workspace.organizations} onMaterial={openMaterial}/> :
+       route==='#jobs' ? <JobOverview organization={organization} organizations={workspace.organizations} onMaterial={openMaterial}/> :
+       route==='#events' || route==='#intake' ? <ProductionPage route={route} eventLocation={eventLocation} organization={organization} organizations={workspace.organizations} onMaterial={openMaterial}/> :
+       route==='#notifications' ? <main className="shell page"><MaterialNotifications key={organization} organization={organization} onMaterial={openMaterial}/></main> :
+       route==='#knowledge' || section==='#search/document' ? <main className="shell page"><h1>База знаний</h1>
+        <KnowledgeDocuments organization={organization} organizations={workspace.organizations}/></main> : route==='#templates' ? <TemplateLibrary workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={openMaterial}/> : route === '#settings' ? <OrganizationSettings onCreated={({organization:added,channels,rubrics})=>{
         setWorkspace(old=>({...old,organizations:[...old.organizations.filter(org=>org.id!==added.id),added],
-          channels:[...old.channels.filter(channel=>channel.org_id!==added.id),...channels]}))
+          channels:[...old.channels.filter(channel=>channel.org_id!==added.id),...channels],
+          rubrics:[...old.rubrics.filter(row=>row.org_id!==added.id),...rubrics]}))
         chooseOrganization(added.id);setPlatform('all')
       }} onReuse={async id=>{
         const current=await api('/posts')

@@ -96,7 +96,8 @@ export function advanceProcess(blueprint,state,input){
       (current.error!==undefined&&(typeof current.error!=='string'||current.error.length>maxResult))||
       (current.status==='waiting'&&step.kind!=='approval')||(scheduled.has(current.status)&&step.kind!=='model'))throw new TypeError('Некорректное состояние шага '+step.id)
     next[step.id]={...current}
-    if(final.has(current.status)||scheduled.has(current.status))continue
+    if(current.held || final.has(current.status)||scheduled.has(current.status))continue
+    if(step.needs.some(id=>next[id].held))continue
     const dependencies=step.needs.map(id=>next[id].status)
     if(dependencies.includes('skipped')){
       next[step.id]={status:'skipped'}

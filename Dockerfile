@@ -20,7 +20,7 @@ CMD ["node","server/app.ts"]
 
 FROM application AS media
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 USER node
 RUN ffmpeg -nostdin -loglevel error -f lavfi -i color=size=32x32:rate=5 -t 1 -c:v libx264 -threads 1 /tmp/contentmanager-sample.mp4 \
@@ -36,7 +36,7 @@ CMD ["node","server/scan-quarantine.mjs"]
 FROM media AS api
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libimage-exiftool-perl poppler-utils tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
+    libimage-exiftool-perl poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 USER node
 RUN pdftotext -v && exiftool -ver && tesseract --list-langs | grep -Fx rus \

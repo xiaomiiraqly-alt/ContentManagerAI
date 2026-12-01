@@ -1,5 +1,4 @@
-services:
-  api:
+x-local-whisper: &local-whisper
     environment:
       WHISPER_CLI_PATH: /opt/whisper/bin/whisper-cli
       WHISPER_MODEL_PATH: /opt/whisper/model.bin
@@ -16,3 +15,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+services:
+  api: *local-whisper
+  worker: *local-whisper

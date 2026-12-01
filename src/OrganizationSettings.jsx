@@ -1,3 +1,6 @@
+import {ArchiveImports} from './ArchiveImports'
+import {RubricCatalog} from './RubricCatalog'
+import {EditorPrompts,CorrectionRule} from './EditorPrompts'
 import {ProcessWorkerControl} from './ProcessWorkerControl'
 
 import {ProcessBatches} from './ProcessBatches'
@@ -7,7 +10,6 @@ import {FeedMonitor} from './FeedMonitor'
 import {DeliveryControl} from './Delivery'
 import { findStyleExamples } from './style-examples'
 import React, { useRef, useState } from 'react'
-import { categories } from './editor-data'
 import { platforms } from './calendar'
 import { api } from './Access'
 import { FreeAiProviders } from './FreeAiProviders'
@@ -92,44 +94,6 @@ function MemberForm({organization,onSaved}) {
       <label>Роль<select aria-label="Роль" name="role"><option value="editor">Редактор</option><option value="approver">Согласующий</option></select></label>
       <button className="secondary">{existing?'Предоставить доступ':'Создать учётную запись'}</button>
     </fieldset><span role="status">{message}</span></form></details>
-}
-
-function RubricCatalog({org,rubrics,onSaved}) {
-  const [message,setMessage]=useState('')
-  const [copySignature,setCopySignature]=useState('')
-  const entries=rubrics.filter(row=>row.org_id===org.id)
-  async function submit(event) {
-    event.preventDefault()
-    const form=event.currentTarget
-    const input=Object.fromEntries(new FormData(form))
-    try {
-      if(categories.includes(input.name.trim())) throw new Error('Выберите отдельное название для копии')
-      const row=await api('/organizations/'+org.id+'/rubrics','POST',input)
-      onSaved('rubrics',row)
-      form.reset()
-      setCopySignature('')
-      setMessage('Рубрика добавлена')
-    } catch(error) {setMessage(error.message)}
-  }
-  return <details><summary>Каталог рубрик</summary>
-    {entries.map(row=><form key={row.id} className="fields" onSubmit={async event=>{
-      event.preventDefault()
-      const signature=new FormData(event.currentTarget).get('signature')
-      try {
-        const updated=await api('/rubrics/'+row.id,'PATCH',{signature,revision:row.revision})
-        onSaved('rubrics',updated)
-        setMessage('Подпись сохранена')
-      } catch(error) {setMessage(error.message)}
-    }}>
-      <label>Подпись · {row.name}<input key={row.revision} name="signature" maxLength={500} defaultValue={row.signature}/></label>
-      <button className="secondary">Сохранить подпись · {row.name}</button>
-    </form>)}
-    <form className="fields" onSubmit={submit}>
-      <label>Исходная рубрика<select name="source" aria-label="Исходная рубрика" onChange={event=>setCopySignature(entries.find(row=>row.name===event.target.value)?.signature ?? '')}>{[...categories,...entries.map(row=>row.name)].map(name=><option key={name}>{name}</option>)}</select></label>
-      <label>Название копии<input name="name" required maxLength={120}/></label>
-      <label>Подпись рубрики<input name="signature" maxLength={500} value={copySignature} onChange={event=>setCopySignature(event.target.value)}/></label>
-      <button className="secondary">Создать копию рубрики</button><span role="status">{message}</span>
-    </form></details>
 }
 
 function StyleProposals({org,source,original}) {
@@ -223,6 +187,8 @@ function PublicationArchive({org,channels,onReuse}) {
   const [rows,setRows]=useState(null)
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
+  const [importOpen,setImportOpen]=useState(false),[submitted,setSubmitted]=useState(0)
+  const importAttempt=useRef(null)
   const path='/organizations/'+org.id+'/archive'
   const [query,setQuery]=useState('')
   const [applied,setApplied]=useState('')
@@ -270,9 +236,18 @@ function PublicationArchive({org,channels,onReuse}) {
       if(file.size>30*1024*1024) throw new Error('Файл должен быть не больше 30 МБ')
       const items=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
       if(!Array.isArray(items) || !items.length || items.length>10000) throw new Error('В файле должен быть массив от 1 до 10 000 публикаций.')
-      const result=await api(path+'/import','POST',{channel:fields.get('channel'),items})
+      const channel=fields.get('channel')
+      if(items.length>500 || file.size>1024*1024){
+        if(importAttempt.current?.channel!==channel)importAttempt.current={channel,id:crypto.randomUUID()}
+        await api(path+'/import-jobs','POST',{id:importAttempt.current.id,channel,fileName:file.name,items})
+        setSubmitted(value=>value+1)
+        setMessage('Файл принят в очередь импорта.')
+      }else{
+        const result=await api(path+'/import','POST',{channel,items})
+        setMessage('Добавлено: '+result.added+'. Уже в архиве: '+result.duplicates+'.')
+      }
+      importAttempt.current=null
       form.elements.namedItem('archive').value=''
-      setMessage('Добавлено: '+result.added+'. Уже в архиве: '+result.duplicates+'.')
       await load()
     } catch(error) {setMessage(error instanceof SyntaxError?'Не удалось прочитать JSON-файл':error.message)}
     finally {setBusy(false)}
@@ -289,14 +264,15 @@ function PublicationArchive({org,channels,onReuse}) {
       <label>Исходный текст<textarea name="text" required rows={4} maxLength={50000}/></label>
       <button className="secondary">Добавить в архив</button>
     </fieldset></form>
-    <details><summary>Импортировать архив из файла</summary>
+    <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
       <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
       <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
         <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
-        <label>Файл архива<input type="file" name="archive" accept=".json,application/json" required/></label>
+        <label>Файл архива<input type="file" name="archive" accept=".json,application/json" onChange={()=>{importAttempt.current=null}} required/></label>
         <button className="secondary">Импортировать публикации</button>
       </fieldset></form>
+      {importOpen && <ArchiveImports path={path+'/import-jobs'} submitted={submitted} onArchiveChanged={()=>load()}/>}
     </details>
     </>}
     <p role="status">{message}</p>
@@ -383,6 +359,9 @@ function AiRules({org}) {
     <button className="secondary" disabled={busy || revision===null} onClick={()=>edit(true)}>Утвердить правила</button>
     <button className="secondary" disabled={busy} onClick={()=>edit(false)}>Загрузить текущую версию</button>
     <button className="secondary" disabled={busy} onClick={()=>loadHistory()}>История правил</button>
+    <CorrectionRule path={path} revision={revision} disabled={busy || revision===null} onSaved={row=>{
+      setText(row.rule_text);setRevision(row.revision);setHistory(null);setSelected(null);setMessage('Редакционная правка утверждена')
+    }}/>
     {history && <div>
       {history.length===0 ? <p>Утверждённых версий пока нет.</p> : <label>Утверждённая версия
         <select value={selected?.revision ?? ''} disabled={busy} onChange={event=>setSelected(history.find(row=>row.revision===Number(event.target.value)) ?? null)}>
@@ -390,7 +369,9 @@ function AiRules({org}) {
           {history.map(row=><option key={row.revision} value={row.revision}>v{row.revision} · {row.login} · {new Date(row.approved_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</option>)}
         </select></label>}
       {more && <button className="secondary" disabled={busy} onClick={()=>loadHistory(true)}>Более ранние версии</button>}
-      {selected && <div><p className="whitespace-pre-wrap">{selected.rule_text || 'Правила пусты'}</p>
+      {selected && <div>{selected.correction && <><strong>Утверждённая правка</strong>
+        <p>Было · {selected.correction.before}</p><p>Стало · {selected.correction.after}</p><p>Правило · {selected.correction.rule}</p></>}
+        <p className="whitespace-pre-wrap">{selected.rule_text || 'Правила пусты'}</p>
         <button className="secondary" disabled={busy} onClick={()=>{
           setText(selected.rule_text)
           setMessage('Текст версии '+selected.revision+' перенесён в редактор. Для применения утвердите правила.')
@@ -444,7 +425,7 @@ function AiHistory({org}) {
     <ul className="max-h-72 overflow-auto">{entries?.map(row=><li key={row.id} className="py-2">
       <strong>{actions[row.action]}</strong> · {new Date(row.started_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК
       <div>{row.response_status===200?'Готово':row.response_status===503?'Модель недоступна':row.finished_at?'Ошибка':'Результат ожидается'}
-        {row.rules_revision && ' · Правила v'+row.rules_revision}{row.model && ' · '+row.model} · {row.tokens==null?'Расход неизвестен':row.tokens+' токенов'}</div>
+        {row.prompt_revision!=null && (row.prompt_revision?' · Промт v'+row.prompt_revision:' · Встроенный промт')}{row.rules_revision && ' · Правила v'+row.rules_revision}{row.model && ' · '+row.model} · {row.tokens==null?'Расход неизвестен':row.tokens+' токенов'}</div>
     </li>)}</ul>
   </details>
 }
@@ -540,7 +521,7 @@ export default function OrganizationSettings({ workspace, selected, onSaved,onRe
         <div data-workspace-target="planning"><AutonomousPlan organization={org} onChanged={()=>onReuse()}/></div>
         <div data-workspace-target="monitoring"><FeedMonitor organization={org} onAccepted={onReuse}/></div>
         {org.role==='admin' && <div data-workspace-target="ai"><FreeAiProviders organization={org}/><ModelRoutes org={org}/></div>}
-        {org.role==='admin' && <AiRules org={org}/>}
+        {org.role==='admin' && <><EditorPrompts organization={org.id}/><AiRules org={org}/></>}
         {org.role==='admin' && <AiHistory org={org}/>}
         {org.role==='admin' && <div data-workspace-target="rubrics"><RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/></div>}
         {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/></div>}

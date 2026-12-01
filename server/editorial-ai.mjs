@@ -1,3 +1,4 @@
+import {operationInstructions} from '../src/editor-prompts.js'
 import {verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
@@ -22,7 +23,7 @@ export function monthlyAiLimit(org,env=process.env) {
     return limit
 }
 
-export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
+export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,previewPrompt,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
   await verifyKnowledgeCitations(db,input.organization,input.evidence??[])
   const rule=(await db.execute(sql`SELECT revision,rule_text FROM ai_editorial_rules WHERE org_id=${input.organization} ORDER BY revision DESC LIMIT 1`)).rows[0]
   const routes=(await db.execute(sql`SELECT action,model,fallback FROM local_model_routes WHERE org_id=${input.organization}`)).rows
@@ -31,21 +32,36 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const config={...env}
   if(route?.fallback) config.EDITOR_AI_FALLBACK_MODEL=String(route.fallback)
   if(chosen) config[input.action==='review'?'EDITOR_AI_REVIEW_MODEL':'EDITOR_AI_MODEL']=String(chosen)
-  const payload={...input,editorialRules:rule?.rule_text ?? ''}
+  const prompt=input.action==='process-step'?null:previewPrompt??(await db.execute(sql`SELECT revision,instruction FROM editorial_prompt_versions
+    WHERE org_id=${input.organization} AND action=${input.action} ORDER BY revision DESC LIMIT 1`)).rows[0]
+  const styleExamples=rule?.rule_text && ['generate','adapt','revise','review'].includes(input.action)
+    ? (await db.execute(sql`SELECT DISTINCT ON (c.platform) c.platform,a.source_url AS url,
+        left(a.original_text,600) AS excerpt,sp.rule_text AS rule
+        FROM style_proposals sp JOIN publication_archive a ON a.id=sp.archive_id JOIN channels c ON c.id=a.channel_id
+        WHERE c.org_id=${input.organization} AND c.platform IN (SELECT jsonb_array_elements_text(${JSON.stringify(input.channels)}::jsonb))
+          AND sp.decision='approved' AND sp.rule_revision<=${rule.revision}
+          AND strpos(chr(10)||${rule.rule_text}||chr(10),chr(10)||sp.rule_text||chr(10))>0
+        ORDER BY c.platform,sp.decided_at DESC,sp.id DESC`)).rows : []
+  const payload={...input,...(styleExamples.length?{styleExamples}:{}),editorialRules:rule?.rule_text ?? '',operationInstruction:prompt?.instruction??operationInstructions[input.action]}
+  const revision=prompt?.revision??0
+  const context=input.action==='process-step'?null:{
+    promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:payload.editorialRules
+  }
+  const resultWithContext=(data,model)=>context?{...data,editorialContext:{...context,model,action:input.action,org:input.organization}}:data
   // External routes accept only a package the editor explicitly classified as public.
   // Linked evidence, conflicts and internal editorial instructions stay on the local server.
   const sharePublic=input.allowExternal===true && !processJob && !payload.evidence?.length &&
-    !payload.sourceConflict && !payload.editorialRules.trim()
+    !payload.sourceConflict && !payload.editorialRules.trim() && (!prompt || prompt.instruction===operationInstructions[input.action])
   const registry=await listFreeAiRoutes(db,{org:input.organization,actor:actor.id,operation:input.action,model:modelOverride||undefined,env})
   function keyFor(payload,config,provider){
-    return aiInputHash([aiAdapterRevision,rule?.revision,config.EDITOR_AI_BASE_URL,config.EDITOR_AI_MODEL,payload,
+    return aiInputHash([aiAdapterRevision,rule?.revision,revision,config.EDITOR_AI_BASE_URL,config.EDITOR_AI_MODEL,payload,
       ...(provider?[provider.id,provider.revision]:[])])
   }
   async function attempt(payload,config,provider){
     const cacheKey=keyFor(payload,config,provider)
     const cached=await db.execute(sql`SELECT result FROM ai_result_cache WHERE org_id=${input.organization}
       AND actor_id=${actor.id} AND cache_key=${cacheKey}`)
-    if(cached.rowCount) return {status:200,data:cached.rows[0].result,model:config.EDITOR_AI_MODEL}
+    if(cached.rowCount) return {status:200,data:resultWithContext(cached.rows[0].result,config.EDITOR_AI_MODEL),model:config.EDITOR_AI_MODEL}
     const id=randomUUID()
 
     const reserve=config.EDITOR_AI_MODEL ? Buffer.byteLength(JSON.stringify(payload),'utf8')+4096 : 0
@@ -77,8 +93,8 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
       const reserved=provider?await reserveFreeAiRoute(tx,{org:input.organization,actor:actor.id,operation:input.action,
         id:provider.id,revision:provider.revision,model:provider.model,env}):null
       if(reserved && !reserved.ok)return reserved
-      await tx.execute(sql`INSERT INTO ai_operations(id,org_id,actor_id,action,model,reserved_tokens,rules_revision)
-        VALUES(${id},${input.organization},${actor.id},${input.action},${config.EDITOR_AI_MODEL || null},${reserve},${rule?.revision ?? null})`)
+      await tx.execute(sql`INSERT INTO ai_operations(id,org_id,actor_id,action,model,reserved_tokens,rules_revision,prompt_revision)
+        VALUES(${id},${input.organization},${actor.id},${input.action},${config.EDITOR_AI_MODEL || null},${reserve},${rule?.revision ?? null},${input.action==='process-step'?null:revision})`)
       if(processJob)await tx.execute(sql`UPDATE ai_operations SET process_run_id=${processJob.runId},process_step_id=${processJob.stepId} WHERE id=${id}`)
       return reserved
     })
@@ -93,7 +109,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
       await db.execute(sql`INSERT INTO ai_result_cache(org_id,actor_id,cache_key,result)
         VALUES(${input.organization},${actor.id},${cacheKey},${JSON.stringify(attempt.data)}::jsonb) ON CONFLICT DO NOTHING`)
     }
-    return {...attempt,model:config.EDITOR_AI_MODEL}
+    return {...attempt,...(attempt.data?{data:resultWithContext(attempt.data,config.EDITOR_AI_MODEL)}:{}),model:config.EDITOR_AI_MODEL}
   }
   if(registry.operationConfigured){
     const writerModels=new Set([env.EDITOR_AI_MODEL,env.EDITOR_AI_FALLBACK_MODEL,
@@ -109,7 +125,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
         AND actor_id=${actor.id} AND cache_key IN (SELECT jsonb_array_elements_text(${JSON.stringify(choices.map(c=>c.key))}::jsonb))`)
       const matches=new Map(cached.rows.map(row=>[row.cache_key,row.result]))
       const hit=choices.find(choice=>matches.has(choice.key))
-      if(hit)return {status:200,data:matches.get(hit.key),model:hit.provider.model}
+      if(hit)return {status:200,data:resultWithContext(matches.get(hit.key),hit.provider.model),model:hit.provider.model}
     }
     let retry=null, earliest=Infinity
     for(const {provider,settings} of choices){

@@ -22,7 +22,7 @@ test('две карточки делят один резерв пакета, к�
   await pg.start()
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   t.after(async()=>{await closePool();await pg.stop()})
-  for(const name of ['001','009','010','011','014','015','016','017','064','053','054','055']){
+  for(const name of ['001','009','010','011','014','015','016','017','064','053','054','055','081']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   const actor=randomUUID(),definition=randomUUID(),batch=randomUUID(),org='parks',limit=5200

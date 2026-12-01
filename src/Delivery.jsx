@@ -70,13 +70,24 @@ export function PostDeliveries({post,channels,disabled}){
   const channelName=id=>platforms[channels.find(c=>c.id===id)?.platform] ?? id
   const labels={queued:'В очереди',sending:'Отправляется',unknown:'Требуется сверка',sent:'Опубликовано',failed:'Отправка не подтверждена',manual:'Ручная выдача'}
   const reason={user:'Отменено редакцией',manual_placement:'Снято после ручного размещения',version_changed:'Снято после изменения материала'}
-  if(post.status!=='ready' && !jobs?.length && !error)return null
+  const targets=channels.filter(c=>c.org_id===post.organization && post.platforms.includes(c.platform))
+  function currentState(channel){
+    if(!jobs)return 'Получаем состояние'
+    const attempts=jobs.filter(job=>job.channel_id===channel.id)
+    const unresolved=attempts.find(job=>job.state==='sending' || job.state==='unknown')
+    if(unresolved)return labels[unresolved.state]+(unresolved.revision!==post.revision?' · версия '+unresolved.revision:'')
+    const current=attempts.find(job=>job.revision===post.revision)
+    if(post.placed?.includes(channel.id) || current?.state==='sent')return 'Размещение подтверждено'
+    if(current)return labels[current.state] ?? reason[current.cancel_reason] ?? 'Отменено'
+    return 'Размещение ещё не подтверждено'
+  }
+  if(!['ready','published'].includes(post.status) && !jobs?.length && !error)return null
   return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>Очередь доставки</summary>
-    {connections && <ul aria-label="Подключения каналов">{channels.filter(c=>c.org_id===post.organization && post.platforms.includes(c.platform)).map(c=>
+    {connections && <ul aria-label="Подключения каналов">{targets.map(c=>
       <li key={c.id}>{platforms[c.platform]} · {connections[c.id]==='configured'?'Обработчик настроен':
-        connections[c.id]==='manual'?'Ручное размещение':'Нет актуальных сведений об обработчике'}</li>)}</ul>}
+        connections[c.id]==='manual'?'Ручное размещение':'Нет актуальных сведений об обработчике'} · {currentState(c)}</li>)}</ul>}
     <p>Ожидающие задания можно отменить до начала отправки.</p>
-    {jobs && post.status==='ready' && channels.filter(c=>c.org_id===post.organization && post.platforms.includes(c.platform) &&
+    {jobs && post.status==='ready' && targets.filter(c=>
       ['vk','max','telegram'].includes(c.platform) && !post.placed?.includes(c.id)).map(c=>{
         const job=jobs.find(j=>j.revision===post.revision && j.channel_id===c.id && j.state==='queued')
         if(jobs.some(j=>j.channel_id===c.id && (['unknown','sending'].includes(j.state) || (j.state==='sent' && j.revision===post.revision))))return null
@@ -123,4 +134,27 @@ function Reconcile({externalId,onSave}){
     <button type="button" className="secondary" disabled={busy || !note.trim() || (published && (!id.trim() || !at))} onClick={save}>Сохранить результат сверки</button>
     {error && <small role="alert">{error}</small>}
   </details>
+}
+export function ManualPlacement({channel,placed,disabled,workflow}){
+  const [publishedAt,setPublishedAt]=useState('')
+  const [externalId,setExternalId]=useState('')
+  const [url,setUrl]=useState('')
+  const label=platforms[channel.platform]
+  function confirm(){
+    const action={kind:'confirm',channel:channel.id}
+    if(publishedAt)action.publishedAt=new Date(publishedAt+'+03:00').toISOString()
+    if(externalId.trim())action.externalId=externalId.trim()
+    if(url.trim())action.publicationUrl=url.trim()
+    workflow(action)
+  }
+  return <div>
+    {!placed && <details><summary>Реквизиты ручной публикации · {label}</summary>
+      <label>Фактическое время (МСК)<input type="datetime-local" value={publishedAt} onChange={e=>setPublishedAt(e.target.value)}/></label>
+      <label>ID публикации<input maxLength={250} value={externalId} onChange={e=>setExternalId(e.target.value)}/></label>
+      <label>Ссылка на публикацию<input type="url" maxLength={2048} value={url} onChange={e=>setUrl(e.target.value)}/></label>
+    </details>}
+    <button type="button" className="secondary" disabled={disabled || placed} onClick={confirm}>
+      {placed?'Размещение подтверждено':'Подтвердить ручное размещение'} · {label}
+    </button>
+  </div>
 }

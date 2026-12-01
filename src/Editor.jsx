@@ -495,6 +495,11 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [draft])
+  async function savePackageDraft(){
+    if(!draft.title.trim())return draft.id
+    await persist(draft,true)
+    return storage.current.id
+  }
   async function closeEditor() {
     if (closing.current || uploading || busy) return
     closing.current = true
@@ -991,7 +996,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             <div className="preview-tabs" aria-label="Площадка предпросмотра">
               {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={uploading || Boolean(busy)} onClick={() => { setCurrent(key) }}>{names[key]}</button>)}
             </div>
-            {current && <ChannelFiles onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} upload={uploadOriginal}
+            {current && <ChannelFiles savePackageDraft={savePackageDraft} onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} upload={uploadOriginal}
               uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
               onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
             {current && templatePanel && <fieldset className="template-fields" disabled={Boolean(busy)}>

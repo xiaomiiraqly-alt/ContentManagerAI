@@ -77,7 +77,7 @@ export function PackageOriginals({files,platform}){
   </section>
 }
 
-export default function ChannelFiles({draft,platform,onChange,onAttachVariant,upload,setUploading,uploading,disabled}) {
+export default function ChannelFiles({draft,platform,savePackageDraft,onChange,onAttachVariant,upload,setUploading,uploading,disabled}) {
   const [message,setMessage]=useState('')
   const [progress,setProgress]=useState('')
   const [manual,setManual]=useState(null)
@@ -120,7 +120,8 @@ export default function ChannelFiles({draft,platform,onChange,onAttachVariant,up
       if(sensitive&&!approved)throw new Error('Сохраните и согласуйте редакцию с чувствительными сведениями.')
       if(approved&&!(await api('/posts/'+draft.id+'/disclosure')).allowed)throw new Error('Требуется допуск материала к публикации.')
       const source=approved?await api('/posts/'+draft.id+'/approvals/'+draft.revision):draft
-      const originals=await makePackage(source,platform,{approved,materialId:draft.id})
+      const materialId=approved?draft.id:await savePackageDraft()
+      const originals=await makePackage(source,platform,{approved,materialId})
       if(originals)setManual({fileOrder,originals})
     }
     catch(error){setMessage(error.message)}

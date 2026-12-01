@@ -1,5 +1,6 @@
 import {CalendarMove} from './CalendarMove'
 import {WorkspaceMenu,revealWorkspaceTarget} from './WorkspaceMenu'
+import {KnowledgeDocuments} from './KnowledgeDocuments'
 import {OperationsDesk} from './OperationsDesk'
 import WeeklySeries from './WeeklySeries'
 import ContentMatrix from './ContentMatrix'
@@ -315,7 +316,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
         <div className="shell flex items-center justify-between gap-3">
           <div className="brand"><WorkspaceMenu section={section} admin={workspace.organizations.some(row=>row.role==='admin'&&(organization==='all'||row.id===organization))}/><span className="brand-icon"><CalendarDays size={19} aria-hidden="true" /></span>Пресс-служба</div>
           <button onClick={logout}>Выйти</button><nav className="workspace-nav" aria-label="Разделы">
-            <a href="#calendar" aria-current={!showDesk && !showAnalytics && route !== '#templates' && route !== '#settings' ? 'page' : undefined}>Календарь</a>
+            <a href="#calendar" aria-current={!showDesk && !showAnalytics && route !== '#knowledge' && route !== '#templates' && route !== '#settings' ? 'page' : undefined}>Календарь</a>
             <a href="#overview" aria-current={route==='#overview'?'page':undefined}>Обзор</a>
             <a href="#search" aria-keyshortcuts="Control+k Meta+k" aria-current={route==='#search'?'page':undefined}>Поиск</a>
             <a href="#analytics" aria-current={showAnalytics ? 'page' : undefined}>Аналитика</a>
@@ -331,7 +332,8 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           </select>
         </div>
       </header>
-      {route==='#templates' ? <TemplateLibrary workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={async id=>{
+      {route==='#knowledge' || section==='#search/document' ? <main className="shell page"><h1>База знаний</h1>
+        <KnowledgeDocuments organization={organization} organizations={workspace.organizations}/></main> : route==='#templates' ? <TemplateLibrary workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={async id=>{
         try{
           const current=await api('/posts/'+encodeURIComponent(id))
           setPosts(items=>[...items.filter(post=>post.id!==current.id),current])

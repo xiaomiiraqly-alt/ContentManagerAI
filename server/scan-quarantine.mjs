@@ -1,3 +1,4 @@
+import {registerKnowledgeIndexWorker} from './knowledge-index-worker.mjs'
 import {registerDeferredAiWorker} from './deferred-editor-ai.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {processModelExecutor} from './editorial-ai.mjs'
@@ -64,6 +65,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await registerScanWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerAutonomousWorker(boss,pool)
   await registerDeferredAiWorker(boss,pool)
+  await registerKnowledgeIndexWorker(boss,pool)
   await registerProcessWorker(boss,pool,processModelExecutor(drizzle(pool)))
   await registerSeriesWorker(boss,pool)
   const configured=await registerDeliveryWorkers(boss,pool)
@@ -108,7 +110,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
     stopped=true;clearTimeout(timer)
     probe?.close()
     await boss.stop()
-    await pool.query('DELETE FROM delivery_worker_presence WHERE worker_id=',[workerId]).catch(()=>{})
+    await pool.query('DELETE FROM delivery_worker_presence WHERE worker_id=$1',[workerId]).catch(()=>{})
     await pool.end()
   }
   process.once('SIGINT',stop)

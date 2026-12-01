@@ -35,8 +35,8 @@ CMD ["node","server/scan-quarantine.mjs"]
 FROM media AS api
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libimage-exiftool-perl tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
+    libimage-exiftool-perl poppler-utils tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 USER node
-RUN exiftool -ver && tesseract --list-langs | grep -Fx rus \
+RUN pdftotext -v && exiftool -ver && tesseract --list-langs | grep -Fx rus \
     && tesseract --list-langs | grep -Fx eng

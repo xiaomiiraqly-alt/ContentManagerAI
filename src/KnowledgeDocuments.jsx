@@ -1,0 +1,132 @@
+import {useEffect,useRef,useState} from 'react'
+import {api} from './Access'
+import {uploadOriginal} from './Editor'
+
+const editors=['editor','approver','admin']
+
+function Library({organization}){
+  const base='/organizations/'+encodeURIComponent(organization.id)
+  const [catalog,setCatalog]=useState(null)
+  const [catalogError,setCatalogError]=useState('')
+  const [refresh,setRefresh]=useState(0)
+  const [documentId,setDocumentId]=useState('')
+  const [revision,setRevision]=useState(null)
+  const [asset,setAsset]=useState('')
+  const [title,setTitle]=useState('')
+  const [indexing,setIndexing]=useState(false)
+  const [uploading,setUploading]=useState(false)
+  const [uploaded,setUploaded]=useState(null)
+  const [uploadError,setUploadError]=useState('')
+  const uploadedId=uploaded?.id
+  const [uploadState,setUploadState]=useState('')
+  async function upload(event){
+    const file=event.target.files?.[0]
+    event.target.value=''
+    if(!file || uploading)return
+    if(!/\.(?:pdf|docx|xlsx|txt|html?)$/i.test(file.name)){setUploadError('Выберите PDF, DOCX, XLSX, TXT или HTML.');return}
+    setUploading(true);setUploadError('')
+    try{
+      const data=await uploadOriginal(file,organization.id)
+      setUploadState(data.state);setUploaded({id:data.id,name:file.name});setRefresh(n=>n+1)
+    }catch(error){setUploadError(error.message)}
+    finally{setUploading(false)}
+  }
+  useEffect(()=>{
+    if(!uploadedId)return
+    let active=true
+    api('/assets/'+encodeURIComponent(uploadedId)).then(data=>{if(active)setUploadState(data.state)})
+      .catch(error=>{if(active)setUploadError(error.message)})
+    return ()=>{active=false}
+  },[uploadedId,refresh])
+  const [notice,setNotice]=useState('')
+  const [indexError,setIndexError]=useState('')
+  const [q,setQ]=useState('')
+  const [mode,setMode]=useState('text')
+  const [result,setResult]=useState(null)
+  const [searchError,setSearchError]=useState('')
+  const [searching,setSearching]=useState(false)
+  const generation=useRef(0)
+  useEffect(()=>{
+    let active=true
+    setCatalogError('')
+    api(base+'/knowledge-documents').then(value=>{if(active)setCatalog(value)}).catch(error=>{if(active)setCatalogError(error.message)})
+    return ()=>{active=false}
+  },[base,refresh])
+  function choose(id){
+    const row=catalog.documents.find(item=>item.id===id)
+    setDocumentId(id);setRevision(row?.revision??null);setTitle(row?.title??'');setAsset('');setIndexError('');setNotice('')
+  }
+  async function indexDocument(event){
+    event.preventDefault()
+    if(indexing || !asset || !title.trim())return
+    setIndexing(true);setNotice('');setIndexError('')
+    try{
+      await api(base+'/knowledge-documents','POST',{assetId:asset,title:title.trim(),...(documentId?{documentId,revision}:{})})
+      choose('');setNotice('Документ проиндексирован.');setRefresh(n=>n+1)
+      resetSearch()
+    }catch(error){setIndexError(error.message)}
+    finally{setIndexing(false)}
+  }
+  function resetSearch(){
+    generation.current++;setSearching(false);setSearchError('');setResult(null)
+  }
+  async function search(event){
+    event.preventDefault()
+    if(!q.trim()||searching)return
+    const request=++generation.current
+    setSearching(true);setSearchError('');setResult(null)
+    try{
+      const answer=await api(base+'/knowledge-search','POST',{q:q.trim(),mode})
+      if(request===generation.current)setResult(answer)
+    }catch(error){if(request===generation.current)setSearchError(error.message)}
+    finally{if(request===generation.current)setSearching(false)}
+  }
+  return <section className="analysis-panel"><h3>Документы учреждения</h3>
+    {catalogError && <p role="alert">{catalogError}</p>}
+    {!catalog && !catalogError && <p role="status">Загрузка документов…</p>}
+    <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button>
+    {catalog && <>{catalog.documents.length===0?<p>Проиндексированных документов пока нет.</p>:<ul>
+      {catalog.documents.map(row=><li key={row.id}><a href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'}>{row.title}</a>
+        {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}</li>)}</ul>}
+      {editors.includes(organization.role) && <details><summary>Добавить документ или редакцию</summary>
+        <div className="fields"><label>Загрузить файл на проверку<input type="file" accept=".pdf,.docx,.xlsx,.txt,.htm,.html" disabled={uploading}
+          onChange={upload}/><small>PDF, DOCX, XLSX, TXT или HTML, до 20 МБ</small></label>
+          {uploading && <p role="status">Загрузка файла…</p>}
+          {uploaded && <p role="status">{uploaded.name} · {catalog.assets.some(row=>row.id===uploaded.id)?'Доступен для индексации':
+            uploadState==='quarantine'?'На проверке':uploadState==='clean'?'Проверен, обновите список файлов':'Файл недоступен для индексации'}</p>}
+          {uploadError && <p role="alert">{uploadError}</p>}
+        </div>
+        <form className="fields" onSubmit={indexDocument}><fieldset disabled={indexing}>
+          <label>Документ<select value={documentId} onChange={event=>choose(event.target.value)}><option value="">Новый документ</option>
+            {catalog.documents.map(row=><option key={row.id} value={row.id}>{row.title} · ред. {row.revision}</option>)}</select></label>
+          <label>Название документа<input required maxLength={200} value={title} onChange={event=>setTitle(event.target.value)}/></label>
+          <label>Проверенный файл<select required value={asset} onChange={event=>setAsset(event.target.value)}>
+            <option value="">Выберите файл</option>{catalog.assets.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+          {!catalog.assets.length && <p>Проверенных файлов для индексации пока нет.</p>}
+          <button className="secondary" type="submit" disabled={!asset||!title.trim()}>{indexing?'Индексация…':documentId?'Индексировать новую редакцию':'Индексировать документ'}</button>
+        </fieldset></form>
+        {indexError && <p role="alert">{indexError}</p>}{notice && <p role="status">{notice}</p>}
+      </details>}</>}
+    <form className="fields" onSubmit={search}>
+      <label>Поиск по страницам документов<input maxLength={500} value={q} onChange={event=>{setQ(event.target.value);resetSearch()}}/></label>
+      <label>Способ поиска<select value={mode} onChange={event=>{setMode(event.target.value);resetSearch()}}>
+        <option value="text">По тексту</option><option value="semantic">По смыслу</option><option value="combined">По тексту и смыслу</option></select></label>
+      <button className="secondary" disabled={!q.trim()||searching}>{searching?'Поиск…':'Найти в документах'}</button>
+    </form>
+    {searchError && <p role="alert">{searchError}</p>}
+    {result && <>{result.notice && <p role="status">{result.notice}</p>}{result.incomplete && <p role="status">Поиск охватил часть страниц.</p>}
+      {!result.rows.length && <p>Совпадений не найдено.</p>}
+      <ul>{result.rows.map(row=><li key={[row.documentId,row.revision,row.page].join('/')}>
+        <a href={'/api'+base+'/knowledge-documents/'+encodeURIComponent(row.documentId)+'/revisions/'+encodeURIComponent(row.revision)+'/pages/'+encodeURIComponent(row.page)} target="_blank" rel="noopener noreferrer">
+          {row.title} · {row.format?.toLowerCase()==='pdf'?'стр.':'часть'} {row.page}{row.pageLabel && ' · '+row.pageLabel}</a><p>{row.snippet}</p><small>Редакция {row.revision}</small></li>)}</ul></>}
+  </section>
+}
+
+export function KnowledgeDocuments({organization,organizations=[]}){
+  const [selected,setSelected]=useState('')
+  const key=typeof organization==='object'?organization?.id:organization
+  const active=key==='all'?(organizations.find(row=>row.id===selected)??organizations[0]):organizations.find(row=>row.id===key)
+  return <>{key==='all' && organizations.length>0 && <label>Учреждение базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
+    {organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
+    {active?<Library key={active.id} organization={active}/>:<p>Нет доступного учреждения.</p>}</>
+}

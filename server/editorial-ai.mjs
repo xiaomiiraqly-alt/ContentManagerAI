@@ -1,3 +1,4 @@
+import {verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import {sql} from 'drizzle-orm'
@@ -22,6 +23,7 @@ export function monthlyAiLimit(org,env=process.env) {
 }
 
 export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
+  await verifyKnowledgeCitations(db,input.organization,input.evidence??[])
   const rule=(await db.execute(sql`SELECT revision,rule_text FROM ai_editorial_rules WHERE org_id=${input.organization} ORDER BY revision DESC LIMIT 1`)).rows[0]
   const routes=(await db.execute(sql`SELECT action,model,fallback FROM local_model_routes WHERE org_id=${input.organization}`)).rows
   const route=routes.find(row=>row.action===input.action)

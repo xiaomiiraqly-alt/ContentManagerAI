@@ -8,7 +8,7 @@ const kinds = {
 }
 const operations = {
   generate: 'Генерация текста', adapt: 'Адаптация', hashtags: 'Хештеги', revise: 'Правка',
-  review: 'Рецензия', 'process-step': 'Этап сценария', 'feed-topics': 'Подбор тем', search: 'Поиск', 'image-search': 'Поиск фотографий',
+  embeddings: 'Смысловой поиск по документам', review: 'Рецензия', 'process-step': 'Этап сценария', 'feed-topics': 'Подбор тем', search: 'Поиск', 'image-search': 'Поиск фотографий',
 }
 
 function newProvider() {

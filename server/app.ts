@@ -6,6 +6,8 @@ import {registerSourcePages} from './source-pages.mjs'
 import {enqueueEditorAi,registerDeferredEditorAi} from './deferred-editor-ai.mjs'
 import {registerFreeAiProviders} from './free-ai-providers.mjs'
 import {registerOperationsOverview} from './operations-overview.mjs'
+import {knowledgeRef,materialSource,verifyKnowledgeCitations} from './knowledge-citations.mjs'
+import {registerKnowledgeDocuments} from './knowledge-documents.mjs'
 import {registerGlobalSearch} from './global-search.mjs'
 import {registerTransferRules} from './transfer-rules.mjs'
 import {registerInteragencyTransfers} from './interagency-transfers.mjs'
@@ -302,7 +304,7 @@ await db.transaction(async tx=>{
     await tx.execute(sql.raw(await readFile(new URL('./063.sql',import.meta.url),'utf8')))
     await tx.execute(sql`INSERT INTO schema_versions VALUES(63)`)
   }
-  for(const version of [64,65,66,67,68,69,70]){
+  for(const version of [64,65,66,67,68,69,70,71,72]){
     if(!(await tx.execute(sql`SELECT 1 FROM schema_versions WHERE version=${version}`)).rowCount){
       await tx.execute(sql.raw(await readFile(new URL('./'+String(version).padStart(3,'0')+'.sql',import.meta.url),'utf8')))
       await tx.execute(sql`INSERT INTO schema_versions VALUES(${version})`)
@@ -339,6 +341,7 @@ registerAssetRights(app,db,user,fail)
 registerPhotoCredits(app,db,user,fail,{root:vault})
 registerPhotoVariants(app,db,user,fail,{root:vault})
 registerGlobalSearch(app,db,user,fail)
+registerKnowledgeDocuments(app,db,user,{root:vault})
 registerTransferRules(app,db,user,fail)
 registerInteragencyTransfers(app,db,user,fail)
 registerInteragencyReview(app,db,user,fail)
@@ -374,7 +377,7 @@ app.post('/api/editor-ai',{bodyLimit:300000},async(req,res)=>{
   const input=z.object({
     organization:z.string().min(1),action:z.enum(['generate','adapt','hashtags','revise','review','feed-topics']),
     title:z.string().trim().min(1).max(180),category:z.string().max(120),body:z.string().max(30000),
-    evidence:z.array(z.object({date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000)})).max(8).default([]),
+    evidence:z.array(z.object({date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000),knowledgeRef:knowledgeRef.optional()})).max(8).default([]),
     allowExternal:z.boolean().default(false),candidateId:z.uuid().optional(),sourceConflict:z.string().max(2000).optional(),
     channels:z.array(z.enum(['vk','telegram','max','instagram','tiktok','youtube'])).min(1).max(6)
   }).parse(req.body)
@@ -876,9 +879,7 @@ app.put('/api/posts/:id/calendar-date',async req=>{
 app.put('/api/posts/:id',async req=>{
  const id=z.string().uuid().parse(req.params.id)
  const calendarDate=z.union([z.iso.date(),z.literal('')])
- const source=z.object({id:z.uuid(),url:z.url({protocol:/^https?$/}).max(2048).refine(value=>{
-   const parsed=new URL(value);return !parsed.username && !parsed.password
- }),date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000),snapshotId:z.uuid().optional()})
+ const source=materialSource
  const review=z.object({text:z.string().max(30000),target:z.string().max(64),org:z.string(),createdAt:z.iso.datetime(),
    evidence:z.array(source).max(8),findings:z.array(z.object({quote:z.string().min(1).max(30000),comment:z.string().max(2000),source:z.number().int().min(1).max(8).nullable()})).max(12)
  }).refine(row=>row.findings.every(f=>row.text.includes(f.quote) && (f.source===null || f.source<=row.evidence.length)))
@@ -935,6 +936,12 @@ app.put('/api/posts/:id',async req=>{
  const content=JSON.stringify({...p, placed:[]})
  return db.transaction(async tx=>{
  await requireMaterialEditor(tx,writer,p.organization)
+ const citationsOf=value=>[...(value?.sources??[]),...Object.values(value?.aiReviews??{}).flatMap(review=>review.evidence??[])]
+ const knowledge=citationsOf(p).filter(s=>s.knowledgeRef)
+ if(knowledge.length){
+   const prior=p.revision?(await tx.execute(sql`SELECT content FROM materials WHERE id=${id} AND org_id=${p.organization} AND revision=${p.revision} FOR UPDATE`)).rows[0]:null
+   await verifyKnowledgeCitations(tx,p.organization,knowledge,citationsOf(prior?.content))
+ }
  const result=p.revision?await tx.execute(sql`UPDATE materials SET title=${p.title},body=${p.body},planned_on=NULLIF(${p.date},'')::date,content=${content}::jsonb,revision=revision+1 WHERE id=${id} AND org_id=${p.organization} AND revision=${p.revision} RETURNING revision`):await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,planned_on,content) VALUES(${id},${p.organization},${p.title},${p.body},NULLIF(${p.date},'')::date,${content}::jsonb) ON CONFLICT DO NOTHING RETURNING revision`)
  if(!result.rowCount)fail(409,'Материал изменился. Сохраните свой текст и обновите страницу.')
  return {revision:result.rows[0].revision}

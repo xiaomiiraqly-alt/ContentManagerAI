@@ -1,3 +1,4 @@
+import {KnowledgeSourcePicker} from './KnowledgeSourcePicker'
 import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
 import {ImageReferences} from './ImageReferences'
@@ -94,7 +95,9 @@ function OriginalFile({id,references}) {
 
 function SourceCitation({item}) {
   return <div className="my-2 rounded border p-2">
-    <a className="break-all" href={item.url} target="_blank" rel="noreferrer">{item.url}</a> · <time dateTime={item.date}>{item.date}</time>
+    <a className="break-all" href={item.url} target="_blank" rel="noreferrer">
+      {item.knowledgeRef?'Открыть документ базы знаний · редакция '+item.knowledgeRef.revision+' · страница или часть '+item.knowledgeRef.page:item.url}</a>
+    {item.knowledgeRef?' · Дата сверки ':' · '}<time dateTime={item.date}>{item.date}</time>
     <blockquote className="whitespace-pre-wrap">{item.excerpt}</blockquote>
   </div>
 }
@@ -291,6 +294,7 @@ function MaterialSources({organization,items,note,onItems,onNote}) {
       <button type="button" className="secondary" onClick={()=>onItems(items.filter(row=>row.id!==item.id))}>Убрать источник</button>
     </div>)}
     {items.length<30 && <div className="grid gap-2">
+      <KnowledgeSourcePicker organization={organization} items={items} onAttach={source=>onItems([...items,source])}/>
       <SourceSearch organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
         onSelect={row=>{
           setEntry({...(row.snapshotId?{snapshotId:row.snapshotId}:{}),url:row.url,date:/^\d{4}-\d{2}-\d{2}$/.test(row.date)?row.date:'',excerpt:(row.excerpt || '').slice(0,4000)})
@@ -536,7 +540,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
     try {
       const response = await fetch('/api/editor-ai', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1' },
-        body: JSON.stringify({ organization:draft.organization, action, ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt})=>({date,excerpt})), sourceConflict:evidence.length ? draft.sourceConflict ?? '' : '' }),
+        body: JSON.stringify({ organization:draft.organization, action, ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:evidence.length ? draft.sourceConflict ?? '' : '' }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
@@ -662,7 +666,8 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
               setDraft(previous=>({...previous,organization,platforms:selected,tag,rubricSignature:localRubric?.signature ?? ''}))
               setTemplateScope('')
               if(!selected.includes(current)){setCurrent(selected[0]);setEditing('base')}
-            }} disabled={uploading || Object.values(draft.channelFiles ?? {}).some(files=>files.length) || Boolean(draft.imageAssetId) || Boolean(storage.current.revision) || storage.current.pending > 0}>{workspace.organizations.map(o=>[o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+            }} disabled={uploading || Boolean(busy) || draft.sources?.some(item=>item.knowledgeRef || item.snapshotId) ||
+              Object.values(draft.aiReviews ?? {}).some(record=>record.evidence?.some(item=>item.knowledgeRef || item.snapshotId)) || Object.values(draft.channelFiles ?? {}).some(files=>files.length) || Boolean(draft.imageAssetId) || Boolean(storage.current.revision) || storage.current.pending > 0}>{workspace.organizations.map(o=>[o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
             <div className="wide text-edit">
               <div className="text-edit-heading">
                 <label htmlFor="post-text">Текст поста</label>

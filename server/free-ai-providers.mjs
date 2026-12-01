@@ -87,6 +87,7 @@ async function reviewerConflict(tx,org,model,op,except=null){
 
 function policy(provider,route,env){
   if(!provider.enabled)return 'disabled'
+  if(route.operation==='embeddings' && (!provider.local || !['ollama','llama.cpp'].includes(provider.kind)))return 'policy'
   if(route.operation==='image-search'&&!imageSearchKinds.has(provider.kind))return 'policy'
   const bound=bindings(provider,env)
   if(provider.local){
@@ -185,6 +186,8 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
     const data=input.data,url=cleanUrl(data)
     if(data.local && !privateEndpoint(new URL(url),data.kind,env))fail(422,'Локальному обработчику нужен адрес loopback или явно разрешённый локальный origin')
     if(new Set(data.routes.map(r=>JSON.stringify([r.operation,r.model]))).size!==data.routes.length)fail(422,'Операция и модель повторяются')
+    if(data.routes.some(r=>r.operation==='embeddings') && (!data.local || !['ollama','llama.cpp'].includes(data.kind)))
+      fail(422,'Для векторов документов выберите локальную модель Ollama или llama.cpp.')
     if(searchKinds.has(data.kind)&&data.routes.some(r=>!['search','external-search','image-search'].includes(r.operation)))fail(422,'Этот поставщик предназначен для поисковых операций')
     if(!imageSearchKinds.has(data.kind)&&data.routes.some(r=>r.operation==='image-search'))fail(422,'Для поиска изображений выберите SearXNG или Tavily')
     return db.transaction(async tx=>{

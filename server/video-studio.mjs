@@ -9,7 +9,7 @@ const run=promisify(execFile),sec=z.number().finite().min(0).max(86400)
 const interval=z.strictObject({start:sec,end:sec,assetId:z.uuid().optional()}).refine(v=>v.end>v.start)
 const cue=z.strictObject({start:z.number().int().nonnegative().max(86400000),end:z.number().int().positive().max(86400000),text:z.string().trim().min(1).max(500)}).refine(v=>v.end>v.start)
 export const videoOptions=z.strictObject({aspect:z.enum(['original','vertical','square']).optional(),segments:z.array(interval).max(12).optional(),
-  cues:z.array(cue).max(500).optional(),title:z.string().trim().max(120).optional(),logo:z.uuid().optional(),voice:z.uuid().optional()})
+  cues:z.array(cue).max(500).optional(),title:z.string().trim().max(120).optional(),intro:z.string().trim().max(120).optional(),logo:z.uuid().optional(),voice:z.uuid().optional()})
   .refine(v=>(v.segments||[]).reduce((n,r)=>n+r.end-r.start,0)<=120,'Общая длительность до 120 секунд.')
 const time=ms=>new Date(ms).toISOString().slice(11,23)
 export function vtt(cues){
@@ -48,6 +48,13 @@ export async function renderStudio(path,params,options,resolveAsset){
       await invoke(args)
       list.push(part)
     }
+    if(options.intro){
+      const {w,h}=list[0]
+      await writeFile(join(dir,'intro.txt'),options.intro)
+      await invoke(['-f','lavfi','-i','color=c=0x20352d:s='+w+'x'+h+':r=25','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','2',
+        '-vf','drawtext=textfile=intro.txt:expansion=none:fontsize=32:fontcolor=white:x=(w-tw)/2:y=(h-th)/2','-c:v','libx264','-preset','veryfast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','intro.mp4'])
+      list.splice(1,0,'intro.mp4')
+    }
     await writeFile(join(dir,'list.txt'),list.slice(1).map(p=>"file '"+p+"'").join('\n'))
     const args=['-f','concat','-safe','1','-i','list.txt']
     if(options.logo){const logo=await resolveAsset(options.logo,'logo');args.push('-f','image2','-pattern_type','none','-c:v','png','-i',logo)}
@@ -63,6 +70,7 @@ export async function renderStudio(path,params,options,resolveAsset){
   }finally{await rm(dir,{recursive:true,force:true})}
 }
 export async function sceneSuggestions(path,start){
-  const {stderr}=await run('ffmpeg',['-nostdin','-hide_banner','-threads','2','-filter_threads','1','-protocol_whitelist','file','-f','mov','-enable_drefs','0','-ss',String(start),'-i',path,'-t','120','-an','-vf',"scale=320:-2,select='gt(scene,0.28)',showinfo",'-f','null','-'],{timeout:45000,maxBuffer:2*1024*1024})
-  return [...stderr.matchAll(/pts_time:([0-9.]+)/g)].slice(0,12).map(m=>({start:start+Number(m[1]),reason:'Смена сцены'}))
+  const {stderr}=await run('ffmpeg',['-nostdin','-hide_banner','-threads','2','-filter_threads','1','-protocol_whitelist','file','-f','mov','-enable_drefs','0','-ss',String(start),'-t','120','-i',path,'-an','-vf',"scale=320:-2,select='gt(scene,0.28)',showinfo",'-f','null','-'],{timeout:45000,maxBuffer:2*1024*1024})
+  const stops=[...stderr.matchAll(/pts_time:([0-9.]+)/g)].slice(0,13).map(m=>start+Number(m[1]))
+  return stops.slice(0,12).map((value,i)=>({start:value,end:Math.min(value+5,stops[i+1]??value+5),reason:'Смена сцены'}))
 }

@@ -14,7 +14,7 @@ export default function LocalIllustrations({organization,onAttach}){
   return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>Создать локальную ИИ-иллюстрацию</summary>
     <label>Описание иллюстрации<textarea value={prompt} maxLength={1200} onChange={e=>setPrompt(e.target.value)}/></label>
     <button type="button" disabled={busy || prompt.trim().length<3} onClick={create}>Создать иллюстрацию</button>
-    <ul>{rows.map(row=><li key={row.id}>{row.prompt} · {row.error || ({queued:'В очереди',ready:row.assetState==='clean'?'Проверена':'Проверка оригинала',failed:'Ошибка'})[row.state]}
+    <ul>{rows.map(row=><li key={row.id}>{row.prompt} · {row.error || ({queued:'В очереди',ready:row.assetState==='clean'?'Проверена':'Проверка оригинала',failed:'Ошибка',cancelled:'Отменено'})[row.state]}
       {row.assetState==='clean' && onAttach && <button type="button" onClick={()=>onAttach({id:row.assetId,name:row.name,caption:'ИИ-иллюстрация'})}>Приложить с пометкой «ИИ-иллюстрация»</button>}</li>)}</ul>
     <small role="status">{message}</small></details>
 }

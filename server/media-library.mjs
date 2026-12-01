@@ -45,8 +45,8 @@ export function registerMediaLibrary(app,db,user,fail){
     const actor=await user(req),org=req.params.id,id=z.uuid().parse(req.params.asset)
     return db.transaction(async tx=>{
       await member(tx,org,actor,true)
-      const row=(await tx.execute(sql`SELECT state,origin,source_asset_id FROM assets WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
-      if(!row || row.state!=='clean' || !['external','unspecified','documentary'].includes(row.origin) || row.source_asset_id)fail(409,'Подтверждение допустимо для проверенного первичного оригинала.')
+      const row=(await tx.execute(sql`SELECT state,origin,source_asset_id,visual_composite FROM assets WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
+      if(!row || row.state!=='clean' || !['external','unspecified','documentary'].includes(row.origin) || row.source_asset_id || row.visual_composite)fail(409,'Подтверждение допустимо для проверенного первичного оригинала.')
       const rights=(await tx.execute(sql`SELECT verified FROM asset_rights_versions WHERE asset_id=${id} ORDER BY revision DESC LIMIT 1`)).rows[0]
       if(!rights?.verified)fail(409,'Сначала проверьте автора, источник и условия использования.')
       await tx.execute(sql`UPDATE assets SET origin='documentary',origin_confirmed_by=${actor.id},catalog_revision=catalog_revision+1 WHERE id=${id}`)

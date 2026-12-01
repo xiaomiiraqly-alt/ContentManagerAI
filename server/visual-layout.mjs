@@ -52,11 +52,12 @@ export function registerVisualLayouts(app,db,user,fail,root){
       })
       const hash=createHash('sha256').update(result.bytes).digest('hex'),origin=result.generated?'generated':'unspecified'
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${org+hash}))`)
-      const existing=(await tx.execute(sql`SELECT id,name,state,origin FROM assets WHERE org_id=${org} AND sha256=${hash} AND origin=${origin} AND name=${frame.template+'-'+channel+'.jpg'} ORDER BY id LIMIT 1`)).rows[0]
+      const existing=(await tx.execute(sql`SELECT id,name,state,origin FROM assets WHERE org_id=${org} AND sha256=${hash} AND visual_composite AND origin=${origin} AND name=${frame.template+'-'+channel+'.jpg'} ORDER BY id LIMIT 1`)).rows[0]
       if(existing)return existing
       const id=randomUUID(),name=frame.template+'-'+channel+'.jpg'
       const path=join(root,id);await writeFile(path,result.bytes,{flag:'wx',mode:0o600});temp=path
-      await tx.execute(sql`INSERT INTO assets(id,org_id,name,bytes,sha256,origin) VALUES(${id},${org},${name},${result.bytes.length},${hash},${origin})`)
+      await tx.execute(sql`INSERT INTO assets(id,org_id,name,bytes,sha256,origin,visual_composite) VALUES(${id},${org},${name},${result.bytes.length},${hash},${origin},true)`)
+      for(const source of new Set(frame.layers.map(l=>l.assetId).filter(Boolean)))await tx.execute(sql`INSERT INTO visual_asset_sources VALUES(${id},${source})`)
       return {id,name,state:'quarantine',origin}
     })}catch(e){if(temp)await unlink(temp);throw e}finally{active--}
   })

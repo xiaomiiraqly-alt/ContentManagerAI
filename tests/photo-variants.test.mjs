@@ -29,7 +29,7 @@ test('сервер сохраняет одну копию для площадк�
   const migrate=async version=>pool.query(await readFile(new URL('../server/'+version+'.sql',import.meta.url),'utf8'))
   await migrate('001')
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
-  for(const version of ['004','067','068','069'])await migrate(version)
+  for(const version of ['004','067','068','069','091'])await migrate(version)
   const actors={}
   for(const [role,org] of [['editor','parks'],['viewer','parks'],['outsider','ministry']]){
     const id=randomUUID()

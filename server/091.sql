@@ -7,3 +7,16 @@ CREATE TABLE local_image_jobs (
 );
 CREATE INDEX local_image_jobs_pending ON local_image_jobs(created_at) WHERE state='queued';
 ALTER TABLE assets ADD COLUMN origin_confirmed_by uuid REFERENCES users(id);
+ALTER TABLE assets ADD COLUMN visual_composite boolean NOT NULL DEFAULT false;
+CREATE TABLE visual_asset_sources (
+  asset_id uuid NOT NULL REFERENCES assets ON DELETE CASCADE,
+  source_id uuid NOT NULL REFERENCES assets,
+  PRIMARY KEY(asset_id,source_id)
+);
+CREATE TABLE imported_image_references (
+  org_id text NOT NULL REFERENCES organizations,
+  reference_hash text NOT NULL,
+  image_url text NOT NULL,
+  asset_id uuid NOT NULL UNIQUE REFERENCES assets ON DELETE CASCADE,
+  PRIMARY KEY(org_id,reference_hash)
+);

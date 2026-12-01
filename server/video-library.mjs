@@ -41,7 +41,12 @@ export function registerVideoLibrary(app,db,user,fail,root){
     analyzing=true
     try{return await withMediaInput(join(root,asset.id),async path=>{
       if(await fileDigest(path)!==asset.sha256)fail(409,'Контрольная сумма изменилась.')
-      return sceneSuggestions(path,start)
+      const cuts=await sceneSuggestions(path,start)
+      const captions=(await db.execute(sql`SELECT segments FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256}`)).rows[0]?.segments??[]
+      return cuts.map(c=>{
+        const speech=captions.find(s=>s.end>c.start*1000 && s.start<c.end*1000)
+        return {...c,reason:speech?'Смена сцены · '+speech.text:c.reason}
+      })
     })}finally{analyzing=false}
   })
   app.post(base+'/video-jobs/:job/attach',async req=>{

@@ -66,7 +66,7 @@ export default function VideoExport({id,organization,onAttach}) {
       </select></label>
       <label>{kind==='cover'?'Время кадра, с':'Начало фрагмента, с'}<input type="number" min="0" step="0.001" value={start} onChange={event=>setStart(event.target.value)}/></label>
       {kind!=='cover' && <label>Конец фрагмента, с<input type="number" min="0" step="0.001" value={end} onChange={event=>setEnd(event.target.value)}/></label>}
-      <VideoTimeline id={id} organization={organization} options={options} setOptions={setOptions} start={start} end={end} onStart={s=>{setStart(String(s));setEnd(String(s+5))}}/>
+      <VideoTimeline id={id} organization={organization} options={options} setOptions={setOptions} start={start} end={end} onStart={(s,e)=>{setStart(String(s));setEnd(String(e))}}/>
       <button type="button" className="secondary" onClick={download}>{busy?'Сохранение…':'Поставить в очередь'}</button>
     </fieldset>
     {listError && <small role="alert">{listError}</small>}
@@ -81,7 +81,7 @@ export default function VideoExport({id,organization,onAttach}) {
               else setMessage(asset.state==='quarantine'?'Экспорт сохранён в медиатеку. Повторите после проверки карантина.':'Результат доступен в медиатеке.')
             }catch(e){setMessage(e.message)}finally{setBusy(false)}}}>В медиатеку и вложения</button> <a href={'/api'+path+'/'+job.id+'/download'} download>Скачать</a></>
           : job.state==='queued' ? 'В очереди или обработке'
-          : <>{job.error} <button type="button" disabled={busy} onClick={()=>enqueue({kind:job.kind,start:from,end:to,options:job.options??{}})}>Повторить</button></>}
+          : job.state==='cancelled'?'Отменено': <>{job.error} <button type="button" disabled={busy} onClick={()=>enqueue({kind:job.kind,start:from,end:to,options:job.options??{}})}>Повторить</button></>}
       </li>
     })}</ul>}
     {message && <small role="status">{message}</small>}

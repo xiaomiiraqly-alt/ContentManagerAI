@@ -22,7 +22,7 @@ export function IntakeBots({path}){
     {error && <p role="alert">{error}</p>}</details>
 }
 export function BotQuestions({path,note}){
-  const [rows,setRows]=useState([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
+  const [external,setExternal]=useState({}),[rows,setRows]=useState([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
   const id=useRef(crypto.randomUUID())
   const load=()=>api(path).then(setRows).catch(e=>setMessage(e.message))
   useEffect(()=>{load()},[path])
@@ -33,6 +33,8 @@ export function BotQuestions({path,note}){
   }
   return <section><button type="button" disabled={busy || !note.trim()} onClick={send}>Отправить вопрос в исходный чат</button>
     <button type="button" onClick={load}>Проверить ответы</button>
-    {rows.map(r=><p key={r.id}>{r.body} · {r.reply||({sent:'Ответ пока не поступил',uncertain:'Требуется сверка доставки',sending:'Отправляется'})[r.state]}</p>)}
+    {rows.map(r=><p key={r.id}>{r.body} · {r.reply||({sent:'Ответ пока не поступил',uncertain:'Требуется сверка доставки',sending:'Отправляется'})[r.state]}
+      {r.state!=='sent' && <><label>ID сообщения после сверки в чате<input value={external[r.id]||''} onChange={e=>setExternal({...external,[r.id]:e.target.value})}/></label>
+       <button type="button" disabled={!external[r.id]?.trim()} onClick={async()=>{try{await api(path+'/'+r.id+'/confirm','PUT',{external:external[r.id]});await load()}catch(e){setMessage(e.message)}}}>Подтвердить по переписке</button></>}</p>)}
     {message && <p role="status">{message}</p>}</section>
 }

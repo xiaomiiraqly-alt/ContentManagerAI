@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp,readFile} from 'node:fs/promises'
+import {zipSync,strToU8} from 'fflate'
+import {applySeries,reviseSeriesDrafts} from '../server/series-planning.mjs'
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
@@ -25,19 +27,24 @@ test('из входящей заявки в повод, версия, запро
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
 
-  for(const name of ['001','006','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101','114','124','134']){
+  for(const name of ['001','002','006','008','012','024','025','026','027','028','029','030','031','032','033','034','035','036','037','038','039','040','041','047','054','076','090','101','114','124','134']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text DEFAULT 'quarantine', name text, sha256 text, bytes bigint)")
   for(const name of ['018','019'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  const switches=await readFile(new URL('../server/104.sql',import.meta.url),'utf8')
+  await pool.query(switches.slice(0,switches.indexOf('ALTER TABLE deferred_editor_ai')))
+  const switchScope=await readFile(new URL('../server/137.sql',import.meta.url),'utf8')
+  await pool.query(switchScope.slice(switchScope.indexOf('CREATE FUNCTION automation_for_channels')))
   const actor=randomUUID(),intake=randomUUID(),event=randomUUID(),material=randomUUID()
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'owner','test')",[actor])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','admin')",[actor])
   await pool.query("INSERT INTO materials(id,org_id,title,body,content) VALUES($1,'parks','Учёт','Наблюдали 8 птиц.',$2)",[intake,{intake:true,status:'draft',intakeDetails:{place:'Лес'}}])
   const app=Fastify()
   const secret=randomUUID(),env={FILE_ROOT:await mkdtemp(join(tmpdir(),'bot-')),INTAKE_BOT_ENDPOINTS_JSON:JSON.stringify(['telegram','max'].map(provider=>({provider,organization:'parks',chat:'55',secret,token:'fixture'})))}
-  const sent=[]
-  registerProductionEvents(app,db,()=>({id:actor}),(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})},{env,transport:{
+  const sent=[],child=randomUUID()
+  let modelAnswer
+  registerProductionEvents(app,db,()=>({id:actor}),(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})},{env,read:async()=>({raw:Buffer.from('<article>Источник сообщает о восьми птицах.</article>'),contentType:'text/html'}),generate:async()=>({status:200,model:'fixture',data:{text:JSON.stringify(modelAnswer)}}),transport:{
     download:async()=>Buffer.from('original'),send:async(provider,token,receipt,body)=>{sent.push({provider,body});return '17'}
   }})
   t.after(()=>app.close())
@@ -65,9 +72,20 @@ test('из входящей заявки в повод, версия, запро
 
   }
   const route='organizations/parks/',inbox=route+'intake-tracking/'+intake,events=route+'production-events/'+event
+  const archive=randomUUID(),content={intake:true,status:'draft',platforms:['telegram'],intakeDetails:{place:'Лес',reference:'https://example.org/source'},intakeAssetIds:[archive]}
+  await pool.query("INSERT INTO assets(id,name,org_id,state) VALUES($1,'notes.zip','parks','clean')",[archive])
+  await writeFile(join(env.FILE_ROOT,archive),zipSync({'evidence.txt':strToU8('Зафиксированы следы.')}))
+  await pool.query('UPDATE materials SET content=$2 WHERE id=$1',[intake,content])
+  await pool.query("INSERT INTO materials(id,org_id,title,body,content) VALUES($1,'parks','Полевой журнал','Дополнение источника',$2)",[child,{intake:true,status:'draft'}])
+  assert.equal((await req('POST',inbox+'/evidence',{})).sources.length,2)
+  modelAnswer={claims:['Зафиксированы следы.','Выдумка.'],suggestion:{participants:'Недостоверное имя',place:'Лес',channels:['telegram'],versions:['Подсчёт птиц']},similar:[child]}
+  const suggested=await req('POST',inbox+'/proposal',{useAi:true})
+  assert.deepEqual(suggested.claims,['Зафиксированы следы.']);assert.equal(suggested.suggestion.participants,'');assert.equal(suggested.matches[0].id,child)
+  await req('POST',inbox+'/merge',{child});await req('POST',inbox+'/merge',{child})
   const p=await req('POST',inbox+'/proposal',{})
+  assert(p.claims.includes('Дополнение источника'));assert(p.claims.includes('Источник сообщает о восьми птицах.'))
   assert(p.missing.includes('Дата события'));assert(p.claims.includes('Наблюдали 8 птиц.'))
-  const add={existing:false,id:event,title:p.title,revision:p.revision,claims:[p.claims[0]]}
+  const add={suggestion:{...suggested.suggestion,date:'2026-07-14'},existing:false,id:event,title:p.title,revision:p.revision,claims:[p.claims[0]]}
   await req('POST',inbox+'/event',{...add,claims:['Чужая выдумка']},422)
   await req('POST',inbox+'/event',add);await req('POST',inbox+'/event',add)
   await req('POST',events+'/material',{id:material,title:'Отчёт',platforms:['telegram']})
@@ -76,7 +94,7 @@ test('из входящей заявки в повод, версия, запро
   assert.equal(e.ownerId,actor);assert.equal(e.facts.length,1);assert.equal(e.facts[0].state,'unconfirmed');assert(e.facts[0].materialIds.includes(material))
   await pool.query("UPDATE materials SET content=content||jsonb_build_object('status','ready') WHERE id=$1",[material])
   const {checkedBy,checkedAt,...fact}=e.facts[0]
-  await req('PUT',events,{revision:e.revision,title:e.title,ownerId:actor,description:e.description,eventDate:'',validUntil:'',materialIds:e.materials.map(m=>m.id),
+  await req('PUT',events,{revision:e.revision,title:e.title,ownerId:actor,organizer:'Парк',attachmentIds:[archive],description:e.description,eventDate:'',validUntil:'',materialIds:e.materials.map(m=>m.id),
     mutation:randomUUID(),facts:[{...fact,sourceUrl:'https://example.org/observation',sourceDate:'2026-01-02',state:'confirmed'}]})
   const derived=(await pool.query('SELECT content,revision FROM materials WHERE id=$1',[material])).rows[0]
   assert.equal(derived.content.status,'review');assert(derived.content.sourceConflict.includes('Наблюдали'))
@@ -87,6 +105,16 @@ test('из входящей заявки в повод, версия, запро
   assert.equal((await req('GET',route+'production-tasks')).rows[0].comments.length,1)
   const copy={id:randomUUID(),items:[{id:material,revision:derived.revision}],copy:true}
   const batch=await req('POST','calendar-changes',copy);assert.deepEqual(await req('POST','calendar-changes',copy),batch)
+  const notifications=await req('GET','fact-notices?organization=parks')
+  assert(notifications.some(n=>n.material===material));await req('POST','fact-notices/'+notifications[0].id+'/review',{})
+  const context=await req('GET','calendar-context');assert(context[material].events.includes(e.title));assert(context[material].related.includes('Учёт'))
+  const template={name:'Редакторский маршрут',steps:[{title:'Проверить',assigned:actor},{title:'Одобрить',assigned:actor}],revision:0}
+  await req('PUT',route+'approval-paths',template);await req('POST',route+'approval-paths/'+material,{action:'install',name:template.name,revision:derived.revision})
+  await req('POST',route+'approval-paths/'+material,{action:'approve',ordinal:1,revision:derived.revision},403)
+  await assert.rejects(pool.query("UPDATE materials SET content=content||jsonb_build_object('status','ready') WHERE id=$1",[material]))
+  for(const ordinal of [0,1])await req('POST',route+'approval-paths/'+material,{action:'approve',ordinal,revision:derived.revision})
+  assert((await req('GET',route+'approval-paths/'+material)).every(s=>s.approved_at))
+  await pool.query("UPDATE materials SET body='Исправлен текст' WHERE id=$1",[material]);assert((await req('GET',route+'approval-paths/'+material)).every(s=>!s.approved_at))
   const day=(await pool.query("SELECT (now() AT TIME ZONE 'Europe/Moscow')::date::text AS day")).rows[0].day
   const eco=randomUUID()
   await req('POST',route+'ecology',{id:eco,series:[{title:'Анонс',offset:-1},{title:'Итоги',offset:1}],title:'День наблюдений',date:day,end:'',lead:1,sourceDate:day,
@@ -95,4 +123,34 @@ test('из входящей заявки в повод, версия, запро
   const issues=await req('GET',route+'ecology/'+eco+'/series');assert.equal(issues.length,2);assert.equal(issues[1].previous_id,issues[0].id)
   await req('POST','joint-plan/preview',{organizations:['parks','ministry'],from:day,to:day},403)
   await req('POST','joint-plan/preview',{organizations:['parks'],from:day,to:day})
+  await pool.query('UPDATE weekly_series SET enabled=false')
+  await pool.query("INSERT INTO memberships VALUES($1,'ministry','admin')",[actor])
+  const ideas=[]
+  for(const org of ['parks','parks','ministry']){
+    const id=randomUUID(),factId=randomUUID();ideas.push(id)
+    await pool.query("INSERT INTO materials(id,org_id,title,content) VALUES($1,$2,'Плановая тема',$3)",[id,org,{status:'draft',platforms:['telegram'],tag:'Новости',facts:[{sourceId:factId,verified:true}],sources:[{id:factId}]}])
+  }
+  await pool.query("INSERT INTO content_matrices VALUES('ministry','all',$1,1) ON CONFLICT DO NOTHING",[JSON.stringify([{name:'Новости',tags:['Новости'],min:0,max:null,target:100}])])
+  await pool.query('CREATE VIEW confirmed_channel_placements AS SELECT material_id,revision,channel_id,confirmed_at FROM manual_placements')
+  await pool.query("INSERT INTO material_approvals(material_id,revision,snapshot,approved_by) VALUES($1,1,'{}',$2)",[intake,actor])
+  await pool.query("INSERT INTO manual_placements VALUES($1,1,'parks-telegram',$2,'2026-01-01T10:30:00Z')",[intake,actor])
+  await pool.query("INSERT INTO placement_statistics(material_id,revision,channel_id,observed_at,source,metrics,recorded_by) VALUES($1,1,'parks-telegram',now(),'manual',$2,$3)",[intake,{views:50},actor])
+  modelAnswer={preferred:ideas.slice(0,2),times:{[ideas[0]]:'13:30',[ideas[1]]:'09:45'}}
+  const ranking=await req('POST',route+'idea-ranking',{from:day,to:day,platform:'',tag:'',dailyLimit:1,mode:'ideas'})
+  assert.equal(ranking.rows[0].id,ideas[0]);assert.equal(ranking.rows[0].time,'13:30')
+  const prep={organizations:['parks','ministry'],from:day,to:day},initial=await req('POST','joint-plan/preview',prep)
+  assert.equal(initial.length,2)
+  const removed=initial.find(r=>r.org==='parks'),keep=initial.find(r=>r.org==='ministry')
+  prep.options={parks:{excluded:[removed.id]},ministry:{pins:[keep]}}
+  const revised=await req('POST','joint-plan/preview',prep)
+  assert.equal(revised.length,2);assert(revised.some(r=>r.id===keep.id));assert(!revised.some(r=>r.id===removed.id))
+  assert.equal((await req('POST','joint-plan/apply',{...prep,selected:revised})).scheduled,2)
+  const series=(await pool.query("UPDATE weekly_series SET enabled=true,recurrence=$1,starts_on=$2,ends_on=($2::date+5),sequence_titles=$3 WHERE id=(SELECT id FROM weekly_series WHERE org_id='parks' LIMIT 1) RETURNING *",[{kind:'daily'},day,JSON.stringify(['Анонс','Итоги'])])).rows[0]
+  assert.equal((await applySeries(db,{id:actor},'parks',[{id:series.id,date:day,revision:series.revision}])).created,1)
+  const future=(await pool.query('SELECT ($1::date+2)::text AS day',[day])).rows[0].day
+  const changed=(await pool.query("UPDATE weekly_series SET recurrence=$2 WHERE id=$1 RETURNING *",[series.id,{kind:'dates',dates:[future]}])).rows[0]
+  assert.equal(await db.transaction(tx=>reviseSeriesDrafts(tx,'parks',changed,'future')),1)
+  const moved=(await pool.query('SELECT planned_on::text AS day FROM materials WHERE weekly_series_id=$1',[series.id])).rows[0]
+  assert.equal(moved.day,future)
+
 })

@@ -11,6 +11,17 @@ export function registerQuestions(app,db,user,access,fail,env=process.env,transp
         JOIN materials m ON m.id=q.material_id WHERE m.org_id=${org} AND m.id=${id} ORDER BY created_at,id`)).rows
     })
   })
+  app.put(path+'/:question/confirm',async req=>{
+    const actor=await user(req),org=req.params.org,id=z.uuid().parse(req.params.id),question=z.uuid().parse(req.params.question)
+    const v=z.strictObject({external:z.string().trim().min(1).max(200)}).parse(req.body)
+    return db.transaction(async tx=>{await access(tx,actor,org,true)
+      const changed=await tx.execute(sql`UPDATE intake_bot_questions q SET state='sent',external_id=${v.external} FROM materials m
+        WHERE q.id=${question} AND q.material_id=${id} AND m.id=q.material_id AND m.org_id=${org} AND
+          (q.state='uncertain' OR (q.state='sending' AND q.created_at<now()-interval '2 minutes'))`)
+      if(!changed.rowCount)fail(409,'Доставка уже уточнена или ещё выполняется.')
+      return {state:'sent'}
+    })
+  })
   app.post(path,async req=>{
     const actor=await user(req),org=req.params.org,id=z.uuid().parse(req.params.id)
     const v=z.strictObject({id:z.uuid(),body:z.string().trim().min(1).max(4000)}).parse(req.body)

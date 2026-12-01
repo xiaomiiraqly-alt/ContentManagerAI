@@ -3,6 +3,7 @@ import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
 
+export const memoryKinds={correction:'Исправление',error:'Типовая ошибка ИИ',name:'Обязательное наименование',headline:'Предпочтительный заголовок',return:'Причина возврата',forbidden:'Запрещённая формулировка',wording:'Удачная формулировка'}
 const actions={...taskLabels,generate:'Генерация текста',adapt:'Адаптация для площадок',revise:'Правка фрагмента',review:'Рецензия',hashtags:'Хештеги','feed-topics':'Темы по источнику'}
 
 export function EditorPrompts({organization}){
@@ -17,6 +18,7 @@ export function EditorPrompts({organization}){
 }
 
 function PromptVersions({path,action}){
+  const [schema,setSchema]=useState('')
   const [required,setRequired]=useState([]),[sections,setSections]=useState('')
   const [base,setBase]=useState(''),[rows,setRows]=useState([]),[more,setMore]=useState(false)
   const [text,setText]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
@@ -26,14 +28,14 @@ function PromptVersions({path,action}){
     let active=true
     setBusy(true)
     api(path).then(value=>{
-      if(active){setBase(value.base);setRows(value.rows);setMore(value.rows.length===20);setText(value.rows[0]?.instruction??value.base);setRequired(value.rows[0]?.required_context??[]);setSections((value.rows[0]?.result_sections??[]).join('\n'))}
+      if(active){setSchema(value.rows[0]?.result_schema?JSON.stringify(value.rows[0].result_schema,null,2):'');setBase(value.base);setRows(value.rows);setMore(value.rows.length===20);setText(value.rows[0]?.instruction??value.base);setRequired(value.rows[0]?.required_context??[]);setSections((value.rows[0]?.result_sections??[]).join('\n'))}
     }).catch(e=>{if(active)setMessage(e.message)}).finally(()=>{if(active)setBusy(false)})
     return ()=>{active=false}
   },[path,reload])
   async function save(){
     setBusy(true)
     try{
-      const saved=await api(path,'PUT',{revision:current?.revision??0,instruction:text,required_context:required,result_sections:sections.split('\n').map(s=>s.trim()).filter(Boolean)})
+      const saved=await api(path,'PUT',{revision:current?.revision??0,instruction:text,result_schema:schema.trim()?JSON.parse(schema):null,required_context:required,result_sections:sections.split('\n').map(s=>s.trim()).filter(Boolean)})
       setMessage('Утверждена версия '+saved.revision)
       setReload(value=>value+1)
     }catch(e){setMessage(e.message);setBusy(false)}
@@ -50,21 +52,24 @@ function PromptVersions({path,action}){
     <label>Инструкция для модели<textarea rows={4} maxLength={4000} value={text} disabled={busy || !base} onChange={e=>setText(e.target.value)}/></label>
     <fieldset><legend>Обязательные входы промта</legend>{Object.entries(contextLabels).map(([key,label])=><label key={key}><input type="checkbox" checked={required.includes(key)} onChange={e=>setRequired(previous=>e.target.checked?[...previous,key]:previous.filter(v=>v!==key))}/>{label} · {'{'+key+'}'}</label>)}</fieldset>
     {editorialTasks[action] && <label>Разделы ответа, по одному в строке<textarea value={sections} placeholder={editorialTasks[action][2].join('\n')} onChange={e=>setSections(e.target.value)}/></label>}
+    {editorialTasks[action] && <label>Схема результата в JSON Schema<textarea value={schema} onChange={e=>setSchema(e.target.value)} placeholder={'{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}'}/></label>}
+    {current && <p>{current.login} · {new Date(current.approved_at).toLocaleString('ru-RU')}</p>}
     <button type="button" className="secondary" disabled={busy || !base || !text.trim()} onClick={save}>Утвердить промт</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Загрузить текущий промт</button>
     {rows.length>0 && <details><summary>Предыдущие версии промта</summary>
-      <ul>{rows.slice(1).map(row=><li key={row.revision}><details><summary>Версия {row.revision} · {row.login}</summary><p>{row.instruction}</p>
-        <button type="button" className="secondary" disabled={busy} onClick={()=>{setText(row.instruction);setRequired(row.required_context??[]);setSections((row.result_sections??[]).join('\n'))}}>Взять текст этой версии</button></details></li>)}</ul>
+      <ul>{rows.slice(1).map(row=><li key={row.revision}><details><summary>Версия {row.revision} · {row.login} · {new Date(row.approved_at).toLocaleString('ru-RU')}</summary><p>{row.instruction}</p>
+        <button type="button" className="secondary" disabled={busy} onClick={()=>{setSchema(row.result_schema?JSON.stringify(row.result_schema,null,2):'');setText(row.instruction);setRequired(row.required_context??[]);setSections((row.result_sections??[]).join('\n'))}}>Взять текст этой версии</button></details></li>)}</ul>
       {more && <button type="button" className="secondary" disabled={busy} onClick={older}>Более ранние версии</button>}
       <button type="button" className="secondary" disabled={busy} onClick={()=>setText(base)}>Взять встроенный промт</button>
     </details>}
-    {base && <ComparePrompts key={current?.revision??0} path={path} rows={rows} draft={text} required={required} sections={sections}/>}
+    {base && <ComparePrompts key={current?.revision??0} path={path} rows={rows} draft={text} schema={schema} required={required} sections={sections}/>}
     <p role="status">{message}</p>
   </div>
 }
 
-function ComparePrompts({path,rows,draft,required,sections}){
+function ComparePrompts({path,rows,draft,schema,required,sections}){
   const [title,setTitle]=useState(''),[body,setBody]=useState('')
+  const [category,setCategory]=useState(''),[brief,setBrief]=useState(''),[facts,setFacts]=useState('[]'),[evidence,setEvidence]=useState('[]')
   const [first,setFirst]=useState(0),[second,setSecond]=useState(rows[0]?.revision??-1)
   const [results,setResults]=useState([]),[busy,setBusy]=useState(false)
   const options=[...rows.map(row=>row.revision),0,-1]
@@ -76,7 +81,7 @@ function ComparePrompts({path,rows,draft,required,sections}){
       for(const revision of [first,second]){
         let value
         try{
-          const {editorialContext,...answer}=await api(path+'/preview','POST',{...(revision===-1?{instruction:draft,required_context:required,result_sections:sections.split('\n').map(s=>s.trim()).filter(Boolean)}:{revision}),title,body})
+          const {editorialContext,...answer}=await api(path+'/preview','POST',{...(revision===-1?{instruction:draft,result_schema:schema.trim()?JSON.parse(schema):null,required_context:required,result_sections:sections.split('\n').map(s=>s.trim()).filter(Boolean)}:{revision}),title,body,category,brief,facts:JSON.parse(facts),evidence:JSON.parse(evidence)})
           value=JSON.stringify(answer,null,2)
         }catch(e){value=e.message}
         setResults(previous=>[...previous,{revision,value}])
@@ -87,6 +92,10 @@ function ComparePrompts({path,rows,draft,required,sections}){
     <form className="fields" onSubmit={compare}><fieldset className="wide grid gap-2" disabled={busy}>
       <label>Тема примера<input required maxLength={180} value={title} onChange={e=>setTitle(e.target.value)}/></label>
       <label>Текст примера<textarea required maxLength={30000} value={body} onChange={e=>setBody(e.target.value)}/></label>
+      <details><summary>Контекст примера</summary><label>Рубрика<input value={category} onChange={e=>setCategory(e.target.value)}/></label>
+        <label>Редакционное задание<textarea value={brief} onChange={e=>setBrief(e.target.value)}/></label>
+        <label>Выдержки в JSON (date, excerpt)<textarea value={evidence} onChange={e=>setEvidence(e.target.value)}/></label>
+        <label>Факты в JSON (claim, verified, source)<textarea value={facts} onChange={e=>setFacts(e.target.value)}/></label></details>
       {[[first,setFirst,'Первая версия'],[second,setSecond,'Вторая версия']].map(([value,set,label])=>
         <label key={label}>{label}<select value={value} onChange={e=>set(Number(e.target.value))}>
           {options.map(n=><option key={n} value={n}>{labelFor(n)}</option>)}
@@ -116,18 +125,21 @@ export function EditorialContext({value}){
 }
 
 export function CorrectionRule({path,revision,disabled,onSaved}){
+  const [category,setCategory]=useState('correction'),[reason,setReason]=useState('')
   const [before,setBefore]=useState(''),[after,setAfter]=useState(''),[rule,setRule]=useState('')
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   async function submit(event){
     event.preventDefault()
     setBusy(true);setError('')
     try{
-      const row=await api(path+'/corrections','POST',{revision,before,after,rule})
+      const row=await api(path+'/corrections','POST',{revision,before,after,rule,category,reason})
       onSaved(row);setBefore('');setAfter('');setRule('')
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
   return <details><summary>Запомнить конкретную правку</summary>
     <form className="fields" onSubmit={submit}><fieldset className="wide" disabled={busy || disabled}>
+      <label>Категория памяти<select value={category} onChange={e=>setCategory(e.target.value)}>{Object.entries(memoryKinds).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      <label>Основание или причина возврата<input value={reason} maxLength={1000} onChange={e=>setReason(e.target.value)}/></label>
       <label>Исходная формулировка<textarea maxLength={2000} required value={before} onChange={e=>setBefore(e.target.value)}/></label>
       <label>Исправленная формулировка<textarea maxLength={2000} required value={after} onChange={e=>setAfter(e.target.value)}/></label>
       <label>Правило для следующих материалов<textarea maxLength={1000} required value={rule} onChange={e=>setRule(e.target.value)}/></label>

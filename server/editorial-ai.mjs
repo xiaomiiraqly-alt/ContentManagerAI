@@ -5,6 +5,7 @@ import {verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import {productionContext} from './editorial-catalog.mjs'
+import {externalMaterialAllowed,detectSensitivity} from './data-policy.mjs'
 import {sql} from 'drizzle-orm'
 import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestFreeEditorial} from './free-ai-transport.mjs'
@@ -40,7 +41,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const config={...env}
   if(route?.fallback) config.EDITOR_AI_FALLBACK_MODEL=String(route.fallback)
   if(chosen) config[input.action==='review'?'EDITOR_AI_REVIEW_MODEL':'EDITOR_AI_MODEL']=String(chosen)
-  const prompt=input.action==='process-step'?null:previewPrompt??(await db.execute(sql`SELECT revision,instruction,required_context,result_sections FROM editorial_prompt_versions
+  const prompt=input.action==='process-step'?null:previewPrompt??(await db.execute(sql`SELECT revision,instruction,required_context,result_sections,result_schema FROM editorial_prompt_versions
     WHERE org_id=${input.organization} AND action=${input.action} ORDER BY revision DESC LIMIT 1`)).rows[0]
   for(const key of prompt?.required_context??[]){
     const value=taskContext(input)[key]
@@ -55,7 +56,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
           AND strpos(chr(10)||${rule.rule_text}||chr(10),chr(10)||sp.rule_text||chr(10))>0
         ORDER BY c.platform,sp.decided_at DESC,sp.id DESC`)).rows : []
   const profileRules=await productionContext(db,input.organization,input.category,input.channels)
-  const payload={...input,...(prompt?.result_sections?.length?{resultSections:prompt.result_sections}:{}),...(styleExamples.length?{styleExamples}:{}),editorialRules:[rule?.rule_text,profileRules].filter(Boolean).join('\n'),operationInstruction:prompt?.instruction??operationInstructions[input.action]}
+  const payload={...input,...(prompt?.result_schema?{resultSchema:prompt.result_schema}:{}),...(prompt?.result_sections?.length?{resultSections:prompt.result_sections}:{}),...(styleExamples.length?{styleExamples}:{}),editorialRules:[rule?.rule_text,profileRules].filter(Boolean).join('\n'),operationInstruction:prompt?.instruction??operationInstructions[input.action]}
   const revision=prompt?.draft?null:(prompt?.revision??0)
   const context=input.action==='process-step'?null:{
     promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:rule?.rule_text??''
@@ -63,7 +64,8 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const resultWithContext=(data,model)=>context?{...data,...(picked.length?{selectedSources:picked}:{}),editorialContext:{...context,model,action:input.action,org:input.organization}}:data
   // External routes accept only a package the editor explicitly classified as public.
   // Linked evidence, conflicts and internal editorial instructions stay on the local server.
-  const sharePublic=input.allowExternal===true && !processJob && !payload.materialContext && !payload.evidence?.length &&
+  const publicInput=()=>!detectSensitivity([input.title,input.body,input.category].join('\n')).length && (!input.materialId || externalMaterialAllowed(db,input.organization,input.materialId))
+  const sharePublic=input.allowExternal===true && await publicInput() && !processJob && !payload.materialContext && !payload.evidence?.length &&
     !payload.sourceConflict && !payload.editorialRules.trim() && (!prompt || prompt.instruction===operationInstructions[input.action])
   const registry=await listFreeAiRoutes(db,{org:input.organization,actor:actor.id,operation:input.action,model:modelOverride||undefined,env})
   function keyFor(payload,config,provider){
@@ -116,6 +118,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
       return {status:503,retryable:true,error:'Бесплатный маршрут недоступен для этой операции'}
     }
     let attempt
+    if(reservation&&!reservation.route.local&&!(await publicInput())){await finishFreeAiRoute(db,reservation);return {status:403,error:'Передача ограничена классом материала.'}}
     try{attempt=reservation?await providerTransport(payload,reservation.route,{signal}):await transport(payload,config,{signal})}
     finally{if(reservation)await finishFreeAiRoute(db,reservation,attempt?.tokens)}
     if(provider && attempt.status===429)attempt.retryAt=await recordFreeAiRateLimit(db,{org:input.organization,id:provider.id,revision:provider.revision,retryAfterSeconds:attempt.retryAfterSeconds})

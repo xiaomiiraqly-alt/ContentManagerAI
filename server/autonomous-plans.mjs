@@ -36,7 +36,7 @@ async function applyRule(tx,org,trigger,actor=null){
       let materials=[]
       if(needed && rule.action==='schedule-drafts'){
         const moved=await tx.execute(sql`WITH available AS (
-          SELECT p.id,p.revision FROM materials p WHERE p.org_id=${org} AND p.planned_on IS NULL AND p.weekly_series_id IS NULL
+          SELECT p.id,p.revision FROM materials p WHERE p.org_id=${org} AND automation_for_channels('planning',p.org_id,p.content->'platforms') AND p.planned_on IS NULL AND p.weekly_series_id IS NULL
           AND p.event_id IS NULL AND p.planning_batch_id IS NULL AND p.archive_source_id IS NULL
           AND coalesce(p.content->>'date','')='' AND p.content->>'status'='draft'
           AND coalesce(p.content->>'eventDate','') IN ('',${date})
@@ -58,7 +58,7 @@ async function applyRule(tx,org,trigger,actor=null){
         materials=moved.rows.map(row=>row.id)
       }
       if(needed && rule.action==='event-drafts'){
-        const platform=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} ORDER BY platform LIMIT 1`)).rows[0]?.platform
+        const platform=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} AND automation_allowed('planning',org_id,id) ORDER BY platform LIMIT 1`)).rows[0]?.platform
         const events=(await tx.execute(sql`SELECT e.* FROM production_events e WHERE e.org_id=${org} AND e.event_date=${date}::date
           AND NOT EXISTS(SELECT 1 FROM autonomous_event_drafts l WHERE l.event_id=e.id)
           AND NOT EXISTS(SELECT 1 FROM planning_reserves r WHERE r.org_id=e.org_id AND r.day=e.event_date AND r.platform=${platform||''})

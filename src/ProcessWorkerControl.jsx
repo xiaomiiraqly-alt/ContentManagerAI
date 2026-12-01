@@ -20,7 +20,7 @@ function Switches(){
   return <>{error && <p role="alert">{error}</p>}{selected && <fieldset disabled={busy}><legend>Разрешённые действия</legend>
     <label>Область действия<select value={selected.kind+'/'+selected.id} onChange={e=>setScope(e.target.value)}>
       {data.scopes.map(s=><option key={s.kind+'/'+s.id} value={s.kind+'/'+s.id}>{s.title}</option>)}</select></label>
-    {Object.entries(operations).filter(([id])=>selected.kind==='channel'?id==='delivery':selected.kind==='scenario'?['batches','generation'].includes(id):true).map(([id,title])=>{
+    {Object.entries(operations).filter(([id])=>selected.kind!=='scenario'||id!=='monitoring').map(([id,title])=>{
       const rule=data.rules.find(r=>r.scope_id===selected.id && r.scope_type===selected.kind && r.operation===id)
       return <label key={id}><input type="checkbox" checked={rule?.enabled!==false} onChange={()=>toggle(id,rule)}/>{title}</label>
     })}</fieldset>}</>

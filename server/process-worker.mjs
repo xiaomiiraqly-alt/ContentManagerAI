@@ -47,7 +47,7 @@ async function claim(pool){
     if(!gate || gate.paused)return null
     const {rows:[run]}=await client.query(`SELECT r.*,step.key AS step_id,clock_timestamp() AS db_now
       FROM editorial_process_runs r CROSS JOIN LATERAL jsonb_each(r.state) step
-      WHERE automation_allowed('generation',r.org_id,NULL,r.definition_id::text) AND (r.batch_id IS NULL OR automation_allowed('batches',r.org_id,NULL,r.definition_id::text)) AND NOT r.cancelled AND NOT r.paused AND (step.value->>'held') IS DISTINCT FROM 'true' AND NOT EXISTS (
+      WHERE automation_for_channels('generation',r.org_id,r.source_snapshot->'platforms',r.definition_id::text) AND (r.batch_id IS NULL OR automation_for_channels('batches',r.org_id,r.source_snapshot->'platforms',r.definition_id::text)) AND NOT r.cancelled AND NOT r.paused AND (step.value->>'held') IS DISTINCT FROM 'true' AND NOT EXISTS (
         SELECT 1 FROM editorial_process_batches b WHERE b.id=r.batch_id AND (b.paused OR b.cancelled)
       ) AND (
         step.value->>'status'='queued'

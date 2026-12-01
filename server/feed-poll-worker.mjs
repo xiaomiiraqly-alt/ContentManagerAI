@@ -4,7 +4,7 @@ import {sql} from 'drizzle-orm'
 import {parseFeed,storeFeedItems} from './feed-monitor.mjs'
 import {readPublicFeed} from './read-public-feed.mjs'
 
-const eligible=sql`automation_allowed('monitoring',s.org_id) AND s.enabled AND NOT s.on_hold AND (s.poll_requested OR s.poll_minutes>0) AND EXISTS(SELECT 1 FROM process_worker_control WHERE singleton AND NOT paused) AND s.url LIKE 'https://%'
+const eligible=sql`automation_allowed('monitoring',s.org_id,s.channel_id) AND s.enabled AND NOT s.on_hold AND (s.poll_requested OR s.poll_minutes>0) AND EXISTS(SELECT 1 FROM process_worker_control WHERE singleton AND NOT paused) AND s.url LIKE 'https://%'
   AND EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
     WHERE m.org_id=s.org_id AND m.user_id=s.poll_actor AND m.role IN ('editor','admin','approver') AND NOT u.disabled)`
 

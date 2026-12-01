@@ -4,7 +4,7 @@ import {readPublicHttps} from './read-public-feed.mjs'
 import {extractSourcePage} from './source-pages.mjs'
 
 const eligible=sql`r.enabled AND r.action='feed-drafts' AND s.enabled AND c.decision='pending'
-  AND automation_allowed('planning',r.org_id) AND automation_allowed('monitoring',r.org_id)
+  AND automation_allowed('planning',r.org_id) AND automation_allowed('monitoring',r.org_id,s.channel_id)
   AND EXISTS(SELECT 1 FROM process_worker_control WHERE singleton AND NOT paused)
   AND EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id AND NOT u.disabled WHERE m.org_id=r.org_id AND m.user_id=r.owner_id AND m.role='admin')`
 

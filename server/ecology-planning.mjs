@@ -28,7 +28,7 @@ export function registerEcologyPlanning(app,db,user,access,fail){
 
 export async function createEcologyDraft(tx,row){
   if(row.material_id)return {id:row.material_id}
-  const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${row.org_id} ORDER BY (platform='telegram') DESC,id LIMIT 1`)).rows[0]
+  const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${row.org_id} AND automation_allowed('planning',org_id,id) ORDER BY (platform='telegram') DESC,id LIMIT 1`)).rows[0]
   if(!channel)throw Object.assign(new Error('У организации нет доступного канала.'),{statusCode:422})
   const id=randomUUID(),post={organization:row.org_id,title:row.title,body:'',tag:row.rubric||'Экологический календарь',date:'',time:'',
     eventDate:row.day,status:'draft',placed:[],platforms:[channel.platform],sources:[{id:randomUUID(),url:row.source_url,date:row.cited,excerpt:row.source_excerpt}]}

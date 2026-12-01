@@ -11,7 +11,7 @@ export async function scheduleProcessPass(pool){
       JOIN users u ON u.id=p.user_id AND NOT u.disabled
       CROSS JOIN process_worker_control g WHERE g.singleton AND NOT g.paused AND d.blueprint->>'trigger'='calendar'
       AND m.planned_on=(now() AT TIME ZONE 'Europe/Moscow')::date AND m.content->>'status'='draft'
-      AND automation_allowed('planning',m.org_id,NULL,d.id::text) AND automation_allowed('generation',m.org_id,NULL,d.id::text)
+      AND automation_for_channels('planning',m.org_id,m.content->'platforms',d.id::text) AND automation_for_channels('generation',m.org_id,m.content->'platforms',d.id::text)
       AND NOT EXISTS(SELECT 1 FROM process_calendar_triggers t WHERE t.definition_id=d.id AND t.material_id=m.id AND t.day=m.planned_on)
       ORDER BY d.id,m.id LIMIT 30 FOR SHARE OF d,m,p,u`)
     for(const row of rows){

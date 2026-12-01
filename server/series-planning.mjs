@@ -53,7 +53,7 @@ export async function applySeries(db,actor,org,rows,automatic=false){
     await tx.execute(sql`INSERT INTO planning_batches(id,org_id,author,first_day,last_day) VALUES(${batch},${org},${actor.id},${days[0]},${days.at(-1)})`)
     let created=0
     for(const row of rows.sort((a,b)=>a.id.localeCompare(b.id)||a.date.localeCompare(b.date))) {
-      const rule=(await tx.execute(sql`SELECT *,series_part(weekly_series,${row.date}::date) AS part FROM weekly_series WHERE id=${row.id} AND org_id=${org} AND enabled AND revision=${row.revision}
+      const rule=(await tx.execute(sql`SELECT *,series_part(weekly_series,${row.date}::date) AS part FROM weekly_series WHERE id=${row.id} AND org_id=${org} AND enabled AND automation_for_channels('planning',org_id,platforms) AND revision=${row.revision}
         AND (starts_on IS NULL OR starts_on<=${row.date}::date) AND (ends_on IS NULL OR ends_on>=${row.date}::date) AND within_series_horizon(${row.date}::date,horizon_days) AND series_scheduled(weekly_series,${row.date}::date) FOR SHARE`)).rows[0]
       if(automatic && rule) {
         if(rule.automation_owner!==actor.id)fail(409,'Фоновое создание отключено')

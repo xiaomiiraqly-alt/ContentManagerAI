@@ -7,7 +7,8 @@ const statuses={pending:'На проверке',accepted:'В банке идей
 const dateFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short'})
 
 function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}){
-  const [busy,setBusy]=useState(false)
+  const [busy,setBusy]=useState(false),[channels,setChannels]=useState([])
+  useEffect(()=>{let active=true;api(base+'/channels').then(v=>{if(active)setChannels(v)}).catch(e=>{if(active)onError(e.message)});return ()=>{active=false}},[base])
   async function perform(action){
     setBusy(true)
     try{await action()}catch(error){onError(error.message)}
@@ -39,6 +40,8 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
         {editable && <><form className="fields" onSubmit={e=>save(e,row)}>
           <label>Название<input name="title" required defaultValue={row.title} maxLength="240"/></label>
           <label>Группа<input name="group" defaultValue={row.group_name} maxLength="120"/></label>
+          <label>Привязать источник к каналу<select name="channel" defaultValue={row.channel_id||''}><option value="">Общий источник</option>
+            {channels.map(c=><option key={c.id} value={c.id}>{c.platform}</option>)}</select></label>
           <label>Период опроса<select name="pollMinutes" defaultValue={row.poll_minutes||0} disabled={!row.url.startsWith('https://')}>
             {[[0,'Вручную'],[15,'15 минут'],[60,'Час'],[360,'6 часов'],[1440,'Сутки']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
           {row.poll_checked_at && <small>{dateFormat.format(new Date(row.poll_checked_at))} · {row.poll_result}</small>}

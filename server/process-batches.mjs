@@ -98,6 +98,8 @@ export function registerProcessBatches(app,db,user,fail){
         }
         if(!row || member.revision!==row.revision)fail(409,'Материал изменился или недоступен. Обновите список.')
         const snapshot={...row.content,kind:member.kind||'material',id:row.id,title:row.title,body:row.body,date:row.day??'',organization:org,revision:row.revision}
+        if(!(await tx.execute(sql`SELECT automation_for_channels('batches',${org},${JSON.stringify(snapshot.platforms||[])}::jsonb,${data.definitionId}::text) AS ok`)).rows[0].ok)
+          fail(409,'Пакетная обработка выключена для выбранной площадки')
         const input=materialInput(snapshot)
         if(input.length>30000)fail(422,'Материал «'+row.title+'» превышает 30 000 знаков входных данных сценария')
         const state=advanceProcess(def.blueprint,{},input)

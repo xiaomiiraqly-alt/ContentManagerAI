@@ -90,7 +90,7 @@ export function parseFeed(xml,feedUrl){
 }
 
 export async function storeFeedItems(tx,org,actor,feed,{items,skipped}){
-    const source=(await tx.execute(sql`SELECT enabled FROM feed_sources WHERE org_id=${org} AND url=${feed} FOR UPDATE`)).rows[0]
+    const source=(await tx.execute(sql`SELECT enabled AND automation_allowed('monitoring',org_id,channel_id) AS enabled FROM feed_sources WHERE org_id=${org} AND url=${feed} FOR UPDATE`)).rows[0]
     if(!source?.enabled)throw Object.assign(new Error('Источник отключён или недоступен. Проверьте каталог.'),{statusCode:409})
     let added=0
     for(const entry of items.sort((a,b)=>a.url<b.url?-1:a.url>b.url?1:0)){
@@ -120,9 +120,13 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
   const sourceFields=z.object({title:z.string().trim().min(1).max(240),group:z.string().trim().max(120).default('')})
   app.get(base+'/sources',async req=>{
     const actor=await access(db,req,false,await user(req))
-    const result=await db.execute(sql`SELECT s.id,s.url,s.title,s.group_name,s.enabled,s.revision,s.poll_minutes,s.poll_checked_at,s.poll_result FROM feed_sources s
+    const result=await db.execute(sql`SELECT s.id,s.url,s.title,s.group_name,s.enabled,s.revision,s.channel_id,s.poll_minutes,s.poll_checked_at,s.poll_result FROM feed_sources s
       JOIN memberships m ON m.org_id=s.org_id AND m.user_id=${actor.id} WHERE s.org_id=${req.params.id} ORDER BY s.group_name,s.title,s.id`)
     return result.rows
+  })
+  app.get(base+'/channels',async req=>{
+    const actor=await access(db,req,false,await user(req))
+    return (await db.execute(sql`SELECT c.id,c.platform FROM channels c JOIN memberships m ON m.org_id=c.org_id AND m.user_id=${actor.id} WHERE c.org_id=${req.params.id} ORDER BY c.platform`)).rows
   })
   app.post(base+'/sources',async req=>write(req,async tx=>{
     const input=sourceFields.extend({url:z.string().max(2048)}).parse(req.body),url=httpUrl(input.url)
@@ -135,8 +139,9 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
   }))
   app.patch(base+'/sources/:source',async req=>write(req,async (tx,actor)=>{
     const id=z.uuid().parse(req.params.source)
-    const input=sourceFields.extend({enabled:z.boolean(),pollMinutes:z.coerce.number().int().refine(n=>[0,15,60,360,1440].includes(n)).optional(),revision:z.number().int().positive()}).parse(req.body)
-    const row=await tx.execute(sql`UPDATE feed_sources SET title=${input.title},group_name=${input.group},enabled=${input.enabled},poll_minutes=coalesce(${input.pollMinutes??null},poll_minutes),poll_actor=CASE WHEN ${input.pollMinutes!==undefined} THEN ${actor.id}::uuid ELSE poll_actor END,next_poll_at=now(),revision=revision+1
+    const input=sourceFields.extend({enabled:z.boolean(),channel:z.string().max(200).nullable().optional(),pollMinutes:z.coerce.number().int().refine(n=>[0,15,60,360,1440].includes(n)).optional(),revision:z.number().int().positive()}).parse(req.body)
+    if(input.channel && !(await tx.execute(sql`SELECT 1 FROM channels WHERE id=${input.channel} AND org_id=${req.params.id}`)).rowCount)fail(422,'Канал недоступен учреждению')
+    const row=await tx.execute(sql`UPDATE feed_sources SET channel_id=CASE WHEN ${input.channel!==undefined} THEN ${input.channel||null} ELSE channel_id END,title=${input.title},group_name=${input.group},enabled=${input.enabled},poll_minutes=coalesce(${input.pollMinutes??null},poll_minutes),poll_actor=CASE WHEN ${input.pollMinutes!==undefined} THEN ${actor.id}::uuid ELSE poll_actor END,next_poll_at=now(),revision=revision+1
       WHERE org_id=${req.params.id} AND id=${id} AND revision=${input.revision} RETURNING id,revision`)
     if(!row.rowCount)fail(409,'Источник изменён или недоступен. Обновите список.')
     return row.rows[0]
@@ -177,7 +182,7 @@ export function registerFeedMonitor(app,db,user,fail,readFeed=async url=>(await 
       WHERE s.org_id=${req.params.id} AND s.id=${sourceId}`)).rows[0]
     if(!source?.enabled)fail(409,'Источник отключён или недоступен')
     if(!source.url.startsWith('https://'))fail(422,'Для сетевого чтения нужен адрес HTTPS')
-    if(!(await db.execute(sql`SELECT automation_allowed('monitoring',${req.params.id}) AS ok`)).rows[0].ok)fail(409,'Мониторинг выключен')
+    if(!(await db.execute(sql`SELECT automation_allowed('monitoring',org_id,channel_id) AS ok FROM feed_sources WHERE id=${sourceId} AND org_id=${req.params.id}`)).rows[0].ok)fail(409,'Мониторинг выключен')
     if(req.body?.background===true)return write(req,async(tx,currentActor)=>{
       const change=await tx.execute(sql`UPDATE feed_sources SET poll_requested=true,poll_actor=${currentActor.id},next_poll_at=now(),
         poll_state=CASE WHEN poll_lease IS NULL THEN 'queued' ELSE poll_state END

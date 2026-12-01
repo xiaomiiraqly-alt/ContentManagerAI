@@ -5,6 +5,7 @@ import {EditorialRepeats} from './EditorialRepeats'
 import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
 import {compareSources,comparisonKey} from './source-comparison'
+import {FactResearch} from './FactResearch'
 import {IntakeScenario} from './IntakeScenario'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import VisualProject,{VideoStoryboard} from './VisualProject'
@@ -898,6 +899,13 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                   <button type="button" className="secondary" onClick={()=>setDraft(prev=>({...prev,body:[prev.body,value].filter(Boolean).join('\n\n')}))}>Добавить раздел в общий текст</button></section>)}</>}
             </details>
             <EditorialRepeats draft={draft} onExceptions={items=>update('repeatExceptions',items)}/>
+            <FactResearch organization={draft.organization} materialId={storage.current.revision?storage.current.id:undefined} publicMaterial={draft.dataClass==='public'}
+              facts={draft.facts||[]} onUse={(fact,source)=>setDraft(prev=>{
+                if(!prev.facts?.some(f=>f.id===fact.id&&f.claim===fact.claim))return prev
+                const current=prev.sources||[],old=current.find(s=>s.url===source.url&&s.excerpt===source.excerpt)
+                if(!old&&current.length>=30){tell('Достигнут предел источников карточки.',true);return prev}
+                return {...prev,sources:old?current:[...current,source],facts:prev.facts.map(f=>f.id===fact.id?{...f,sourceId:old?.id||source.id,state:'pending',verified:false}:f)}
+              })}/>
             <MaterialFacts materials={materials} facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
             {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>
               <p>Исходная версия {post.transferSchedule.sourceRevision} · {post.transferSchedule.platforms.map(key=>platforms[key]??key).join(', ')}</p>

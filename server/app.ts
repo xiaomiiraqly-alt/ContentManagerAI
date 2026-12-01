@@ -10,6 +10,7 @@ import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
 import {registerEditorialRepeats} from './editorial-repeats.mjs'
 import {checkRubricFrequency} from './rubric-frequency.mjs'
+import {registerFactResearch} from './fact-research.mjs'
 import {independentReleaseReview} from './material-release-review.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {registerArchivePractice} from './archive-practice.mjs'
@@ -380,6 +381,7 @@ registerPhotoVariants(app,db,user,fail,{root:vault})
 registerGlobalSearch(app,db,user,fail)
 registerKnowledgeDocuments(app,db,user,{root:vault})
 registerEditorialRepeats(app,db,user,fail,vault)
+registerFactResearch(app,db,user,fail)
 registerAssetUploads(app,db,user,requireMaterialEditor,fail,vault)
 registerTransferRules(app,db,user,fail)
 registerInteragencyTransfers(app,db,user,fail)

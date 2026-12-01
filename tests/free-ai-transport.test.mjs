@@ -70,6 +70,9 @@ test('редирект не выполняется, 429 пригоден для 
     assert.ok(!JSON.stringify(res).includes('fixture-secret'))
   }
   assert.equal(calls,3)
+  const receipt=await requestFreeEditorial(input,{...model,kind:'openrouter',model:'fixture:free',baseUrl:'https://openrouter.ai/api/v1',allowedOrigin:'https://openrouter.ai'},{
+    lookup:async()=>[address],request:mockRequest(200,JSON.stringify({...completion,usage:{total_tokens:12,cost:0.01}}))})
+  assert.equal(receipt.reportedUsd,0.01)
   const bad=await requestFreeEditorial(input,model,{lookup:async()=>[address],request:mockRequest(200,'x'.repeat(1024*1024+1))})
   assert.equal(bad.status,502)
 })

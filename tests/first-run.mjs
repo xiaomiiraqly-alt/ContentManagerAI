@@ -347,6 +347,13 @@ try {
    const target=await destination.boundingBox()
    await page.mouse.move(target.x+24,target.y+20,{steps:8})
    await page.mouse.move(target.x+25,target.y+21)
+   if(source===bank){
+     await page.route('**/api/posts/*/calendar-date',async route=>{
+       const committed=await route.fetch()
+       assert.equal(committed.status(),200)
+       await route.abort('failed')
+     },{times:1})
+   }
    await page.mouse.up()
    await destination.getByRole('button',{name:cardName}).waitFor()
    await page.reload()

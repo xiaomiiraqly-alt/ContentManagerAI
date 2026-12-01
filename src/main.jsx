@@ -276,18 +276,30 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   async function moveCalendarPost(post,date){
     const returnToDraft=post.status==='ready'
     if(returnToDraft && !window.confirm('Перенести материал и вернуть его в черновики? Перед публикацией потребуется новое согласование.'))return false
+    const path='/posts/'+post.id
+    let updated
     try{
-      const updated=await api('/posts/'+post.id+'/calendar-date','PUT',{revision:post.revision,date,returnToDraft})
-      setPosts(items=>items.map(item=>item.id===updated.id?updated:item))
-      setNotice(date?'Дата публикации изменена':'Материал возвращён в банк идей')
-      return true
+      updated=await api(path+'/calendar-date','PUT',{revision:post.revision,date,returnToDraft})
+      if(updated?.id!==post.id)throw new Error('Сервер не подтвердил перенос.')
     }catch(error){
-      if(error.status===409){
-        try{const updated=await api('/posts/'+post.id);setPosts(items=>items.map(item=>item.id===updated.id?updated:item))}
-        catch{/* Preserve the original calendar conflict message. */}
+      const uncertain=!error.status || error.status>=500
+      if(!uncertain && error.status!==409)throw error
+      try{
+        updated=await api(path)
+        if(updated?.id!==post.id)throw new Error()
+      }catch{
+        if(!uncertain)throw error
+        throw new Error('Не удалось проверить результат переноса. Обновите календарь после восстановления связи.')
       }
-      throw error
+      setPosts(items=>items.map(item=>item.id===updated.id && item.revision<=updated.revision?updated:item))
+      if(!uncertain)throw error
+      if(updated.date!==date)throw new Error('Запрошенная дата не подтверждена. В календаре показана сохранённая версия.')
+      setNotice(date?'На сервере подтверждена выбранная дата':'На сервере подтверждён возврат в банк идей')
+      return true
     }
+    setPosts(items=>items.map(item=>item.id===updated.id && item.revision<=updated.revision?updated:item))
+    setNotice(date?'Дата публикации изменена':'Материал возвращён в банк идей')
+    return true
   }
 
   function movePeriod(direction) {

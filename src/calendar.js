@@ -1,4 +1,4 @@
-export const platforms = { telegram: 'Telegram', instagram: 'Instagram', vk: 'VK', youtube: 'YouTube', tiktok: 'TikTok', max: 'Макс' }
+export const platforms = { telegram: 'Telegram', instagram: 'Instagram', vk: 'VK', youtube: 'YouTube', tiktok: 'TikTok', rutube: 'Rutube', ok: 'Одноклассники', max: 'Макс' }
 export const statuses = { draft: 'Черновик', review: 'На проверке', ready: 'Готов', published: 'Опубликован' }
 export const organizations = {
   parks: 'ГАУ ХО «Объединение ООПТ»',

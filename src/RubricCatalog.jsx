@@ -1,16 +1,18 @@
 import {useState} from 'react'
+import {FieldList} from './EditorialCatalog'
 import {api} from './Access'
 
 const states={active:'Действует',disabled:'Отключена',archived:'В архиве'}
 
 function RubricEntry({row,onSaved}){
   const [name,setName]=useState(row.name),[signature,setSignature]=useState(row.signature)
+  const [details,setDetails]=useState(row.details||{})
   const [state,setState]=useState(row.state),[busy,setBusy]=useState(false)
   async function save(event){
     event.preventDefault()
     setBusy(true)
     try{
-      const updated=await api('/rubrics/'+row.id,'PATCH',{name,signature,state,revision:row.revision})
+      const updated=await api('/rubrics/'+row.id,'PATCH',{name,signature,state,details,revision:row.revision})
       onSaved(updated,name===row.name && state===row.state?'Подпись сохранена':'Рубрика сохранена')
     }catch(error){onSaved(null,error.message)}
     finally{setBusy(false)}
@@ -22,6 +24,7 @@ function RubricEntry({row,onSaved}){
       <label>Состояние рубрики<select value={state} onChange={e=>setState(e.target.value)}>
         {Object.entries(states).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label>
+      <details><summary>Оформление, планирование и требования рубрики</summary><FieldList kind="rubric" value={details} onChange={setDetails}/></details>
       <button className="secondary">{name===row.name && state===row.state?'Сохранить подпись':'Сохранить изменения'} · {row.name}</button>
     </fieldset>
   </form>

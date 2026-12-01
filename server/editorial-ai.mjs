@@ -2,6 +2,7 @@ import {operationInstructions} from '../src/editor-prompts.js'
 import {verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
+import {productionContext} from './editorial-catalog.mjs'
 import {sql} from 'drizzle-orm'
 import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestFreeEditorial} from './free-ai-transport.mjs'
@@ -42,10 +43,11 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
           AND sp.decision='approved' AND sp.rule_revision<=${rule.revision}
           AND strpos(chr(10)||${rule.rule_text}||chr(10),chr(10)||sp.rule_text||chr(10))>0
         ORDER BY c.platform,sp.decided_at DESC,sp.id DESC`)).rows : []
-  const payload={...input,...(styleExamples.length?{styleExamples}:{}),editorialRules:rule?.rule_text ?? '',operationInstruction:prompt?.instruction??operationInstructions[input.action]}
+  const profileRules=await productionContext(db,input.organization,input.category,input.channels)
+  const payload={...input,...(styleExamples.length?{styleExamples}:{}),editorialRules:[rule?.rule_text,profileRules].filter(Boolean).join('\n'),operationInstruction:prompt?.instruction??operationInstructions[input.action]}
   const revision=prompt?.draft?null:(prompt?.revision??0)
   const context=input.action==='process-step'?null:{
-    promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:payload.editorialRules
+    promptRevision:revision,instruction:payload.operationInstruction,...(styleExamples.length?{styleExamples}:{}),rulesRevision:rule?.revision??0,rules:rule?.rule_text??''
   }
   const resultWithContext=(data,model)=>context?{...data,editorialContext:{...context,model,action:input.action,org:input.organization}}:data
   // External routes accept only a package the editor explicitly classified as public.

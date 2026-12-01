@@ -15,6 +15,7 @@ import {ManualPlacement,PostDeliveries} from './Delivery'
 import ChannelFiles,{makePackage,PackageOriginals} from './ChannelFiles'
 import {AssignmentFields,RevisionTask} from './RevisionTasks'
 import VideoExport from './VideoExport'
+import {FieldList,PreviewChecks,StructureFields,TextEditions,useCatalog} from './EditorialCatalog'
 import CoverExport from './CoverExport'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { pendingSave, replaySave, writeRecovery } from './editor-recovery'
@@ -521,6 +522,9 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const composedPreview=draft.versions[current]!=null || Boolean(seriesLayout(draft,current)) || (['max','vk'].includes(current) && draft.channelFiles?.[current]?.some(file=>file.caption))
   const preview=composedPreview?publicationText(draft,current):draft.body
   const text = editing === 'base' ? draft.body : (draft.versions[current] ?? draft.body)
+  const [catalog]=useCatalog(draft.organization)
+  const [previewWidth,setPreviewWidth]=useState('auto')
+  const brandColor=catalog?.settings.find(s=>s.kind==='profile')?.value.palette
   const orgRubrics=workspace.rubrics.filter(row=>row.org_id===draft.organization && row.state==='active')
   const rubrics = [...new Set([...orgRubrics.map(row=>row.name), ...(draft.tag ? [draft.tag] : [])])]
   const publication=publicationText(draft,current)
@@ -740,6 +744,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             </fieldset>
             {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
             <label className="wide">Заголовок<input {...field('title')} autoFocus required maxLength={180} placeholder="Тема публикации" /></label>
+            {!draft.date && <details><summary>Развитие идеи</summary><FieldList kind="idea" value={draft.ideaDetails||{}} onChange={v=>update('ideaDetails',v)}/></details>}
+            <StructureFields key={draft.organization} data={catalog} draft={draft} current={current} updateBody={v=>update('body',v)}/>
             <label>Рубрика<select value={draft.tag} onChange={event=>{const tag=event.target.value; setDraft(previous=>({...previous,tag,rubricSignature:orgRubrics.find(row=>row.name===tag)?.signature || ''}))}}><option value="">Выбрать рубрику</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}</select></label>
             <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
               <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
@@ -853,7 +859,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                   {Array.from(reusableImages,([id,material])=><option key={id} value={id}>{material.title}</option>)}
                 </select>
               </label>}
-              {draft.image && <CoverExport key={draft.organization} org={draft.organization} admin={workspace.organizations.find(o=>o.id===draft.organization)?.role==='admin'} image={draft.image} title={draft.title}/>}
+              {draft.image && <CoverExport brandColor={brandColor} key={draft.organization} org={draft.organization} admin={workspace.organizations.find(o=>o.id===draft.organization)?.role==='admin'} image={draft.image} title={draft.title}/>}
               {draft.image && <button type="button" className="secondary" disabled={uploading} onClick={() => setDraft(previous=>({...previous,image:'',imageAssetId:null}))}>Убрать изображение</button>}
               {(draft.intakeAssetIds ?? (draft.intakeAssetId?[draft.intakeAssetId]:[])).map((id,index)=><section key={id} aria-label={'Вложение входящей темы '+(index+1)}>
                 <strong>Вложение входящей темы {index+1}</strong>
@@ -879,7 +885,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             <label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
           </fieldset>
           <aside className="preview-pane" aria-label="Предпросмотр поста">
-            <div className="preview-heading"><h3>Предпросмотр</h3>
+            <div className="preview-heading"><h3>Предпросмотр</h3><label>Экран<select value={previewWidth} onChange={e=>setPreviewWidth(e.target.value)}><option value="auto">По ширине панели</option><option value="mobile">Смартфон · 360 px</option><option value="desktop">Настольный · 680 px</option></select></label>
               <button type="button" className="icon-button" aria-pressed={templatePanel} aria-label="Настроить шаблоны" onClick={() => setTemplatePanel(!templatePanel)}><Settings2 size={18} /></button>
             </div>
             <div className="preview-tabs" aria-label="Площадка предпросмотра">
@@ -898,7 +904,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <small>{'{заголовок}, {текст}, {тег}, {хештеги}, {подпись}'}. Для оформления можно использовать полужирный, курсив и переносы строк.</small>
               <button type="button" className="secondary" disabled={workspace.organizations.find(org=>org.id===draft.organization)?.role!=='admin'} onClick={saveTemplate}>Сохранить шаблон</button>
             </fieldset>}
-            {current ? <article className={`network-preview preview-${current}`}>
+            {current && <PreviewChecks draft={draft} platform={current} data={catalog} rubric={orgRubrics.find(r=>r.name===draft.tag)?.details}/>}
+            {current ? <article style={{width:previewWidth==='auto'?undefined:previewWidth==='mobile'?360:680,maxWidth:previewWidth==='desktop'?'none':'100%',borderTop:brandColor?'4px solid '+brandColor:undefined}} className={`network-preview preview-${current}`}>
               <div className="network-author"><span className={`platform ${current}`}>{platforms[current]}</span><span>{draft.organization === 'both' ? 'Пресс-служба' : workspace.organizations.find(org=>org.id===draft.organization)?.name}</span></div>
               {showCommon && <img src={draft.image} alt="Изображение публикации" />}
               {previewFiles.map(file=><PreviewAttachment key={file.id} file={file} common={file.id===draft.imageAssetId} platform={current}/>)}
@@ -951,6 +958,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               {revisionTask && <RevisionTask key={revisionTask.revision} task={revisionTask} org={post.organization} canApprove={canApprove}/>}
               <PlacementStatistics key={'statistics-'+post.id} post={post}/>
               <PlacementEdits key={post.id} post={post} canApprove={canApprove}/>
+              <TextEditions key={post.id} id={post.id} draft={draft} onRestore={snapshot=>setDraft(value=>({...value,...snapshot,versions:Object.fromEntries(Object.entries(snapshot.versions||{}).filter(([p])=>value.platforms.includes(p)))}))}/>
               <WorkflowHistory post={post}/>
               {dirty && ['ready','review','published'].includes(post.status) && <small>Сохраните правки для проверки новой версии.</small>}
             </section>}

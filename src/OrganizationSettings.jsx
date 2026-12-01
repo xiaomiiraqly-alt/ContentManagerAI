@@ -1,5 +1,6 @@
 import {channelLabel} from './calendar'
 import {ArchiveImports} from './ArchiveImports'
+import {CatalogSettings} from './EditorialCatalog'
 import {RubricCatalog} from './RubricCatalog'
 import {EditorPrompts,CorrectionRule} from './EditorPrompts'
 import {ProcessWorkerControl} from './ProcessWorkerControl'
@@ -514,7 +515,7 @@ export default function OrganizationSettings({ workspace, selected, onSaved,onRe
     <ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/>
     {workspace.organizations.filter(org=>selected==='all'||org.id===selected).map(org=>
       <section className="analysis-panel mt-4" key={org.id} aria-label={org.name}>
-        <h2>{org.name}</h2><SettingsForm organization={org} onSaved={onSaved}/>
+        <h2>{org.name}</h2>{org.role==='admin' && <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>}<SettingsForm organization={org} onSaved={onSaved}/>
         <div className="grid gap-2 md:grid-cols-3">{workspace.channels.filter(channel=>channel.org_id===org.id).map(channel=>
           <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
         <PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/>

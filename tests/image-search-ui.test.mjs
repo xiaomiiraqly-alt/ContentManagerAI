@@ -10,7 +10,8 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
-import {chromium, expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort() {
   const socket=createServer()
@@ -43,7 +44,7 @@ test('Редактор ищет фотографии с согласия, выб
     if(!ready)await delay(150)
   }
   assert.ok(ready,log.replaceAll(password,'***'))
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   async function login(role) {
     const id=randomUUID(),token=randomUUID()
@@ -75,6 +76,8 @@ test('Редактор ищет фотографии с согласия, выб
   const dialog=page.getByRole('dialog'),title='Черновик с фотоссылкой'
   await dialog.getByLabel('Заголовок',{exact:true}).fill(title)
   await dialog.getByLabel('Текст поста',{exact:true}).fill('Внутренний текст редакции')
+  await dialog.getByText('Допуск к обработке и публикации',{exact:true}).click()
+  await dialog.getByLabel('Допустимая обработка').selectOption('public')
   await dialog.getByText('Фотографии и права · 0',{exact:true}).click()
   const query=dialog.getByLabel('Фраза для поиска фотографий'),consent=dialog.getByLabel(/Эта поисковая фраза общедоступна/)
   const search=dialog.getByRole('button',{name:'Найти фотографии'})
@@ -205,6 +208,7 @@ test('Редактор ищет фотографии с согласия, выб
   const unchanged=await viewer.request.get(materialUrl)
   assert.equal(unchanged.status(),200)
   assert.equal((await unchanged.json()).title,title)
-  assert.deepEqual(requests,[{query:phrase,allowExternal:true},{query:phrase,allowExternal:true}])
+  const materialId=(await pool.query('SELECT id FROM materials WHERE title=$1',[title])).rows[0].id
+  assert.deepEqual(requests,[{query:phrase,allowExternal:true,materialId},{query:phrase,allowExternal:true,materialId}])
   assert.deepEqual(external,[])
 })

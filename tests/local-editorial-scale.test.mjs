@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chromium} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 import {temporaryEditorialApi} from './temporary-editorial-api.mjs'
 
 const percentile=(numbers,p)=>numbers.toSorted((a,b)=>a-b)[Math.ceil(numbers.length*p)-1]
@@ -43,7 +43,7 @@ test('локальные бюджеты чтения, календаря и им
   const archiveMs=+(performance.now()-before).toFixed(2)
   assert.equal((await pool.query("SELECT count(*)::int n FROM publication_archive WHERE channel_id='parks-telegram'")).rows[0].n,10000)
   console.log('API_SCALE '+JSON.stringify({budgets,imported:10000,archiveMs}))
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL});t.after(()=>browser.close())
+  const browser=await launchTestBrowser();t.after(()=>browser.close())
   const context=await browser.newContext({viewport:{width:360,height:800}})
   await context.addCookies([{name:'session',value:cookie,url,httpOnly:true,sameSite:'Lax'}])
   const page=await context.newPage(),times=[]

@@ -10,7 +10,7 @@ import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
-import {chromium} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort(){
   const socket=createServer()
@@ -51,7 +51,7 @@ test('библиотека шаблонов соблюдает роли и со�
     await pool.query("INSERT INTO memberships VALUES($1,'parks',$2)",[id,role])
     await pool.query("INSERT INTO sessions VALUES($1,$2,now()+interval '1 hour')",[createHash('sha256').update(token).digest('hex'),id])
   }
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     async function open(token){
       const ctx=await browser.newContext()

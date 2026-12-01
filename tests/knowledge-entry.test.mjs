@@ -10,7 +10,7 @@ import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
-import {chromium} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort(){
   const socket=createServer()
@@ -57,7 +57,7 @@ test('база знаний через меню индексирует файл�
       [id,name,bytes.length,createHash('sha256').update(bytes).digest('hex')])
     await writeFile(join(files,id),bytes)
   }
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     const context=await browser.newContext()
     await context.addCookies([{name:'session',value:token,url,httpOnly:true,sameSite:'Lax'}])

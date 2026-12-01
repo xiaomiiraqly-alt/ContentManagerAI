@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chromium} from 'playwright'
+import {launchTestBrowser} from './test-browser.mjs'
 import {createServer} from 'vite'
-import {existsSync} from 'node:fs'
 import {readFile} from 'node:fs/promises'
 import {createHash,randomUUID} from 'node:crypto'
 import sharp from 'sharp'
@@ -12,7 +11,7 @@ const digest=b=>createHash('sha256').update(b).digest('hex')
 test('ручной ZIP содержит очищенную фотографию; крупное видео выдаётся по ссылке',async t=>{
   const vite=await createServer({server:{host:'127.0.0.1',port:0}});await vite.listen()
   t.after(()=>vite.close())
-  const browser=await chromium.launch(existsSync(chromium.executablePath()) || !existsSync('/usr/bin/chromium')?{}:{executablePath:'/usr/bin/chromium'});t.after(()=>browser.close())
+  const browser=await launchTestBrowser();t.after(()=>browser.close())
   const page=await browser.newPage(),id=randomUUID(),movie=randomUUID()
   const original=await sharp({create:{width:20,height:30,channels:3,background:'blue'}}).withExif({IFD0:{Artist:'Private'}}).jpeg().toBuffer()
   const safe=await publishBytes(original,'photo.jpg');assert.notEqual(digest(original),digest(safe.bytes))

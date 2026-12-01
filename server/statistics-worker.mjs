@@ -23,6 +23,7 @@ export async function collectStatistics(db,config,adapter,request=fetch){
     if(!candidates.length)return
     const refs=[...new Set(candidates.map(row=>row.external_id))]
     let results=new Map()
+    if(config.authorized && !config.authorized())return
     try{results=await adapter.read(config,refs,request)}catch{}
     const at=new Date().toISOString()
     for(const row of candidates){

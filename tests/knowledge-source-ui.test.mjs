@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 import {build,normalizePath} from 'vite'
-import {chromium,expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 // Mount the actual editor. Search, save and AI replies are isolated from production.
 test('Редактор сохраняет точную цитату из базы знаний и использует её в локальной рецензии',async()=>{
@@ -22,7 +23,7 @@ test('Редактор сохраняет точную цитату из баз�
     `},
   }],build:{write:false,lib:{entry,name:'EditorFixture',formats:['iife']}}})
   const script=bundle[0].output.find(item=>item.type==='chunk').code
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     const page=await browser.newPage()
     page.setDefaultTimeout(7500)

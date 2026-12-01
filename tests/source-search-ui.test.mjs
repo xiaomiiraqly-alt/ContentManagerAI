@@ -10,7 +10,8 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
-import {chromium, expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort() {
   const socket=createServer()
@@ -43,7 +44,7 @@ test('Редактор выбирает поисковый результат, �
     if(!ready)await delay(150)
   }
   assert.ok(ready,log.replaceAll(password,'***'))
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   async function login(role) {
     const id=randomUUID(),token=randomUUID()
@@ -87,6 +88,8 @@ test('Редактор выбирает поисковый результат, �
   const dialog=page.getByRole('dialog')
   await dialog.getByLabel('Заголовок',{exact:true}).fill('Внутренний черновик')
   await dialog.getByLabel('Текст поста',{exact:true}).fill('Служебное примечание')
+  await dialog.getByText('Допуск к обработке и публикации',{exact:true}).click()
+  await dialog.getByLabel('Допустимая обработка').selectOption('public')
   const sources=dialog.locator('summary').filter({hasText:/^Источники и расхождения/}).locator('..')
   await expect(sources).toHaveCount(1)
   await sources.locator(':scope > summary').click()
@@ -98,7 +101,8 @@ test('Редактор выбирает поисковый результат, �
   await consent.check();await submit.click()
   await expect(search.getByRole('link',{name:source.title})).toBeVisible()
   await expect(consent).not.toBeChecked()
-  assert.deepEqual(searches,[{query:phrase,allowExternal:true}])
+  const materialId=(await pool.query("SELECT id FROM materials WHERE title='Внутренний черновик'")).rows[0].id
+  assert.deepEqual(searches,[{query:phrase,materialId,allowExternal:true}])
   await search.getByRole('button',{name:'Перенести в поля источника'}).click()
   const sourceUrl=sources.getByLabel('Ссылка на источник'),sourceDate=sources.getByLabel('Дата источника'),excerpt=sources.getByLabel('Выдержка из источника')
   await expect(sourceUrl).toHaveValue(source.url);await expect(sourceDate).toHaveValue('');await expect(excerpt).toHaveValue(source.excerpt)
@@ -116,15 +120,18 @@ test('Редактор выбирает поисковый результат, �
   await consent.check();await submit.click()
   const history=search.locator('details').filter({has:page.locator('summary').filter({hasText:'Мои отложенные поиски'})})
   await expect(history.getByText(/Поиск источников · Ожидает/)).toBeVisible()
-  assert.deepEqual(searches[1],{query:phrase,site:'example.org',allowExternal:true})
+  assert.deepEqual(searches[1],{query:phrase,site:'example.org',allowExternal:true,materialId})
   await history.locator('summary').click();finished=true;await history.locator('summary').click()
   await history.getByRole('button',{name:'Открыть ответ'}).click()
   await history.getByRole('button',{name:'Прочитать первоисточник'}).click()
   await expect(history.getByText(/Текст изменился с прошлого чтения/)).toBeVisible()
   assert.deepEqual(reads,[{url:source.url,allowExternal:true}])
   const text=history.getByLabel('Текст страницы')
-  await text.focus();await text.press('Home');await text.press('Control+Shift+ArrowRight')
   const expected=contents.text.split(' ')[0]
+  await text.focus()
+  await text.evaluate((field,length)=>field.setSelectionRange(0,length,'forward'),expected.length-1)
+  await text.press('Shift+ArrowRight')
+  assert.equal(await text.evaluate(field=>field.value.slice(field.selectionStart,field.selectionEnd).trim()),expected)
   await history.getByRole('button',{name:'Перенести выделенную выдержку'}).click()
   await expect(excerpt).toHaveValue(expected);await expect(sourceDate).toHaveValue('')
   await sourceDate.fill('2026-03-15')

@@ -81,6 +81,7 @@ export async function deliverText(db,platform,config,request=fetch) {
   if(!job)return
 
   async function canPost(){
+    if(config.authorized && !config.authorized())return false
     const check=await db.execute(sql`SELECT 1 FROM channel_deliveries d JOIN materials p ON p.id=d.material_id
       JOIN channels c ON c.id=d.channel_id AND c.org_id=p.org_id JOIN memberships m ON m.org_id=p.org_id AND m.user_id=d.requested_by
       JOIN users u ON u.id=m.user_id CROSS JOIN delivery_control gate WHERE d.id=${job.id} AND d.state='sending' AND d.started_at>=now()-interval '2 minutes'

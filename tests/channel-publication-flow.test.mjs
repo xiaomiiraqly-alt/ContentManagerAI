@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {randomUUID,createHash} from 'node:crypto'
-import {chromium} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 import {temporaryEditorialApi} from './temporary-editorial-api.mjs'
 import {channelConnections} from '../server/channel-connections.mjs'
 import {calendarEditions,channelEnvironment} from '../src/channel-address.js'
@@ -14,7 +14,7 @@ test('две версии одной сети и пробы мастера на 
   const {request,actor,pool,org,prefix,root,url,cookie}=await temporaryEditorialApi(t)
   const address=randomUUID(),key='telegram~'+address,channel=await request(prefix+'/channels','POST',{platform:'telegram',address,displayName:'Выезды'})
   assert.equal(channel.platform,key);assert.equal(channel.network,'telegram')
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   const context=await browser.newContext()
   await context.addCookies([{name:'session',value:cookie,url,httpOnly:true,sameSite:'Lax'}])

@@ -18,7 +18,7 @@ export async function verifyReportDownloads(page){
   await page.locator('.heat-panel select').selectOption('vk')
   const panel=page.getByRole('region',{name:'Показатели размещений',exact:true})
   await panel.getByLabel('Возраст публикации при наблюдении').selectOption('day')
-  await panel.locator('tbody tr td').nth(1).filter({hasText:/^0$/}).waitFor()
+  await panel.getByLabel('Таблица показателей размещений',{exact:true}).locator('tbody tr td').nth(1).filter({hasText:/^0$/}).waitFor()
   await panel.getByText('Редакционная сводка по площадкам и рубрикам').click()
   const summary=panel.locator('details tbody tr').filter({hasText:'Площадка'})
   await summary.waitFor()

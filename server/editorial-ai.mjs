@@ -81,7 +81,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
 
     const reserve=config.EDITOR_AI_MODEL ? Buffer.byteLength(JSON.stringify(payload),'utf8')+4096 : 0
     const reservation=await db.transaction(async tx=>{
-      await tagAiOperation(tx,input,sharePublic)
+      await tagAiOperation(tx,payload,sharePublic)
       const settings=await tx.execute(sql`SELECT ai_token_limit FROM organizations WHERE id=${input.organization} FOR UPDATE`)
       if(processJob){
         const batch=(await tx.execute(sql`SELECT b.id,b.cancelled,b.token_limit FROM editorial_process_runs r
@@ -126,7 +126,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
     await db.execute(sql`UPDATE ai_operations SET response_status=${attempt.status},tokens=${attempt.tokens ?? null},reserved_tokens=CASE WHEN ${attempt.status}::integer=503 OR ${Boolean(attempt.retryable)} THEN 0 ELSE reserved_tokens END,finished_at=now() WHERE id=${id}`)
     if(attempt.status===200 && attempt.data) {
       await db.transaction(async tx=>{
-        await tagAiOperation(tx,input,sharePublic)
+        await tagAiOperation(tx,payload,sharePublic)
         await tx.execute(sql`INSERT INTO ai_result_cache(org_id,actor_id,cache_key,result)
         VALUES(${input.organization},${actor.id},${cacheKey},${JSON.stringify(attempt.data)}::jsonb) ON CONFLICT DO NOTHING`)
       })
@@ -166,13 +166,13 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
 }
 
 export function processModelExecutor(db,options={}){
-  return async ({org,actor,model,prompt,promptVersion,processTemplate,runId,stepId})=>{
+  return async ({org,actor,model,prompt,promptVersion,processTemplate,materialId,runId,stepId})=>{
     const permission=await db.execute(sql`SELECT 1 FROM memberships m JOIN users u ON m.user_id=u.id
       WHERE m.user_id=${actor} AND m.org_id=${org} AND m.role IN ('editor','approver','admin') AND NOT u.disabled`)
     if(!permission.rowCount)return {status:403,error:'У автора запуска больше нет прав на исполнение'}
     try{
       const answer=await runEditorialAi(db,{id:actor},{organization:org,action:'process-step',title:'Производственный сценарий',
-        category:'',body:prompt,promptVersion,processTemplate,channels:[]},{...options,modelOverride:model,processJob:runId&&stepId?{runId,stepId}:undefined})
+        category:'',body:prompt,promptVersion,processTemplate,...(materialId?{materialId}:{}),channels:[]},{...options,modelOverride:model,processJob:runId&&stepId?{runId,stepId}:undefined})
       return {status:answer.retryable && answer.status!==429?503:answer.status,retryAt:answer.retryAt,text:answer.data?.text,error:answer.error,model:answer.model}
     }catch(error){
       if(error.statusCode)return {status:error.statusCode,error:error.message}

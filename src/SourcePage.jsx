@@ -9,6 +9,10 @@ export function SourcePage({organization, url, snapshotId, excerpt, date, onSele
   const body = useRef(null)
   const [latest, setLatest] = useState(null)
   const base = '/organizations/' + encodeURIComponent(organization) + '/source-pages'
+  function rememberSelection(){
+    const field=body.current
+    if(field&&document.activeElement===field)setSelection(field.value.slice(field.selectionStart,field.selectionEnd).trim())
+  }
   async function checkCurrentPage() {
     setLoading(true); setError(''); setLatest(null)
     try { setLatest(await api(base, 'POST', {url:page.url, allowExternal:true})) }
@@ -34,7 +38,7 @@ export function SourcePage({organization, url, snapshotId, excerpt, date, onSele
         {' '}{!page.previousHash ? 'Первое чтение.' : page.changed ? 'Текст изменился с прошлого чтения.' : 'Текст совпадает с предыдущим чтением.'}</p>
       <a href={'/api'+base+'/'+encodeURIComponent(page.id)+'/original'} download>Скачать исходный файл</a>
       <label>Текст страницы<textarea readOnly rows={8} ref={body} value={page.text}
-        onSelect={() => setSelection(body.current.value.slice(body.current.selectionStart, body.current.selectionEnd).trim())}/></label>
+        onSelect={rememberSelection} onPointerUp={rememberSelection} onKeyUp={rememberSelection}/></label>
       {snapshotId && <div>
         <small>При проверке сервер повторно прочитает страницу по сохранённой ссылке.</small>
         <button type="button" className="secondary" disabled={loading} onClick={checkCurrentPage}>Проверить актуальность цитаты</button>

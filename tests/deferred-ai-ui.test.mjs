@@ -10,7 +10,8 @@ import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
-import {chromium, expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort() {
   const socket=createServer()
@@ -43,7 +44,7 @@ test('Администратор задаёт модель, редактор о�
     if(!ready)await delay(150)
   }
   assert.ok(ready,log.replaceAll(password,'***'))
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   async function login(role) {
     const id=randomUUID(),token=randomUUID()

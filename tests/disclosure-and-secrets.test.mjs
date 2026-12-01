@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import {randomBytes,randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
+import {sql} from 'drizzle-orm'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {temporaryEditorialApi} from './temporary-editorial-api.mjs'
-import {externalAssetAllowed,externalMaterialAllowed,detectSensitivity} from '../server/data-policy.mjs'
+import {externalAssetAllowed,externalMaterialAllowed,detectSensitivity,tagAiOperation} from '../server/data-policy.mjs'
 import {readManagedSecret} from '../server/managed-secrets.mjs'
 
 test('согласование чувствительных материалов и наследование ограничений исходника',async t=>{
@@ -27,6 +28,13 @@ test('согласование чувствительных материалов
   await pool.query("INSERT INTO assets(id,org_id,name,bytes,state,data_class) VALUES($1,$2,'test.jpg',20,'clean','restricted'),($3,$2,'copy.jpg',20,'clean','public')",[original,org,copy])
   await pool.query('UPDATE assets SET source_asset_id=$1 WHERE id=$2',[original,copy])
   assert.equal(await externalAssetAllowed(db,org,copy),false)
+  const job=randomUUID()
+  await pool.query("UPDATE materials SET title='Выезд',content=jsonb_set(content,'{intakeAssetIds}',$2::jsonb) WHERE id=$1",[id,JSON.stringify([copy])])
+  await db.transaction(async tx=>{
+    await tagAiOperation(tx,{materialId:id,organization:org},true)
+    await tx.execute(sql`INSERT INTO ai_operations(id,org_id,actor_id,action) VALUES(${job},${org},${actor},'review')`)
+  })
+  assert.deepEqual((await pool.query('SELECT material_id,data_class FROM ai_operations WHERE id=$1',[job])).rows[0],{material_id:id,data_class:'restricted'})
   const assetPolicy=await request('/assets/'+original+'/policy')
   await request('/assets/'+original+'/policy','PUT',{dataClass:'public',flags:[],revision:assetPolicy.revision})
   assert.equal(await externalAssetAllowed(db,org,copy),true)

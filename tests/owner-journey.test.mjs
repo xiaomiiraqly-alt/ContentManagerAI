@@ -9,7 +9,7 @@ import {createServer} from 'node:net'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {chromium} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 import {Client} from 'pg'
 import {unzipSync,strFromU8} from 'fflate'
 
@@ -39,7 +39,7 @@ test('сквозной путь владельца: мобильное влож�
       if(await fetch(url+'/api/health').then(r=>r.ok).catch(()=>false))break
       await delay(250)
     }
-    browser=await chromium.launch()
+    browser=await launchTestBrowser()
     const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true})
     page.setDefaultTimeout(15000)
     const title='Полевой учёт птиц',excerpt='На маршруте замечены две цапли.'

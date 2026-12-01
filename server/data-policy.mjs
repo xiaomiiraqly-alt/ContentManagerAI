@@ -40,15 +40,18 @@ export async function ensurePublicationAllowed(db,row,fail){
   const state=await assessDisclosure(db,row)
   if(!state.allowed)fail(409,state.restricted?'Публикация ограничена классом материала или исходного файла.':'Перед выпуском зафиксируйте решение по чувствительным сведениям в редакторе.')
 }
-export async function externalMaterialAllowed(db,org,id){
-  if(!id)return false
+async function materialProcessingClass(db,org,id){
   const row=(await db.execute(sql`SELECT id,org_id,title,body,content FROM materials WHERE id=${id} AND org_id=${org}`)).rows[0]
-  if(row?.content.dataClass!=='public')return false
-  const sourceIds=[...new Set([...(row.content.intakeAssetIds??[]),row.content.intakeAssetId,...idsOf(row.content)].filter(Boolean))]
-  if((await lineage(db,org,sourceIds)).some(a=>a.data_class!=='public'||a.sensitivity_flags?.length))return false
-  const state=await assessDisclosure(db,row)
-  if(state.restricted||state.flags.length)return false
-  return true
+  if(!row)return 'restricted'
+  const fields=publicationFields(row)
+  if(fields.dataClass==='restricted'||fields.sensitivityFlags.length||detectSensitivity([fields.title,fields.body,...Object.values(fields.versions)].join('\n')).length)return 'restricted'
+  const ids=[...new Set([...(row.content.intakeAssetIds??[]),row.content.intakeAssetId,...idsOf(row.content)].filter(Boolean))]
+  const sources=await lineage(db,org,ids)
+  if(sources.some(a=>!a.data_class||a.data_class==='restricted'||a.sensitivity_flags?.length))return 'restricted'
+  return fields.dataClass==='public'&&sources.every(a=>a.data_class==='public')?'public':'internal'
+}
+export async function externalMaterialAllowed(db,org,id){
+  return Boolean(id)&&await materialProcessingClass(db,org,id)==='public'
 }
 async function scopedMaterial(db,userId,id,lock=false){
   return (await db.execute(sql`SELECT p.id,p.org_id,p.title,p.body,p.content,p.revision,m.role FROM materials p
@@ -71,6 +74,10 @@ export async function checkPublicationAsset(db,row,actorId,materialId,fail){
 export async function tagAiOperation(tx,input,allowed){
   let level=allowed?'public':'internal'
   if(detectSensitivity([input.body,input.title,input.query].filter(Boolean).join('\n')).length)level='restricted'
+  if(input.materialId){
+    const materialClass=await materialProcessingClass(tx,input.organization,input.materialId)
+    if(classifications[materialClass]>classifications[level])level=materialClass
+  }
   const refs=(input.evidence??[]).map(s=>s.knowledgeRef).filter(Boolean)
   if(refs.length){
     const restricted=(await tx.execute(sql`SELECT 1 FROM knowledge_version_processing_policy k JOIN knowledge_documents d ON d.id=k.document_id

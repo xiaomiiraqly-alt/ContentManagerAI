@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 import {build} from 'vite'
-import {chromium,expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 test('браузер формирует копии из пикселей оригинала и отклоняет недоступный или слишком большой файл до декодирования',async t=>{
   const component=resolve('src/NativePhotoCopy.jsx').replaceAll('\\','/')
@@ -17,7 +18,7 @@ test('браузер формирует копии из пикселей ори�
     ].join('\n')}
   }],define:{'process.env.NODE_ENV':JSON.stringify('production')},build:{write:false,lib:{entry,name:'PhotoTest',formats:['iife']}}})
   const js=(Array.isArray(result)?result[0]:result).output.find(item=>item.type==='chunk').code
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   const page=await browser.newPage()
   page.setDefaultTimeout(5000)

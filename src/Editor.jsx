@@ -313,7 +313,7 @@ function MaterialFacts({facts,sources,onChange,materials}) {
   </details>
 }
 
-function MaterialSources({materialId,organization,items,note,onItems,onNote,topic,resolution,onResolution}) {
+function MaterialSources({publicSearchSubject,organization,items,note,onItems,onNote,topic,resolution,onResolution}) {
   const empty={url:'',date:'',excerpt:''}
   const [entry,setEntry]=useState(empty)
   const [error,setError]=useState('')
@@ -349,7 +349,7 @@ function MaterialSources({materialId,organization,items,note,onItems,onNote,topi
     </div>)}
     {items.length<30 && <div className="grid gap-2">
       <KnowledgeSourcePicker organization={organization} topic={topic} items={items} onAttach={source=>onItems([...items,source])}/>
-      <SourceSearch materialId={materialId} organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
+      <SourceSearch publicSearchSubject={publicSearchSubject} organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
         onSelect={row=>{
           setEntry({...(row.snapshotId?{snapshotId:row.snapshotId}:{}),url:row.url,date:/^\d{4}-\d{2}-\d{2}$/.test(row.date)?row.date:'',excerpt:(row.excerpt || '').slice(0,4000)})
           setError('')
@@ -632,6 +632,13 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const materialContext=sendInternalContext?internalContext:undefined
   const externalBlocked=Boolean(draft.dataClass!=='public' || !storage.current.revision || materialContext || evidence.length || draft.sourceConflict?.trim())
   useEffect(()=>{setExternalOrg(null)},[draft.organization,externalBlocked])
+  async function publicSearchSubject(){
+    const current=latestDraft.current
+    if(current.dataClass!=='public'||current.sensitivityFlags?.length)throw new Error('В разделе допуска выберите внешнюю обработку публичного материала.')
+    if(!current.title.trim())throw new Error('Укажите заголовок, чтобы сохранить класс материала.')
+    await persist(current,true)
+    return storage.current.id
+  }
   async function assist(action) {
     if (request.current || !draft.title.trim() || !draft.platforms.length) return
     if (action === 'adapt' && !draft.body.trim()) return tell('Добавь общий текст для адаптации.', true)
@@ -646,6 +653,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     if(externalOrg===draft.organization && !externalBlocked) {
       setExternalOrg(null)
       if(!confirmPublicAi(action,'заголовок, рубрика, текст или выделенный фрагмент и выбранные площадки')) return
+      try{await publicSearchSubject()}catch(error){return tell(error.message,true)}
       allowExternal=true
     }
     const controller = new AbortController()
@@ -930,13 +938,13 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 'Ожидается подтверждение исходной публикации. Интервал после неё — '+post.transferSchedule.intervalMinutes+' мин.'}</p>
             </section>}
             {post.archiveOrigin && <p className="wide">Архивная публикация от {post.archiveOrigin.date} · <a href={post.archiveOrigin.url} target="_blank" rel="noreferrer">Открыть оригинал</a></p>}
-            <MaterialSources materialId={storage.current.revision?storage.current.id:undefined} topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
+            <MaterialSources publicSearchSubject={publicSearchSubject} topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)} resolution={draft.sourceResolution} onResolution={v=>update('sourceResolution',v)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
             <VisualProject brand={catalog?.settings.find(s=>s.kind==='profile')?.value} key={draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
             <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>
-            <ImageReferences materialId={storage.current.revision?storage.current.id:undefined} key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
+            <ImageReferences publicSearchSubject={publicSearchSubject} key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
               onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
             <div className="wide editor-media">
               <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>

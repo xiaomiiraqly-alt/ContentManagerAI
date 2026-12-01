@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 import {build,normalizePath} from 'vite'
-import {chromium,expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 // Isolate the actual React component and upload helper. Server replies simulate quarantine,
 // indexing and search. All browser requests are intercepted; no provider or scanner is used.
@@ -20,7 +21,7 @@ test('База знаний загружает проверенный файл, 
     `},
   }],build:{write:false,lib:{entry,name:'KnowledgeFixture',formats:['iife']}}})
   const script=bundle[0].output.find(item=>item.type==='chunk').code
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     const page=await browser.newPage()
     page.setDefaultTimeout(7500)

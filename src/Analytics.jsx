@@ -62,9 +62,9 @@ function RubricChart({ entries }) {
   </section>
 }
 
-function Heatmap({ range, organization, channel, setChannel }) {
+function Heatmap({ range, organization, channel, setChannel, scope }) {
   const [result,setResult]=useState(null)
-  const query=new URLSearchParams({...range,organization,platform:channel,view:'report'}).toString()
+  const query=new URLSearchParams({...range,organization,platform:scope.platform??channel,channel:scope.channel??'',rubric:scope.rubric??'',format:scope.format??'',view:'report'}).toString()
   useEffect(()=>{
     let active=true
     api('/analytics/placements?'+query).then(report=>{
@@ -138,7 +138,12 @@ export default function Analytics({ posts, organization }) {
   const range = preset === 'custom' ? customRange : reportRange(today,preset)
   const [includeExamples, setIncludeExamples] = useState(false)
   const hasExamples = posts.some(({ id }) => id.startsWith('example-'))
-  const source = includeExamples ? posts : posts.filter(({ id }) => !id.startsWith('example-'))
+  const [scope,setScope]=useState({})
+  const effectivePlatform=scope.platform??channel
+  const source=(includeExamples?posts:posts.filter(({id})=>!id.startsWith('example-'))).filter(post=>
+    (!scope.organization || post.organization===scope.organization) && (!scope.rubric || post.tag===scope.rubric) &&
+    (!scope.format || post.format===scope.format) && (effectivePlatform==='all' || (post.platforms??[post.platform]).includes(effectivePlatform)))
+    .map(post=>effectivePlatform==='all'?post:{...post,platforms:[effectivePlatform]})
   const validRange = range.start && range.end && range.start <= range.end
   const summary = validRange ? summarizePosts(source, range, today,moscowMinute(now)) : null
   const streaks = publicationStreaks(source, today, moscowMinute(now))
@@ -168,8 +173,8 @@ export default function Analytics({ posts, organization }) {
       </dl>
       <p className="metric-note">Пост попадает в пропущенные после назначенной минуты публикации по Москве. Если время не указано, срок истекает в конце дня.</p>
       <div className="analysis-charts"><PlatformChart entries={summary.channels} /><RubricChart entries={summary.rubrics} /></div>
-      <Heatmap range={range} organization={organization} channel={channel} setChannel={setChannel} />
-      <div data-workspace-target="reports"><StatisticsReport range={range} organization={organization} channel={channel}/></div>
+      <Heatmap range={range} organization={organization} channel={channel} setChannel={setChannel} scope={scope} />
+      <div data-workspace-target="reports"><StatisticsReport range={range} organization={organization} channel={channel} onScope={setScope}/></div>
     </>}
     <section className="analysis-panel streak-panel" aria-labelledby="streak-heading">
       <h2 id="streak-heading">Серия контента</h2>

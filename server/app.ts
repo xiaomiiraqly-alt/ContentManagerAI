@@ -338,7 +338,7 @@ function fail(statusCode:number,message:string):never {throw Object.assign(new E
 app.setErrorHandler((error,req,res)=>{const status=error instanceof z.ZodError?422:Number(error.statusCode)||500
   res.code(status).send({error:status>=500 && status!==507?'Ошибка сервера':error instanceof z.ZodError?'Проверьте введённые данные':error.message})})
 app.addHook('onRequest',async req=>{
-  if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.headers['x-editor-request']!=='1') fail(403,'Запрос отклонён')
+  if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.routeOptions.config?.telegramObservation!==true && req.headers['x-editor-request']!=='1') fail(403,'Запрос отклонён')
 })
 async function user(req){const token=req.cookies.session
   if(!token)fail(401,'Войдите в систему')
@@ -717,7 +717,7 @@ app.patch('/api/organizations/:id/members/:member',async req=>{
 app.get('/api/analytics/placements',async req=>{
   const actor=await user(req)
   const query=z.object({start:z.iso.date(),end:z.iso.date(),organization:z.string(),
-    view:z.enum(['cells','report']).default('cells'),platform:z.string().default('all')}).parse(req.query)
+    channel:z.string().default(''),rubric:z.string().default(''),format:z.string().default(''),view:z.enum(['cells','report']).default('cells'),platform:z.string().default('all')}).parse(req.query)
   if(query.end<query.start) fail(422,'Проверьте период')
   const rows=(await db.execute(sql`WITH visible AS (
     SELECT p.material_id,p.revision,c.platform,
@@ -734,10 +734,13 @@ app.get('/api/analytics/placements',async req=>{
     FROM visible GROUP BY GROUPING SETS ((platform,day,hour),())`)).rows
   const cells=rows.filter(row=>row.platform!==null).map(({platform,day,hour,count})=>({platform,day,hour,count}))
   if(query.view==='cells')return cells
+    JOIN material_approvals a ON a.material_id=p.material_id AND a.revision=p.revision
   const totals=rows.find(row=>row.platform===null)
   return {cells,materials:totals.materials,revisions:totals.revisions,placements:totals.count}
 })
 app.get('/api/health',async()=>{await db.execute(sql`select 1`);return {ready:true}})
+    AND (${query.channel}='' OR c.id=${query.channel}) AND (${query.rubric}='' OR btrim(a.snapshot->>'tag')=${query.rubric})
+    AND (${query.format}='' OR btrim(a.snapshot->>'format')=${query.format})
 app.get('/api/setup',async()=>({required:!(await db.execute(sql`SELECT 1 FROM users LIMIT 1`)).rowCount}))
 app.post('/api/setup',{config:{rateLimit:{max:5}}},async req=>{
   const input=credentials.extend({key:z.string()}).parse(req.body)

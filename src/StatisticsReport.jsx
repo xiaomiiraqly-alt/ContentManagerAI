@@ -1,3 +1,5 @@
+import {MetricDictionary} from './MetricDictionary'
+import {ReportTemplate} from './ReportTemplate'
 import {AudienceObservations} from './AudienceObservations'
 import {AudienceHeatmap} from './AudienceHeatmap'
 import {useEffect,useState} from 'react'
@@ -88,6 +90,7 @@ function EditorialSummary({filters}){
           <td>{row.rate}</td><td>{row.measured} из {row.total}</td></tr>)}</tbody>
       </table></div>
     </section>}
+    {expanded && result?.query===query && result.rubricEngagement?.length>0 && <section><h3>Вовлечённость по рубрикам</h3><dl>{result.rubricEngagement.map(r=><div key={r.platform+'/'+r.format}><dt>{r.platform} · {r.format}</dt><dd>{r.rate} на 100 просмотров · учтено {r.measured} из {r.total}</dd></div>)}</dl></section>}
     {expanded && result?.query===query && result.leaders && <section aria-label="Сравнение по реакциям">
       <h3>Публикации с наибольшим числом реакций</h3>
       <dl>{result.leaders.map(([label,value],index)=><div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
@@ -95,11 +98,11 @@ function EditorialSummary({filters}){
   </details>
 }
 
-export function StatisticsReport({range,organization,channel}){
-  return <FilteredReport key={JSON.stringify([organization,channel])} range={range} organization={organization} channel={channel}/>
+export function StatisticsReport({range,organization,channel,onScope}){
+  return <FilteredReport key={JSON.stringify([organization,channel])} range={range} organization={organization} channel={channel} onScope={onScope}/>
 }
 
-function FilteredReport({range,organization,channel}){
+function FilteredReport({range,organization,channel,onScope}){
   const [age,setAge]=useState('latest')
   const [selected,setSelected]=useState({channel:'',rubric:'',format:''})
   const [options,setOptions]=useState(null)
@@ -116,6 +119,8 @@ function FilteredReport({range,organization,channel}){
     ['format','Формат материала в отчёте','Все форматы',(options?.formats ?? []).map(value=>[value,value])]
   ]
   const selectedPlatform=options?.channels?.find(item=>item.id===selected.channel)?.platform ?? channel
+  const selectedOrg=options?.channels?.find(item=>item.id===selected.channel)?.org_id
+  useEffect(()=>{onScope?.({...selected,platform:selectedPlatform,organization:selectedOrg})},[onScope,selected,selectedPlatform,selectedOrg])
   const filters={...range,organization,platform:selectedPlatform,age,...selected}
   return <><section className="analysis-panel mt-3" aria-labelledby="snapshot-heading">
     <div className="analysis-panel-heading"><div><h2 id="snapshot-heading">Показатели размещений</h2>
@@ -131,6 +136,8 @@ function FilteredReport({range,organization,channel}){
     <div className="flex flex-wrap gap-2 my-3" aria-label="Скачать отчёт по размещениям">{['csv','xlsx','docx','pdf'].map(format=>
       <a key={format} className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:format})}>Скачать {format.toUpperCase()}</a>
     )}<a className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:'summary-csv'})}>Сводка в CSV</a></div>
+    <MetricDictionary/>
+    {organization!=='all' && <ReportTemplate organization={organization} filters={filters}/>}
     <EditorialSummary filters={filters}/>
     <ReportRows key={JSON.stringify(filters)} filters={filters}/>
   </section>

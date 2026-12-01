@@ -163,10 +163,10 @@ function workbook(summary,rows,groups){
   },[[main,'spreadsheetml.sheet.main'],[first,'spreadsheetml.worksheet'],[second,'spreadsheetml.worksheet'],['xl/worksheets/sheet3.xml','spreadsheetml.worksheet']])
 }
 
-function document(summary,rows,groups){
+function document(summary,rows,groups,title){
   const paragraph=(text,bold=false)=>'<w:p><w:r>'+(bold?'<w:rPr><w:b/></w:rPr>':'')+'<w:t xml:space="preserve">'+escape(text)+'</w:t></w:r></w:p>'
   const main='word/document.xml'
-  const body=paragraph('Отчёт по размещениям',true)+summary.map(([key,value])=>paragraph(key+' — '+value)).join('')+
+  const body=paragraph(title,true)+summary.map(([key,value])=>paragraph(key+' — '+value)).join('')+
     paragraph('Редакционная сводка',true)+groups.map(([dimension,label,materials,count,measured])=>
       paragraph(dimension+' · '+label+' — материалов: '+materials+', размещений: '+count+', с показателями: '+measured)).join('')+
     paragraph('Реестр публикаций',true)+rows.map(row=>paragraph(row[1],true)+paragraph(row[2]+' · '+row[3]+' · версия '+row[4]+' · '+row[6]+' МСК')+
@@ -182,12 +182,14 @@ export async function exportPlacements(reply,q,placements,planSummary=[]){
     ['Площадка',platforms[q.platform]??'Все площадки'],['Возраст наблюдения',{latest:'Любой',day:'24–48 часов',week:'6–7 суток'}[q.age]],
     ['Материалы',new Set(placements.map(r=>r.id)).size],['Согласованные версии',new Set(placements.map(r=>r.id+'/'+r.revision)).size],
     ['Размещения',rows.length],['Размещения со снимком',placements.filter(r=>r.observed_at).length]]
+  const title=q.layout?.title??'Отчёт по размещениям'
+  if(q.layout)summary.unshift(['Название отчёта',title],['Версия шаблона',q.layout.version])
   if(q.channel)summary.push(['Канал',q.channel])
   if(q.rubric)summary.push(['Отбор по рубрике',q.rubric])
   if(q.format)summary.push(['Отбор по формату',q.format])
   const groups=q.view==='csv'?[]:editorialGroups(placements)
-  if(q.view!=='csv')summary.push(...planSummary,...reactionLeaders(placements,q.age))
-  if(q.view!=='csv'){
+  if(q.view!=='csv')summary.push(...planSummary,...(!q.layout || q.layout.sections.includes('leaders')?reactionLeaders(placements,q.age):[]))
+  if(q.view!=='csv' && (!q.layout || q.layout.sections.includes('events'))){
     const events=coveredEvents(placements)
     summary.push(['Освещённые мероприятия',events.length])
     for(const event of events){
@@ -202,8 +204,8 @@ export async function exportPlacements(reply,q,placements,planSummary=[]){
   if(summaryOnly)body=summaryCsv(summary,groups)
   else if(format==='pdf'){
     const {placementPdf}=await import('./placement-pdf.mjs')
-    body=placementPdf(summary,rows,[groupHeaders,...groups])
-  }else body=format==='xlsx'?workbook(summary,rows,groups):format==='docx'?document(summary,rows,groups):
+    body=placementPdf(summary,rows,[groupHeaders,...groups],title)
+  }else body=format==='xlsx'?workbook(summary,rows,groups):format==='docx'?document(summary,rows,groups,title):
     encodeCsv([[...headers,'Событие','Дата события'],...rows.map((row,i)=>[...row,placements[i].event_title||(placements[i].event_date?placements[i].title:''),placements[i].event_date])])
   return reply.type(types[format]).header('Cache-Control','private, no-store')
     .header('Content-Disposition','attachment; filename="'+prefix+q.start+'_'+q.end+'.'+format+'"').send(body)

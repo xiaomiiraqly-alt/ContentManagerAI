@@ -10,9 +10,9 @@ const ink='#26382e',green='#39674e'
 const head=text=>({text,bold:true,color:green,fontSize:10})
 const counterLabels=Object.values(placementCounters)
 
-export function placementPdf(summary,rows,groups){
+export function placementPdf(summary,rows,groups,title='Отчёт по размещениям'){
   const content=[
-    {text:'Отчёт по размещениям',fontSize:21,bold:true,margin:[0,0,0,12]},
+    {text:title,fontSize:21,bold:true,margin:[0,0,0,12]},
     {table:{widths:[150,'*'],body:summary.map(([key,value])=>[head(key),String(value)])},layout:'lightHorizontalLines'},
     {text:'Редакционная сводка',fontSize:16,bold:true,margin:[0,18,0,6]},
     {table:{headerRows:1,widths:['auto','*','auto','auto','auto'],body:groups.map((row,i)=>row.map(value=>i?String(value):head(value)))},layout:'lightHorizontalLines'},
@@ -29,7 +29,7 @@ export function placementPdf(summary,rows,groups){
   }
   if(!rows.length)content.push('За выбранный период подтверждённых размещений нет.')
   const document=printer.createPdfKitDocument({
-    info:{title:'Отчёт по размещениям',author:'Пресс-служба'},pageSize:'A4',pageMargins:[40,40,40,45],
+    info:{title,author:'Пресс-служба'},pageSize:'A4',pageMargins:[40,40,40,45],
     defaultStyle:{font:'Roboto',fontSize:10,color:ink,lineHeight:1.15},
     footer:(page,pages)=>({text:page+' / '+pages,alignment:'right',fontSize:9,color:green,margin:[0,10,40,0]}),
     content

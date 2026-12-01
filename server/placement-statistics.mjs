@@ -1,4 +1,7 @@
 import {editorialGroups,exportPlacements,reactionLeaders,coveredEvents,editorialFindings} from './placement-export.mjs'
+import {registerTelegramObservation} from './channel-observations.mjs'
+import {editorialPerformance,topicReport} from './editorial-performance.mjs'
+import {registerReportTemplates,readTemplate,templateNames} from './report-templates.mjs'
 import {engagementSummary} from './report-engagement.mjs'
 import {parseStatisticsCsv} from './statistics-csv.mjs'
 import {sql} from 'drizzle-orm'
@@ -19,6 +22,8 @@ function reportContentFilter(q,content){
 }
 
 export function registerPlacementStatistics(app,db,user,fail){
+  registerTelegramObservation(app,db,fail)
+  registerReportTemplates(app,db,user,fail)
   const base='/api/posts/:id/statistics'
   function visible(id,actor){
     return sql`FROM confirmed_channel_placements p JOIN channels c ON c.id=p.channel_id
@@ -48,12 +53,14 @@ export function registerPlacementStatistics(app,db,user,fail){
     const actor=await user(req)
     const q=z.object({start:z.iso.date(),end:z.iso.date(),organization:z.string(),platform:z.string().default('all'),
       channel:z.string().max(240).default(''),rubric:z.string().trim().max(160).default(''),format:z.string().trim().max(160).default(''),
+      template:z.enum(Object.keys(templateNames)).optional(),templateVersion:z.coerce.number().int().nonnegative().optional(),
       view:z.enum(['filters','rows','response','groups','summary-csv','csv','xlsx','docx','pdf']).default('rows'),age:z.enum(['latest','day','week']).default('latest'),page:z.coerce.number().int().min(0).max(10000000).default(0)}).parse(req.query)
     if(q.start>q.end)fail(422,'Проверьте границы периода')
+    if(q.template && q.organization==='all')fail(422,'Выберите учреждение для выгрузки по шаблону.')
     const channelFilter=sql`AND (${q.channel}='' OR c.id=${q.channel})`
     if(q.view==='filters'){
       return db.transaction(async tx=>{
-        const channels=(await tx.execute(sql`SELECT c.id,c.platform,o.name AS organization FROM channels c
+        const channels=(await tx.execute(sql`SELECT c.id,c.platform,c.org_id,o.name AS organization FROM channels c
           JOIN organizations o ON o.id=c.org_id JOIN memberships member ON member.org_id=c.org_id
           WHERE member.user_id=${actor.id} AND (${q.organization}='all' OR c.org_id=${q.organization})
             AND (${q.platform}='all' OR c.platform=${q.platform}) ORDER BY o.name,c.platform,c.id`)).rows
@@ -124,6 +131,8 @@ export function registerPlacementStatistics(app,db,user,fail){
             AND coalesce(a.snapshot->'platforms',jsonb_build_array(a.snapshot->>'platform')) ? c.platform))
         ) AS prepared,now()>=${end} AS period_ended FROM targets t`)).rows[0]
         const audience=(await tx.execute(sql`SELECT c.id,c.org_id,o.name AS organization_name,c.platform,member.role IN ('editor','approver','admin') AS editable,
+          (SELECT jsonb_agg(jsonb_build_object('day',observed_on,'value',subscribers,'source',source) ORDER BY observed_on) FROM channel_audience s
+            WHERE s.channel_id=c.id AND s.observed_on BETWEEN ${q.start}::date AND ${q.end}::date) AS series,
           first_sample.day AS first_day,first_sample.subscribers AS first_count,first_sample.source AS first_source,
           last_sample.day AS last_day,last_sample.subscribers AS last_count,last_sample.source AS last_source
           FROM channels c JOIN organizations o ON o.id=c.org_id JOIN memberships member ON member.org_id=c.org_id AND member.user_id=${actor.id}
@@ -133,21 +142,26 @@ export function registerPlacementStatistics(app,db,user,fail){
         const organizationName=q.organization==='all'?null:audience[0]?.organization_name ??
           (await tx.execute(sql`SELECT o.name FROM organizations o JOIN memberships m ON m.org_id=o.id
             WHERE o.id=${q.organization} AND m.user_id=${actor.id}`)).rows[0]?.name
-        return {records,plan,audience,organizationName}
+        const template=q.template && organizationName?await readTemplate(tx,q.organization,q.template,q.templateVersion):null
+        if(q.template && !template)fail(404,'Версия шаблона недоступна.')
+        return {records,plan,audience,organizationName,template,performance:await editorialPerformance(tx,q,actor)}
       },{isolationLevel:'repeatable read',accessMode:'read only'})
       const {records,plan,audience}=report
-      const planSummary=[
+      const planSummary=[...report.performance,...topicReport(records),
         ['Подготовлено материалов (согласовано за период)',plan.prepared],
         ['По текущему календарю, размещений',plan.planned],
         ['Подтверждено к концу периода по этому плану',plan.fulfilled],
         ['Исполнение контент-плана',plan.planned?new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1}).format(plan.fulfilled/plan.planned):'Нет запланированных размещений']
       ]
+      const rubricEngagement=engagementSummary(records,'rubric')
       const engagement=engagementSummary(records)
       const findings=editorialFindings(records,plan,plan.period_ended)
       if(q.view!=='groups'){
+        const include=key=>!report.template || report.template.sections.includes(key)
         const notes=findings.flatMap(([issue,action])=>[['Выявленная проблема',issue],['Рекомендация на следующий период',action]])
         if(!notes.length)notes.push(['Проблемы и рекомендации','По проверенным показателям замечаний нет.'])
-        for(const row of audience){
+        if(!include('findings'))notes.length=0
+        for(const row of include('audience')?audience:[]){
           const label='Аудитория · '+row.organization_name+' · '+(platforms[row.platform]??row.platform)
           const observations=[]
           if(row.first_day)observations.push(row.first_day+' — '+row.first_count+' ('+row.first_source+')')
@@ -156,9 +170,9 @@ export function registerPlacementStatistics(app,db,user,fail){
           }else observations.push(row.first_day?'Для сравнения нужен второй замер':'Нет наблюдений')
           notes.push([label,observations.join(' · ')])
         }
-        return exportPlacements(reply,{...q,organizationName:report.organizationName},records,[...planSummary,...engagement.map(r=>[r.platform+' · '+r.format+' · взаимодействия на 100 просмотров',r.rate+' ('+r.measured+' из '+r.total+' размещений)']),...notes])
+        return exportPlacements(reply,{...q,organizationName:report.organizationName,layout:report.template},records,[...(include('plan')?planSummary:[]),...(include('engagement')?[...engagement,...rubricEngagement.map(r=>({...r,format:'Рубрика · '+r.format}))]:[]).map(r=>[r.platform+' · '+r.format+' · взаимодействия на 100 просмотров',r.rate+' ('+r.measured+' из '+r.total+' размещений)']),...notes])
       }
-      return {engagement,groups:editorialGroups(records),leaders:reactionLeaders(records,q.age),plan:planSummary,audience,findings,events:coveredEvents(records)}
+      return {engagement,rubricEngagement,groups:editorialGroups(records),leaders:reactionLeaders(records,q.age),plan:planSummary,audience,findings,events:coveredEvents(records)}
     }
     if(q.view==='csv')return exportPlacements(reply,q,(await db.execute(ordered)).rows)
     const rows=(await db.execute(sql`${ordered} LIMIT 31 OFFSET ${q.page*30}`)).rows

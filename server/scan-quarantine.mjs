@@ -9,6 +9,7 @@ import {registerAutonomousWorker} from './autonomous-plans.mjs'
 import {registerProcessWorker} from './process-worker.mjs'
 import {registerMaxStatisticsWorker} from './max-statistics.mjs'
 import {registerVkStatisticsWorker} from './vk-statistics.mjs'
+import {registerAudienceWorker} from './channel-observations.mjs'
 import {registerDeliveryWorkers} from './text-delivery.mjs'
 import {registerSeriesWorker} from './series-worker.mjs'
 import {registerPhotoWorker} from './photo-export-worker.mjs'
@@ -81,6 +82,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await registerPhotoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerRecognitionWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerImageWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
+  await registerAudienceWorker(boss,pool)
   await registerVideoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await boss.schedule(quarantineQueue,'* * * * *')
   await boss.send(quarantineQueue,{}, {singletonKey:'startup',singletonSeconds:60})

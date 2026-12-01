@@ -60,9 +60,9 @@ test('media without captions and sources without a public URL survive archive im
   assert.equal(telegram.text,'');assert.equal(telegram.attachments[0].path,'photos/photo_2.jpg')
   const message={recipient:{chat_id:-7,chat_type:'channel'},body:{mid:'a',attachments:[{type:'video'}]},timestamp:1770000000000,stat:{views:0}}
   const sameSecond=Array.from({length:100},(_,i)=>({...message,body:{...message.body,mid:'m'+i}}))
-  const max=await archivePage('max','-7','local',1770000000,reply({messages:sameSecond}))
+  const max=await archivePage('max','-7','local',1770000000000,async url=>{assert.equal(new URL(url).searchParams.get('from'),'1770000000000');return Response.json({messages:sameSecond})})
   assert.equal(max.items.length,100);assert.equal(max.items[0].url,null);assert.equal(max.items[0].statistics.views,0)
-  assert.equal(max.overlapLimit,true);assert.equal(max.next,1769999999)
+  assert.equal(max.overlapLimit,true);assert.equal(max.next,1769999999999)
 })
 test('telegram album edits retain each message ID and stop on partial failure',async()=>{
   const files=[{kind:'photo',name:'p.jpg',blob:new Blob(['mock']),caption:'один'},{kind:'video',name:'v.mp4',blob:new Blob(['mock']),caption:'два'}]
@@ -81,4 +81,21 @@ test('telegram album edits retain each message ID and stop on partial failure',a
     return Response.json({ok:true,result:{chat:{id:-1001},message_id:1,media_group_id:'album',photo:[{}],caption:'один'}})
   },async()=>true)
   assert.equal(partial.state,'unknown');assert.equal(partial.confirmed,1)
+})
+test('MAX lookup by known IDs cannot import a different target and recognizes legacy rights',async()=>{
+  const {inspectChannel}=await import('../server/channel-access-check.mjs')
+  const rights={};await inspectChannel('max','-7','test',reply({is_admin:true,user_id:1,permissions:['post_edit_delete_message','delete_message','edit_message']}),rights)
+  assert.equal(rights.delivery,true);assert.equal(rights.edit,true);assert.equal(rights.withdraw,true)
+  const result=await archivePage('max','-7','test',0,async url=>{
+    assert.equal(new URL(url).searchParams.get('message_ids'),'one,two');assert.equal(new URL(url).searchParams.has('chat_id'),false)
+    return Response.json({messages:['one','two','three'].map(mid=>({recipient:{chat_id:mid==='two'?-8:-7,chat_type:'channel'},body:{mid},timestamp:1770000000000}))})
+  },['one','two'])
+  assert.deepEqual(result.items.map(item=>item.externalId),['one'])
+})
+test('local archive folder uses relative paths and reuses the same uploaded original',async()=>{
+  const {attachArchiveOriginals}=await import('../src/archive-originals.js')
+  const rows=[{attachments:[{path:'photos/p.jpg'}]},{attachments:[{path:'photos/p.jpg'}]}],files=[{name:'p.jpg',webkitRelativePath:'Export/photos/p.jpg'}]
+  let calls=0
+  const n=await attachArchiveOriginals(rows,files,'parks',async file=>{assert.equal(file.name,'p.jpg');calls++;return {id:'asset'}},()=>{})
+  assert.equal(calls,1);assert.equal(n,1);assert.deepEqual(rows.map(r=>r.assetIds),[['asset'],['asset']])
 })

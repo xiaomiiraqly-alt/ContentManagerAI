@@ -1344,7 +1344,7 @@ app.get('/api/assets/:id/ocr',async req=>{
   return asset.state==='clean' ? {result:await storedOcr(asset)} : {result:null}
 })
 async function storedTranscript(asset) {
-  return (await db.execute(sql`SELECT transcript AS text FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256}`)).rows[0] ?? null
+  return (await db.execute(sql`SELECT transcript AS text FROM asset_transcripts WHERE asset_id=${asset.id} AND source_hash=${asset.sha256} AND btrim(transcript)<>''`)).rows[0] ?? null
 }
 app.get('/api/assets/:id/transcript',async req=>{
   const asset=await visibleAsset(req)
@@ -1367,11 +1367,12 @@ app.post('/api/assets/:id/transcript',async(req,res)=>{
     if(bytes.toString('ascii',0,4)!=='RIFF' || bytes.toString('ascii',8,12)!=='WAVE') fail(422,'Для расшифровки выберите запись WAV')
     let text
     try {
-      const result=await withMediaInput(bytes, inputPath => promisify(execFile)('whisper-cli',['-m',process.env.WHISPER_MODEL_PATH,'-f',inputPath,'-l','ru','-nt','-np'],{timeout:300000,maxBuffer:2*1024*1024,windowsHide:true}))
+      const result=await withMediaInput(bytes, inputPath => promisify(execFile)(process.env.WHISPER_CLI_PATH || 'whisper-cli',['-m',process.env.WHISPER_MODEL_PATH,'-f',inputPath,'-l','ru','-nt','-np'],{timeout:300000,maxBuffer:2*1024*1024,windowsHide:true}))
       text=result.stdout.trim()
     } catch {return res.code(503).send({error:'Whisper.cpp не завершил расшифровку. Проверьте программу, модель и формат WAV.'})}
+    if(!text)fail(422,'Речь не распознана. Проверьте аудиозапись и формат WAV.')
     await db.execute(sql`INSERT INTO asset_transcripts(asset_id,source_hash,transcript) VALUES(${asset.id},${asset.sha256},${text})
-      ON CONFLICT(asset_id) DO UPDATE SET transcript=excluded.transcript,source_hash=excluded.source_hash,created_at=now() WHERE asset_transcripts.source_hash<>excluded.source_hash`)
+      ON CONFLICT(asset_id) DO UPDATE SET transcript=excluded.transcript,source_hash=excluded.source_hash,created_at=now() WHERE asset_transcripts.source_hash<>excluded.source_hash OR btrim(asset_transcripts.transcript)=''`)
     return {text}
   } finally {transcribing=false}
 })

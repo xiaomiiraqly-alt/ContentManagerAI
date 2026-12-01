@@ -1,0 +1,18 @@
+services:
+  api:
+    environment:
+      WHISPER_CLI_PATH: /opt/whisper/bin/whisper-cli
+      WHISPER_MODEL_PATH: /opt/whisper/model.bin
+    volumes:
+      - type: bind
+        source: ${WHISPER_RUNTIME_DIR:?set path to Whisper.cpp runtime}
+        target: /opt/whisper/bin
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${WHISPER_MODEL_FILE:?set path to a multilingual Whisper model}
+        target: /opt/whisper/model.bin
+        read_only: true
+        bind:
+          create_host_path: false

@@ -34,3 +34,19 @@ test('редактор получает заметку о расхождении
   const {messages}=editorialRequestBody({...input,evidence:[],sourceConflict},'local')
   assert.equal(JSON.parse(messages[1].content).sourceConflict,sourceConflict)
 })
+
+test('дословная инструкция по стилю площадки отклоняется вместо публикации',async t=>{
+  const {platformStyles}=await import('../src/editor-data.js')
+  t.mock.method(globalThis,'fetch',async()=>Response.json({choices:[{message:{
+    content:JSON.stringify({body:'Учитываем птиц.',versions:{telegram:platformStyles.telegram}})
+  }}]}))
+  assert.equal((await generateEditorialText({...input,action:'generate'},config)).status,502)
+})
+
+test('тайм-аут локальной модели имеет ограниченный диапазон',async()=>{
+  const {localModelTimeout}=await import('../ai-server.js')
+  assert.equal(localModelTimeout({EDITOR_AI_LOCAL_TIMEOUT_SECONDS:'180'}),180000)
+  for(const value of [undefined,'0','301','1.5','bad']){
+    assert.equal(localModelTimeout({EDITOR_AI_LOCAL_TIMEOUT_SECONDS:value}),60000)
+  }
+})

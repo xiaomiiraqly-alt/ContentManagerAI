@@ -88,3 +88,19 @@ test('private model service requires exact approved origin and exclusively priva
   assert.equal((await send(config,[privateIP,address])).status,503)
   assert.equal(calls,2)
 })
+
+test('llama.cpp получает схему запрошенных площадок, текстовый этап остаётся свободным',async()=>{
+  const provider={kind:'llama.cpp',baseUrl:'http://127.0.0.1:8009/v1',model:'fixture'}
+  const channels=['telegram','max']
+  const result={body:'Текст',versions:{telegram:'Версия 1',max:'Версия 2'},hashtags:['#Тема']}
+  const json=JSON.stringify({choices:[{message:{content:JSON.stringify(result)}}]})
+  let payload
+  const request=mockRequest(200,json,(_url,_options,body)=>{payload=body})
+  assert.equal((await requestFreeEditorial({...input,action:'generate',channels},provider,{request})).status,200)
+  assert.deepEqual(payload.response_format.json_schema.schema.properties.versions.required,channels)
+  assert.equal(payload.response_format.json_schema.schema.additionalProperties,false)
+  await requestFreeEditorial(input,provider,{request})
+  assert.equal(payload.response_format,undefined)
+  await requestFreeEditorial({...input,action:'generate',channels},model,{lookup:async()=>[address],request})
+  assert.equal(payload.response_format,undefined)
+})

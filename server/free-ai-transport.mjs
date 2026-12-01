@@ -3,7 +3,7 @@ import {request as httpsRequest} from 'node:https'
 import {request as httpRequest} from 'node:http'
 import {isIP} from 'node:net'
 import ipaddr from 'ipaddr.js'
-import {editorialRequestBody,parseEditorialCompletion} from '../ai-server.js'
+import {editorialRequestBody,localModelTimeout,parseEditorialCompletion} from '../ai-server.js'
 
 const hosts=new Map([
   ['groq',['api.groq.com']],['zai',['api.z.ai','open.bigmodel.cn']],
@@ -103,14 +103,32 @@ export async function requestGatewayJson(url,{access='public',method='POST',head
   finally{clearTimeout(timer)}
 }
 
+// llama.cpp compiles this schema to a grammar, including the actual platform keys.
+function editorialFormat({action,channels}) {
+  const string={type:'string',minLength:1}
+  const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false})
+  const channelsObject=()=>object(Object.fromEntries(channels.map(channel=>[channel,string])))
+  const hashtags={type:'array',items:string,minItems:1,maxItems:8}
+  let schema
+  if(action==='generate')schema=object({body:string,versions:channelsObject(),hashtags})
+  if(action==='adapt')schema=object({versions:channelsObject()})
+  if(action==='revise')schema=object({body:string})
+  if(action==='hashtags')schema=object({hashtags})
+  return schema && {type:'json_schema',json_schema:{name:'editorial_'+action,strict:true,schema}}
+}
+
 export async function requestFreeEditorial(input,config,deps){
   let target
   try{target=route(config)}catch{return {status:503,error:'Маршрут модели запрещён или настроен не полностью.'}}
   const {url,local}=target,headers={'content-type':'application/json'}
   if(!local && config.apiKey)headers.authorization='Bearer '+config.apiKey
   let body
-  try{body=JSON.stringify(editorialRequestBody(input,config.model))}
+  try{
+    const payload=editorialRequestBody(input,config.model)
+    if(config.kind==='llama.cpp')payload.response_format=editorialFormat(input)
+    body=JSON.stringify(payload)
+  }
   catch{return {status:422,error:'Проверьте параметры операции.'}}
-  const result=await requestGatewayJson(url,{access:target.access,headers,body},deps)
+  const result=await requestGatewayJson(url,{access:target.access,headers,body},local?{requestMs:localModelTimeout(),...deps}:deps)
   return result.status===200?parseEditorialCompletion(input,result.json):result
 }

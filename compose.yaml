@@ -16,6 +16,7 @@ services:
   api:
     build: {context: ., target: api}
     environment:
+      EDITOR_AI_LOCAL_TIMEOUT_SECONDS: ${EDITOR_AI_LOCAL_TIMEOUT_SECONDS:-60}
       AI_GATEWAY_LOCAL_MODEL_ORIGINS: ${AI_GATEWAY_LOCAL_MODEL_ORIGINS:-}
       DATABASE_URL: ${DATABASE_URL:?set PostgreSQL URL for db service}
       BOOTSTRAP_KEY: ${BOOTSTRAP_KEY:?set setup key}
@@ -35,6 +36,7 @@ services:
   worker:
     build: {context: ., target: worker}
     environment:
+      EDITOR_AI_LOCAL_TIMEOUT_SECONDS: ${EDITOR_AI_LOCAL_TIMEOUT_SECONDS:-60}
       AI_GATEWAY_LOCAL_MODEL_ORIGINS: ${AI_GATEWAY_LOCAL_MODEL_ORIGINS:-}
       DATABASE_URL: ${DATABASE_URL:?set PostgreSQL URL for db service}
       FILE_ROOT: /app/var/private

@@ -168,8 +168,10 @@ function ProviderSettings({ organization }) {
       <p>{kinds[row.kind]} · {row.local ? 'Локальный сервер' : 'Внешний сервис'} · {row.enabled ? 'Включён' : 'Выключен'}</p>
       <Quota row={row}/>
       {row.accountSnapshot && <details><summary>Последняя сверка поставщика</summary>
-        <p>{new Date(row.accountSnapshot.limitsCheckedAt||row.accountSnapshot.checkedAt).toLocaleString('ru-RU')}</p>
+        <p>{new Date(row.accountSnapshot.limitsCheckedAt||row.accountSnapshot.chargeCheckedAt||row.accountSnapshot.checkedAt).toLocaleString('ru-RU')}</p>
         {Object.entries(row.accountSnapshot.limits||{}).map(([field,value])=><p key={field}>{field} · {value}</p>)}
+        {row.accountSnapshot.lastChargeUsd!=null && <p>Поставщик сообщил стоимость последнего запроса · {row.accountSnapshot.lastChargeUsd} USD</p>}
+        {row.accountSnapshot.positiveChargeUsd>0 && <p role="alert">Поставщик сообщил списание {row.accountSnapshot.positiveChargeUsd} USD. Внешние вызовы заблокированы до проверки и обновления настроек.</p>}
         {row.accountSnapshot.modelPrices?.map(p=><p key={p.model}>{p.model} · USD за токен ввода {p.inputUsdPerToken}, вывода {p.outputUsdPerToken}</p>)}
         {row.accountSnapshot.account && <p>Остаток ключа, USD · {row.accountSnapshot.account.remainingUsd??'не задан'}</p>}</details>}
       <button type="button" className="secondary" disabled={busy} onClick={async()=>{

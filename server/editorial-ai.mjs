@@ -120,7 +120,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
     let attempt
     if(reservation&&!reservation.route.local&&!(await publicInput())){await finishFreeAiRoute(db,reservation);return {status:403,error:'Передача ограничена классом материала.'}}
     try{attempt=reservation?await providerTransport(payload,reservation.route,{signal}):await transport(payload,config,{signal})}
-    finally{if(reservation)await finishFreeAiRoute(db,reservation,attempt?.tokens,attempt?.limits)}
+    finally{if(reservation)await finishFreeAiRoute(db,reservation,attempt?.tokens,attempt?.limits,attempt?.reportedUsd)}
     if(provider && attempt.status===429)attempt.retryAt=await recordFreeAiRateLimit(db,{org:input.organization,id:provider.id,revision:provider.revision,retryAfterSeconds:attempt.retryAfterSeconds})
     await db.execute(sql`UPDATE ai_operations SET response_status=${attempt.status},tokens=${attempt.tokens ?? null},reserved_tokens=CASE WHEN ${attempt.status}::integer=503 OR ${Boolean(attempt.retryable)} THEN 0 ELSE reserved_tokens END,finished_at=now() WHERE id=${id}`)
     if(attempt.status===200 && attempt.data) {

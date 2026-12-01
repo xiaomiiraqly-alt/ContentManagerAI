@@ -173,5 +173,8 @@ export async function requestFreeEditorial(input,config,deps){
   }
   catch{return {status:422,error:'Проверьте параметры операции.'}}
   const result=await requestGatewayJson(url,{access:target.access,headers,body},local?{requestMs:localModelTimeout(),...deps}:deps)
-  return result.status===200?{...parseEditorialCompletion(input,result.json),...(result.limits?{limits:result.limits}:{})}:result
+  if(result.status!==200)return result
+  const cost=result.json?.usage?.cost
+  const reportedUsd=config.kind==='openrouter'&&Number.isFinite(cost)&&cost>=0?cost:null
+  return {...parseEditorialCompletion(input,result.json),...(result.limits?{limits:result.limits}:{}),...(reportedUsd!=null?{reportedUsd}:{})}
 }

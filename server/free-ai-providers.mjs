@@ -108,6 +108,7 @@ function policy(provider,route,env){
   if(route.operation==='image-search'&&!imageSearchKinds.has(provider.kind))return 'policy'
   const verified=provider.account_snapshot
   if(!provider.local && verified?.revision===provider.revision){
+    if(verified.positiveChargeUsd>0)return 'policy'
     const price=verified.modelPrices?.find(p=>p.model===route.model)
     if(price && (price.inputUsdPerToken>0 || price.outputUsdPerToken>0))return 'policy'
   }
@@ -215,13 +216,16 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
   })
 }
 
-export async function finishFreeAiRoute(db,reservation,tokens,limits){
+export async function finishFreeAiRoute(db,reservation,tokens,limits,reportedUsd){
   if(!reservation?.requestId)return
   const actual=Number.isSafeInteger(tokens)&&tokens>=0?tokens:null
   await db.execute(sql`UPDATE free_ai_reservations SET completed_at=now(),reserved_tokens=coalesce(${actual}::bigint,reserved_tokens)
     WHERE id=${reservation.requestId} AND completed_at IS NULL`)
-  if(limits && reservation.route){
-    const snapshot=JSON.stringify({revision:reservation.route.revision,limits,limitsCheckedAt:new Date().toISOString()})
+  const hasCost=Number.isFinite(reportedUsd)&&reportedUsd>=0
+  if((limits||hasCost) && reservation.route){
+    const checkedAt=new Date().toISOString()
+    const snapshot=JSON.stringify({revision:reservation.route.revision,...(limits?{limits,limitsCheckedAt:checkedAt}:{}),
+      ...(hasCost?{lastChargeUsd:reportedUsd,chargeCheckedAt:checkedAt}:{}),...(reportedUsd>0?{positiveChargeUsd:reportedUsd}:{})})
     await db.execute(sql`UPDATE free_ai_providers SET account_snapshot=coalesce(account_snapshot,'{}'::jsonb)||${snapshot}::jsonb
       WHERE id=${reservation.route.id} AND revision=${reservation.route.revision}`)
   }

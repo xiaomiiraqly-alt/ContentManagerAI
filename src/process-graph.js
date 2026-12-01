@@ -1,6 +1,6 @@
 const maxResult=30000
 const maxSteps=64
-const background=new Set(['model','search','render','quality','fact','handoff','delivery'])
+const background=new Set(['model','search','render','quality','fact','handoff','delivery','attach'])
 const kinds=new Set(['input','template','approval',...background])
 const scheduled=new Set(['queued','running','deferred'])
 const statuses=new Set(['pending','waiting','continued','done','skipped','failed',...scheduled])
@@ -50,6 +50,7 @@ export function validateProcess(blueprint){
     if(!Array.isArray(step.needs)||step.needs.length>=maxSteps||step.needs.some(dep=>!ids.has(dep)||dep===step.id)||new Set(step.needs).size!==step.needs.length)
       return 'Проверьте список зависимостей шага '+step.id
     if(typeof step.template!=='string'||step.template.length>8000)return 'Шаблон шага '+step.id+' должен быть строкой до 8000 символов'
+    if(step.kind==='attach' && !step.needs.some(id=>steps.some(s=>s.id===id && s.kind==='render')))return 'Прикрепление требует предшествующий шаг экспорта фотографий'
     if(step.kind==='delivery' && (!shortText(step.channel,64)||!step.needs.some(id=>steps.some(s=>s.id===id && s.kind==='approval'))))return 'Доставка требует площадку и непосредственный шаг ручного подтверждения'
     if(step.onFailure!==undefined && !['stop','continue','skip'].includes(step.onFailure))return 'Неизвестное действие при ошибке'
     if(step.maxAttempts!==undefined && (!Number.isInteger(step.maxAttempts)||step.maxAttempts<1||step.maxAttempts>20))return 'Укажите от 1 до 20 попыток'

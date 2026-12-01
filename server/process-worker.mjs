@@ -65,7 +65,18 @@ async function claim(pool){
     }
     const definition=run.blueprint.steps.find(step=>step.id===stepId)
     if(definition.kind!=='model'){
-      run.state[stepId]=applyFailurePolicy(await nativeStep(client,run,definition,previous.prompt||''),definition)
+      await client.query('SAVEPOINT native_operation')
+      let outcome
+      try{
+        outcome=await nativeStep(client,run,definition,previous.prompt||'')
+        if(outcome.status==='failed')await client.query('ROLLBACK TO SAVEPOINT native_operation')
+      }catch(error){
+        await client.query('ROLLBACK TO SAVEPOINT native_operation')
+        if(!error.statusCode)throw error
+        outcome={status:'failed',error:error.message}
+      }
+      await client.query('RELEASE SAVEPOINT native_operation')
+      run.state[stepId]=applyFailurePolicy(outcome,definition)
       await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
       return {outcome:run.state[stepId].status}
     }

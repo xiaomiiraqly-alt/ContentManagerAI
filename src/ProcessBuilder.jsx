@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {validateProcess} from './process-graph'
 
-const kinds={delivery:'Поставить согласованную версию в очередь доставки',search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',quality:'Контроль качества вложений и источников',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
+const kinds={attach:'Прикрепить результаты к версиям черновика',delivery:'Поставить согласованную версию в очередь доставки',search:'Поиск в проверенных документах',render:'Экспорт фотографий карточки',quality:'Контроль качества вложений и источников',fact:'Запись факта на проверку',handoff:'Передача на ручную выдачу',input:'Входные данные',template:'Сборка по шаблону',model:'Локальная ИИ-модель',approval:'Ручное подтверждение'}
 const statuses={continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'Нужно подтверждение',queued:'В очереди',running:'Выполняется',deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 
 function newDefinition(organization,preset='publication'){
@@ -17,7 +17,8 @@ function newDefinition(organization,preset='publication'){
   ]}}
   if(preset==='scheduled-media')return {id:crypto.randomUUID(),revision:0,blueprint:{name:'Подготовка фото к плановой публикации',trigger:'calendar',steps:[
     {id:'media',label:'Подготовить копии фотографий',kind:'render',needs:[],template:'{{input}}'},
-    {id:'quality',label:'Проверить исходники и права',kind:'quality',needs:['media'],template:'{{media}}'},
+    {id:'attach',label:'Прикрепить копии к версиям',kind:'attach',needs:['media'],template:'{{media}}'},
+    {id:'quality',label:'Проверить исходники и права',kind:'quality',needs:['attach'],template:'{{attach}}'},
     {id:'review',label:'Проверить результаты и согласовать',kind:'approval',needs:['quality'],template:'{{quality}}'},
     {id:'handoff',label:'Передать на ручную выдачу',kind:'handoff',needs:['review'],template:'{{review}}'}
   ]}}

@@ -1,3 +1,4 @@
+import {attachPhotoCopy} from './photo-variants.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {sql} from 'drizzle-orm'
 import {activeDocument} from './knowledge-policy.mjs'
@@ -22,6 +23,27 @@ export async function nativeStep(client,run,step,prompt){
       ORDER BY ts_rank(c.search_terms,plainto_tsquery('russian',left(${prompt},500))) DESC,c.document_id,c.page,c.part LIMIT 8`)
     return success(rows)
   }
+  if(step.kind==='attach'){
+    const post=(await client.query('SELECT revision,content FROM materials WHERE id=$1 AND org_id=$2 FOR UPDATE',[run.source_material_id,run.org_id])).rows[0]
+    if(!post || post.content.status!=='draft')return failure('Прикрепление доступно только к исходному черновику')
+    const expected=run.source_revision||snap.revision
+    if(!expected || post.revision!==expected)return failure('Исходная версия карточки изменилась')
+    const rendered=step.needs.filter(id=>run.blueprint.steps.find(s=>s.id===id)?.kind==='render')
+      .flatMap(id=>JSON.parse(run.state[id].result))
+    if(!rendered.length)return failure('Шаг ожидает готовые варианты фотографий')
+    const files={...post.content.channelFiles},attached=[]
+    for(const channel of post.content.platforms||[]){
+      const current=[...(files[channel]||[])]
+      for(const result of rendered){
+        const copy=await attachPhotoCopy(drizzle(client),result.asset_id,result.variant_id,channel,{id:run.created_by},process.env.FILE_ROOT||'./var/private',(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})})
+        if(!current.some(f=>f.id===copy.id))current.push(copy)
+        attached.push({channel,...copy})
+      }
+      files[channel]=current
+    }
+    await client.query("UPDATE materials SET revision=revision+1,content=jsonb_set(content,'{channelFiles}',$2::jsonb) WHERE id=$1",[run.source_material_id,JSON.stringify(files)])
+    return success(attached)
+  }
   if(step.kind==='quality'){
     const {rows}=await client.query(`SELECT a.id,a.state,coalesce(r.verified,false) AS rights_ok FROM catalog_asset_ids($1::jsonb) i
       LEFT JOIN assets a ON a.id=i AND a.org_id=$2 LEFT JOIN LATERAL
@@ -39,7 +61,7 @@ export async function nativeStep(client,run,step,prompt){
       JOIN assets a ON a.id=i AND a.org_id=$2 AND a.state='clean' AND a.sha256 IS NOT NULL AND a.bytes BETWEEN 1 AND 20971520
       WHERE lower(a.name) ~ '\\.(jpeg|jpg|webp|png)$'
       ORDER BY a.id ON CONFLICT(asset_id,source_hash,settings,renderer_version) DO UPDATE SET asset_id=excluded.asset_id
-      RETURNING id,state,variant_id`,[JSON.stringify(snap),run.org_id,JSON.stringify(photo),run.created_by])
+      RETURNING id,asset_id,state,variant_id`,[JSON.stringify(snap),run.org_id,JSON.stringify(photo),run.created_by])
     if(!jobs.rowCount)return failure('В снимке карточки нет проверенной фотографии')
     if(jobs.rows.some(j=>['failed','cancelled'].includes(j.state)))return failure('Экспорт не завершён. Откройте очередь обработки фотографий.')
     if(jobs.rows.some(j=>j.state!=='ready'))return {status:'deferred',prompt,retryAt:new Date(run.db_now.getTime()+60000).toISOString(),reason:'Фотографии в очереди обработки'}

@@ -44,12 +44,6 @@ export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoV
   registerPhotoExportJobs(app,db,user,fail,settingsSchema)
   const base='/api/assets/:id/photo-variants'
   const source=(tx,id,actor,writing)=>readPhotoSource(tx,id,actor,writing,root,fail)
-  async function getVariant(tx,id,original){
-    const item=(await tx.execute(sql`SELECT * FROM asset_photo_variants WHERE id=${id} AND source_id=${original.id} AND source_hash=${original.sha256}`)).rows[0]
-    if(!item)fail(404,'Копия недоступна.')
-    if(digest(item.content)!==item.output_hash)fail(409,'Повреждена копия фотографии.')
-    return item
-  }
   app.get('/api/assets/:id/photo-preview',async(req,res)=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id)
     const preview=await db.transaction(async tx=>{
@@ -58,7 +52,7 @@ export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoV
         JOIN asset_photo_variants v ON v.id=x.variant_id WHERE x.asset_id=${id}`)).rows[0]
       if(!row)fail(404,'Копия недоступна.')
       const original=await source(tx,row.source_id,actor,false)
-      const item=await getVariant(tx,row.id,original.row)
+      const item=await getVariant(tx,row.id,original.row,fail)
       if(copy.row.sha256!==item.output_hash)fail(409,'Контрольная сумма копии изменилась.')
       return item
     })
@@ -76,16 +70,28 @@ export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoV
   })
   app.get(base+'/:variant/download',async(req,res)=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id),variant=z.uuid().parse(req.params.variant)
-    const item=await db.transaction(async tx=>getVariant(tx,variant,(await source(tx,id,actor,false)).row))
+    const item=await db.transaction(async tx=>getVariant(tx,variant,(await source(tx,id,actor,false)).row,fail))
     return res.type(item.mime).header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff')
       .header('Content-Disposition',"inline; filename*=UTF-8''"+encodeURIComponent(item.name)).send(item.content)
   })
   app.post(base+'/:variant/attach',async req=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id),variant=z.uuid().parse(req.params.variant)
     const {channel}=z.strictObject({channel:z.string().min(1).max(64)}).parse(req.body)
-    return db.transaction(async tx=>{
+    return db.transaction(tx=>attachPhotoCopy(tx,id,variant,channel,actor,root,fail))
+  })
+}
+
+  async function getVariant(tx,id,original,fail){
+    const item=(await tx.execute(sql`SELECT * FROM asset_photo_variants WHERE id=${id} AND source_id=${original.id} AND source_hash=${original.sha256}`)).rows[0]
+    if(!item)fail(404,'Копия недоступна.')
+    if(digest(item.content)!==item.output_hash)fail(409,'Повреждена копия фотографии.')
+    return item
+  }
+
+export async function attachPhotoCopy(tx,id,variant,channel,actor,root,fail){
+  const source=(tx,id,actor,write)=>readPhotoSource(tx,id,actor,write,root,fail)
       const {row}=await source(tx,id,actor,true)
-      const item=await getVariant(tx,variant,row)
+      const item=await getVariant(tx,variant,row,fail)
       if(!(await tx.execute(sql`SELECT 1 FROM channels WHERE org_id=${row.org_id} AND platform=${channel}`)).rowCount)fail(422,'Площадка недоступна учреждению.')
       const existing=(await tx.execute(sql`SELECT a.id,a.name FROM asset_photo_variant_attachments x JOIN assets a ON a.id=x.asset_id
         WHERE x.variant_id=${variant} AND x.channel=${channel}`)).rows[0]
@@ -108,6 +114,4 @@ export function registerPhotoVariants(app,db,user,fail,{root,render=renderPhotoV
         try{await link(temp,path)}catch(e){if(e.code!=='EEXIST')throw e;if(digest(await readFile(path))!==item.output_hash)fail(409,'Повреждён файл копии.')}
       }finally{await unlink(temp).catch(e=>{if(e.code!=='ENOENT')throw e})}
       return {id:fileId,name:item.name}
-    })
-  })
 }

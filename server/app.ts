@@ -4,7 +4,7 @@ import {frameInput} from './visual-layout.mjs'
 import {registerVideoLibrary} from './video-library.mjs'
 import {registerMediaAcquisition} from './media-acquisition.mjs'
 import {registerSecurityLog} from './security-log.mjs'
-import {registerHttpContract} from './http-contract.mjs'
+import {registerHttpContract,rewriteApiVersion} from './http-contract.mjs'
 import {registerAccounts} from './account-management.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
@@ -341,7 +341,7 @@ await db.transaction(async tx=>{
 })
 const vault=resolve(process.env.FILE_ROOT || './var/private')
 await mkdir(vault,{recursive:true})
-const app=Fastify({bodyLimit:12*1024*1024,genReqId:()=>randomUUID()})
+const app=Fastify({rewriteUrl:rewriteApiVersion,bodyLimit:12*1024*1024,genReqId:()=>randomUUID()})
 await app.register(cookie)
 await app.register(rateLimit,{
   max:100,timeWindow:'1 minute',
@@ -349,7 +349,7 @@ await app.register(rateLimit,{
   keyGenerator:req=>[req.ip,req.method,req.routeOptions.url].join('|')
 })
 function fail(statusCode:number,message:string):never {throw Object.assign(new Error(message),{statusCode})}
-registerHttpContract(app,fail)
+registerHttpContract(app,fail,(await db.execute(sql`SELECT table_name,column_name,data_type FROM information_schema.columns WHERE table_schema=current_schema()`)).rows)
 app.addHook('onRequest',async req=>{
   if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.routeOptions.config?.telegramObservation!==true && req.routeOptions.config?.intakeBot!==true && req.headers['x-editor-request']!=='1') fail(403,'Запрос отклонён')
 })

@@ -1,4 +1,4 @@
-import {CalendarContext,useCalendarContext} from './CalendarContext'
+import {CalendarContext,useCalendarContext,GroupedCalendarList} from './CalendarContext'
 import {CalendarBatch} from './CalendarBatch'
 import {MediaLibrary} from './MediaLibrary'
 import {PersonalPassword} from './AccountAccess'
@@ -167,7 +167,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   const rubrics=[...new Set([...workspace.rubrics.filter(row=>row.state==='active' && (organization==='all' || row.org_id===organization)).map(row=>row.name),
     ...organizationPosts.map(post=>post.tag).filter(Boolean)])]
   const search=query.trim().toLocaleLowerCase('ru')
-  const hasFilters=Boolean(needsVerification || search || rubric || status || format || platform!=='all')
+  const hasFilters=Boolean(calendar.assignee || needsVerification || search || rubric || status || format || platform!=='all')
   const filtered = organizationPosts.filter(post =>
     (!needsVerification || reviewReasons(post).length>0) &&
     (!search || [post.title,post.body,post.tag,post.hashtags,...postPlatforms(post).map(key=>post.versions?.[key])]
@@ -443,7 +443,8 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
               <div className={`calendar-grid ${view}`}>
                 {['month','week'].includes(view) && weekdays.map((day, index) =>
                   <div className={`weekday ${index > 4 ? 'weekend' : ''}`} key={day}>{day}</div>)}
-                {days.map((day, index) => {
+                {view==='list' && calendar.groupBy?<GroupedCalendarList days={days.map(keyFromDate)} posts={scheduled} mode={calendar.groupBy}
+                  organizations={workspace.organizations} card={card} milestones={milestones} open={setEditor}/>:days.map((day, index) => {
                   const date = keyFromDate(day)
                   const daily = scheduled.filter((post) => post.date === date)
                     .sort((first, second) => (first.time || '99:99').localeCompare(second.time || '99:99'))

@@ -53,6 +53,15 @@ function Journal({base}){
     <ol>{data?.rows.map(row=><li key={row.id}>{format.format(new Date(row.happened_at))} · {types[row.kind]} · {row.job_id} · {states[row.state]||row.state}</li>)}</ol>
     <Navigation page={page} setPage={setPage} more={data?.hasMore}/></section>
 }
+function CenterDetails({base,onMaterial}){
+  const [view,setView]=useState('tasks'),[page,setPage]=useState(0)
+  const {data,error}=usePage(base+'/jobs/center?'+new URLSearchParams({view,page}),0)
+  return <section><label>Подробности<select value={view} onChange={e=>{setView(e.target.value);setPage(0)}}>
+    {Object.entries({tasks:'Открытые задачи',decisions:'Ожидающие решения',blocks:'Блокировки',usage:'Расход по операциям'}).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+    {error && <p role="alert">{error}</p>}{data && !data.rows.length && <p>Записей нет.</p>}
+    <ul>{data?.rows.map(r=><li key={r.id}>{r.title} · {r.detail}{r.material && onMaterial && <button className="secondary" onClick={()=>onMaterial(r.material)}>Открыть материал</button>}</li>)}</ul>
+    <Navigation page={page} setPage={setPage} more={data?.hasMore}/></section>
+}
 function Jobs({organization,onMaterial}){
   const [type,setType]=useState('all'),[group,setGroup]=useState('active'),[page,setPage]=useState(0)
   const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
@@ -80,12 +89,13 @@ function Jobs({organization,onMaterial}){
   return <section className="analysis-panel">
     {data?.overview && <section><h3>Центр автоматизации</h3><p>Учтено токенов · {data.overview.tokens||0}. Без данных о расходе · {data.overview.unknown_usage}.
       Открытых задач · {data.overview.open_tasks}. Шагов на согласовании · {data.overview.approvals}. Выключенных правил · {data.overview.blocks}.</p>
+      <CenterDetails base={base} onMaterial={onMaterial}/>
       <button className="secondary" onClick={()=>setJournal(!journal)}>{journal?'Скрыть журнал':'Открыть журнал работ'}</button>
       {journal && <Journal key={revision} base={base}/>}
       {data.role==='admin' && <form onSubmit={async e=>{
         e.preventDefault();const days=Number(new FormData(e.currentTarget).get('days'))
         try{await api(base+'/jobs/retention','PUT',{days});setRevision(v=>v+1)}catch(cause){setMessage(cause.message)}
-      }}><label>Хранение журнала и завершённых запросов ИИ и импорта, дней
+      }}><label>Хранение завершённых работ в очереди и журнале, дней
         <input required name="days" type="number" min="7" max="730" defaultValue={data.overview.retention||''} placeholder="Бессрочно"/></label><button>Сохранить срок</button></form>}
     </section>}
     <form className="fields" onSubmit={e=>{e.preventDefault();setSearch(input.trim());setPage(0)}}>

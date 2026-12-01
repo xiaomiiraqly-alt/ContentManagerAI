@@ -66,7 +66,8 @@ export function registerJobOverview(app,db,user,fail){
         FROM editorial_process_runs r CROSS JOIN LATERAL (SELECT bool_or(value->>'status'='failed') AS failed,bool_or(value->>'status' IN ('continued','stopped')) AS warnings,
           bool_or(value->>'status'='waiting') AS waiting,bool_or(value->>'status' IN ('running','queued','deferred','pending')) AS active FROM jsonb_each(r.state)) summary WHERE r.org_id=${org}
       ) SELECT jobs.*,CASE WHEN type='photo' AND state='ready' THEN
-        (SELECT p.variant_id FROM photo_export_jobs p WHERE p.id=jobs.id) END AS variant FROM jobs WHERE (${q.type}='all' OR type=${q.type}) AND
+        (SELECT p.variant_id FROM photo_export_jobs p WHERE p.id=jobs.id) END AS variant FROM jobs WHERE (state NOT IN ('done','ready','sent','cancelled','continued','failed') OR
+        coalesce(updated,scheduled,now())>=coalesce((SELECT now()-days*interval '1 day' FROM job_retention_rules WHERE org_id=${org}),'-infinity'::timestamptz)) AND (${q.type}='all' OR type=${q.type}) AND
         (${q.search}='' OR id::text=lower(${q.search}) OR strpos(lower(title),lower(${q.search}))>0) AND
         CASE ${q.group}::text WHEN 'active' THEN state IN ('queued','waiting','running','paused','sending','unknown')
         WHEN 'attention' THEN state IN ('unknown','manual','failed','continued')

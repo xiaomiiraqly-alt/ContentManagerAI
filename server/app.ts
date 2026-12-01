@@ -1,4 +1,5 @@
 import {registerAssetRecognition} from './asset-recognition.mjs'
+import {criticalReview} from '../src/editorial-evidence.js'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
 import {registerJobOverview} from './job-overview.mjs'
 import {registerMaterialNotifications} from './material-notifications.mjs'
@@ -395,9 +396,13 @@ app.post('/api/editor-ai',{bodyLimit:300000},async(req,res)=>{
     organization:z.string().min(1),action:z.enum(['generate','adapt','hashtags','revise','review','feed-topics']),
     title:z.string().trim().min(1).max(180),category:z.string().max(120),body:z.string().max(30000),
     evidence:z.array(z.object({date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000),knowledgeRef:knowledgeRef.optional()})).max(8).default([]),
+    materialContext:z.strictObject({brief:z.string().max(4000),signature:z.string().max(4000),
+      layouts:z.record(z.string().max(64),z.object({layout:z.string().max(8000),tag:z.string().max(500)})),
+      facts:z.array(z.object({claim:z.string().min(1).max(1000),verified:z.boolean(),source:z.number().int().min(1).max(8).nullable()})).max(50)}).optional(),
     allowExternal:z.boolean().default(false),candidateId:z.uuid().optional(),sourceConflict:z.string().max(2000).optional(),
     channels:z.array(z.enum(['vk','telegram','max','instagram','tiktok','youtube'])).min(1).max(6)
   }).parse(req.body)
+  if(input.materialContext?.facts.some(f=>f.source!==null && f.source>input.evidence.length))fail(422,'Факт ссылается на отсутствующую выдержку.')
   const actor=await organization(req,input.organization)
   if(!(await db.execute(sql`SELECT 1 FROM memberships WHERE org_id=${input.organization} AND user_id=${actor.id} AND role IN ('editor','approver','admin')`)).rowCount)fail(403,'Недостаточно прав для работы с ИИ')
   if(input.action==='feed-topics'){
@@ -899,7 +904,7 @@ app.put('/api/posts/:id',async req=>{
  const calendarDate=z.union([z.iso.date(),z.literal('')])
  const source=materialSource
  const review=z.object({text:z.string().max(30000),target:z.string().max(64),org:z.string(),createdAt:z.iso.datetime(),
-   evidence:z.array(source).max(8),findings:z.array(z.object({quote:z.string().min(1).max(30000),comment:z.string().max(2000),source:z.number().int().min(1).max(8).nullable()})).max(12)
+   evidence:z.array(source).max(8),findings:z.array(z.object({quote:z.string().min(1).max(30000),comment:z.string().max(2000),severity:z.enum(['critical','warning','recommendation']).optional(),replacement:z.string().max(2000).optional(),source:z.number().int().min(1).max(8).nullable()})).max(12)
  }).refine(row=>row.findings.every(f=>row.text.includes(f.quote) && (f.source===null || f.source<=row.evidence.length)))
  const imageUrl=z.url({protocol:/^https?$/}).max(2048).refine(value=>{const parsed=new URL(value);return !parsed.username && !parsed.password})
  const imageReference=z.object({id:z.uuid(),title:z.string().trim().max(500),imageUrl,url:z.union([imageUrl,z.literal('')]),
@@ -1318,6 +1323,7 @@ app.post('/api/posts/:id/workflow', async req => {
     } else if (action.kind === 'approve' || action.kind === 'mark_ready') {
       const transfer=(await tx.execute(sql`SELECT platforms FROM interagency_release_windows WHERE target_material_id=${id}`)).rows[0]
       if(transfer && post.platforms.some(platform=>!transfer.platforms.includes(platform)))fail(409,'В версии получателя выбрана площадка вне условий передачи')
+      if(criticalReview({...post,organization:record.org_id,body:record.body}))fail(409,'Исправьте критические замечания рецензента к текущей редакции.')
       if(action.kind==='mark_ready'){
         if(record.role!=='admin')fail(403,'Недостаточно прав для подготовки черновика к размещению.')
         if(post.status!=='draft')fail(409,'Откройте актуальную версию черновика.')

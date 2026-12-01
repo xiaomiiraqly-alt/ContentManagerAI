@@ -1,4 +1,5 @@
 import {LinkedProductionFacts} from './ProductionEvents'
+import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import {PhotoVariant} from './PhotoVariant'
@@ -592,7 +593,10 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const canApply=suggestion && suggestion.organization===draft.organization && suggestion.target===targetVersion && suggestion.original===text
   const [externalOrg,setExternalOrg]=useState(null)
   const [queuedAi,setQueuedAi]=useState(null)
-  const externalBlocked=Boolean(evidence.length || draft.sourceConflict?.trim())
+  const [sendInternalContext,setSendInternalContext]=useState(true)
+  const internalContext=editorialInputs(draft,evidence,templates)
+  const materialContext=sendInternalContext?internalContext:undefined
+  const externalBlocked=Boolean(materialContext || evidence.length || draft.sourceConflict?.trim())
   useEffect(()=>{setExternalOrg(null)},[draft.organization,externalBlocked])
   async function assist(action) {
     if (request.current || !draft.title.trim() || !draft.platforms.length) return
@@ -617,7 +621,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     try {
       const response = await fetch('/api/editor-ai', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1' },
-        body: JSON.stringify({ organization:draft.organization, action, ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
+        body: JSON.stringify({ organization:draft.organization, action, ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.error)
@@ -782,7 +786,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               {review.text!==text && <p>Текст изменился после рецензии.</p>}
               {review.findings.length===0 && <p>Модель не предложила замечаний. Проверка фактов остаётся за редактором.</p>}
               {review.findings.map((item,index)=><div className="my-2 rounded border p-2" key={index}>
-                <blockquote>{item.quote}</blockquote><p>{item.comment}</p>
+                <strong>{reviewLevels[item.severity] || reviewLevels.warning}</strong><blockquote>{item.quote}</blockquote><p>{item.comment}</p>{item.replacement && <p>Вариант исправления: {item.replacement}</p>}
                 {item.source && <SourceCitation item={review.evidence[item.source-1]}/>}
               </div>)}
               <button type="button" className="secondary" onClick={()=>setReview(null)}>Закрыть рецензию</button>
@@ -798,6 +802,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <button className="secondary" type="button" onClick={()=>setSuggestion(null)}>Отбросить вариант</button>
             </section>}
             <DeferredAiRequests organization={draft.organization} queued={queuedAi}/>
+            {internalContext && <label className="wide channel-choice"><input type="checkbox" checked={sendInternalContext} disabled={Boolean(busy)} onChange={event=>setSendInternalContext(event.target.checked)}/>Использовать факты, редакционное задание и шаблоны для локального ИИ</label>}
             <PublicAiPermission checked={externalOrg===draft.organization} blocked={externalBlocked} disabled={Boolean(busy)}
               onChange={value=>setExternalOrg(value?draft.organization:null)}/>
             <div className="wide assistant-actions">

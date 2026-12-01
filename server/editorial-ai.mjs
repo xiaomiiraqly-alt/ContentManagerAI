@@ -50,7 +50,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const resultWithContext=(data,model)=>context?{...data,editorialContext:{...context,model,action:input.action,org:input.organization}}:data
   // External routes accept only a package the editor explicitly classified as public.
   // Linked evidence, conflicts and internal editorial instructions stay on the local server.
-  const sharePublic=input.allowExternal===true && !processJob && !payload.evidence?.length &&
+  const sharePublic=input.allowExternal===true && !processJob && !payload.materialContext && !payload.evidence?.length &&
     !payload.sourceConflict && !payload.editorialRules.trim() && (!prompt || prompt.instruction===operationInstructions[input.action])
   const registry=await listFreeAiRoutes(db,{org:input.organization,actor:actor.id,operation:input.action,model:modelOverride||undefined,env})
   function keyFor(payload,config,provider){

@@ -1317,7 +1317,7 @@ app.post('/api/posts/:id/workflow', async req => {
         return !url.username && !url.password
       }).optional()}),
   ]).parse(req.body)
-  const releaseReview=['approve','mark_ready'].includes(action.kind)?await independentReleaseReview(db,id,action.revision,actor):null
+  const releaseReview=['approve','mark_ready'].includes(action.kind)?await independentReleaseReview(db,id,action.revision,actor,vault):null
   return db.transaction(async tx => {
     const record = (await tx.execute(sql`SELECT p.*,m.role FROM materials p
       JOIN memberships m ON m.org_id=p.org_id AND m.user_id=${actor.id}

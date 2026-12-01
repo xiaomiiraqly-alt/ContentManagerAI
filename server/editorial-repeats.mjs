@@ -51,6 +51,11 @@ async function vectorScores(db,org,actor,query,rows) {
 export function registerEditorialRepeats(app,db,user,fail,root){
   app.post('/api/organizations/:id/editorial-repeats',async req=>{
     const actor=await user(req),org=req.params.id,input=schema.parse(req.body)
+    return assessEditorialHistory(db,root,org,actor,input,fail)
+  })
+}
+
+export async function assessEditorialHistory(db,root,org,actor,input,fail){
     const result=await db.transaction(async tx=>{
       const access=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role IN ('editor','admin','approver') FOR SHARE`)
       if(!access.rowCount)fail(403,'Недостаточно прав для проверки.')
@@ -85,5 +90,4 @@ export function registerEditorialRepeats(app,db,user,fail,root){
     }
     const total=Number(result[0]?.total??0)
     return {matches,total,rubricCount:Number(result[0]?.rubric??0),next:input.offset+pageSize<total?input.offset+pageSize:null,notice}
-  })
 }

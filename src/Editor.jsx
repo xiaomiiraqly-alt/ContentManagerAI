@@ -191,6 +191,10 @@ function ApprovalSnapshot({postId,revision}) {
               <p className="whitespace-pre-wrap">{rights.terms || 'Условия использования не указаны'}</p>
               <small>{rights.verified?'Сведения проверены редактором':'Сведения ожидают проверки'}</small>
             </div>)}</section>}
+      {snapshot.releaseReview && <details><summary>Предвыпускная проверка</summary><p>{new Date(snapshot.releaseReview.checkedAt).toLocaleString('ru-RU')} · {snapshot.releaseReview.mode==='model'?'правила и независимая модель':'правила организации'}</p>
+        {snapshot.rubricFrequency && <p>{snapshot.rubricFrequency}</p>}{snapshot.releaseReview.repeats?.matches?.map(row=><p key={row.id}>{row.title} · {row.reasons.join(', ')}</p>)}
+        {snapshot.releaseReview.repeats?.notice && <small>{snapshot.releaseReview.repeats.notice}</small>}
+        {snapshot.releaseReview.versions?.map(v=><p key={v.keys.join(',')}>{v.keys.join(', ')} · {v.model}: {v.findings.map(f=>f.comment).join(' · ')||'Замечаний нет'}</p>)}</details>}
       <FactSummary material={snapshot} title="Факты на момент согласования"/>
       {(snapshot.sources?.length>0 || snapshot.sourceConflict?.trim()) && <section aria-label="Источники согласованной версии">
         <h4>Источники на момент согласования</h4>

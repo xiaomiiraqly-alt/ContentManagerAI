@@ -25,7 +25,7 @@ test('из входящей заявки в повод, версия, запро
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
 
-  for(const name of ['001','006','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101','114']){
+  for(const name of ['001','006','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101','114','124']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text DEFAULT 'quarantine', name text, sha256 text, bytes bigint)")
@@ -88,9 +88,11 @@ test('из входящей заявки в повод, версия, запро
   const copy={id:randomUUID(),items:[{id:material,revision:derived.revision}],copy:true}
   const batch=await req('POST','calendar-changes',copy);assert.deepEqual(await req('POST','calendar-changes',copy),batch)
   const day=(await pool.query("SELECT (now() AT TIME ZONE 'Europe/Moscow')::date::text AS day")).rows[0].day
-  await req('POST',route+'ecology',{id:randomUUID(),title:'День наблюдений',date:day,end:'',lead:1,sourceDate:day,
+  const eco=randomUUID()
+  await req('POST',route+'ecology',{id:eco,series:[{title:'Анонс',offset:-1},{title:'Итоги',offset:1}],title:'День наблюдений',date:day,end:'',lead:1,sourceDate:day,
     url:'https://example.org/calendar',excerpt:'День наблюдений',region:'Местный',rubric:'Новости',kind:'Событие',automatic:true})
   assert.equal(await generateDueEcology(db),1);assert.equal(await generateDueEcology(db),0)
+  const issues=await req('GET',route+'ecology/'+eco+'/series');assert.equal(issues.length,2);assert.equal(issues[1].previous_id,issues[0].id)
   await req('POST','joint-plan/preview',{organizations:['parks','ministry'],from:day,to:day},403)
   await req('POST','joint-plan/preview',{organizations:['parks'],from:day,to:day})
 })

@@ -142,12 +142,18 @@ export function registerProductionEvents(app,db,user,fail){
     })
   })
   app.get(intake,async req=>{
-    const actor=await user(req),org=req.params.org,{q,offset}=list.parse(req.query)
+    const actor=await user(req),org=req.params.org
+    const {q,offset,status,owner}=list.extend({
+      status:z.enum(['all','new','processing','waiting','processed']).default('all'),
+      owner:z.enum(['all','mine','unassigned']).default('all')
+    }).parse(req.query)
     return db.transaction(async tx=>{
       await access(tx,actor,org)
       const rows=await tx.execute(sql`SELECT m.id,m.title,m.body,coalesce(t.status,'new') AS status,t.assignee,
         coalesce(t.requested_details,'') AS "requestedDetails",coalesce(t.revision,0) AS revision
         FROM materials m LEFT JOIN intake_tracking t ON t.material_id=m.id WHERE m.org_id=${org} AND m.content->>'intake'='true'
+        AND ${status==='all'?sql`true`:sql`coalesce(t.status,'new')=${status}`}
+        AND ${owner==='mine'?sql`t.assignee=${actor.id}`:owner==='unassigned'?sql`t.assignee IS NULL`:sql`true`}
         AND strpos(lower(m.title),lower(${q}))>0 ORDER BY m.title,m.id LIMIT 50 OFFSET ${offset}`)
       const people=await tx.execute(sql`SELECT u.id,u.login FROM memberships m JOIN users u ON u.id=m.user_id
         WHERE m.org_id=${org} AND NOT u.disabled ORDER BY u.login`)

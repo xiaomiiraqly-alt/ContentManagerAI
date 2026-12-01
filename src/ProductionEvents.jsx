@@ -16,9 +16,9 @@ function useList(path,revision=0){
   },[path,revision])
   return result?.path===path && result.revision===revision?result:{}
 }
-function useQuery(base,revision=0){
+function useQuery(base,revision=0,filters={}){
   const [query,setQuery]=useState(''),[offset,setOffset]=useState(0)
-  const result=useList(base+'?'+new URLSearchParams({q:query,offset}),revision)
+  const result=useList(base+'?'+new URLSearchParams({q:query,offset,...filters}),revision)
   return {query,offset,setOffset,search:value=>{setOffset(0);setQuery(value)},...result}
 }
 function Pages({list,count}){
@@ -182,10 +182,15 @@ function IntakeRow({row,people,path,onSaved,onClose}){
 function Inbox({path}){
   const [version,setVersion]=useState(0),[notice,setNotice]=useState('')
   const [selection,setSelection]=useState(null)
-  const list=useQuery(path,version)
+  const [status,setStatus]=useState('all'),[owner,setOwner]=useState('all')
+  const list=useQuery(path,version,{status,owner})
   if(selection)return <IntakeRow row={selection.row} people={selection.people} path={path} onClose={()=>setSelection(null)}
     onSaved={()=>{setSelection(null);setVersion(n=>n+1);setNotice('Изменения сохранены.')}}/>
   return <section aria-label="Обработка входящих"><h2>Обработка входящих</h2>
+    <label>Статус входящих<select value={status} onChange={e=>{setStatus(e.target.value);list.setOffset(0)}}>
+      <option value="all">Все статусы</option>{Object.entries(intakeStates).map(([v,s])=><option key={v} value={v}>{s}</option>)}</select></label>
+    <label>Назначение<select value={owner} onChange={e=>{setOwner(e.target.value);list.setOffset(0)}}>
+      <option value="all">Все входящие</option><option value="mine">Назначенные мне</option><option value="unassigned">Без ответственного</option></select></label>
     <label>Поиск входящих<input value={list.query} onChange={e=>list.search(e.target.value)}/></label>
     {list.error && <p role="alert">{list.error}</p>}
     {list.value && <><ul>{list.value.rows.map(row=><li key={row.id}><button type="button" onClick={()=>{setNotice('');setSelection({row,people:list.value.people})}}>

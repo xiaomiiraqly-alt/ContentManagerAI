@@ -1,3 +1,4 @@
+import {registerIdeaRegister} from './idea-register.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {editorialFields,setupSteps,inheritedRules,matchesStructure} from '../src/editorial-fields.js'
@@ -42,6 +43,7 @@ export async function productionContext(db,org,tag,platforms){
 async function editorialModel(...args){const {runEditorialAi}=await import('./editorial-ai.mjs');return runEditorialAi(...args)}
 
 export function registerEditorialCatalog(app,db,user,fail,runModel=editorialModel){
+  registerIdeaRegister(app,db,user,fail)
   const base='/api/organizations/:id/editorial-catalog'
   async function access(db,req,admin=false){
     const actor=await user(req),org=z.string().max(120).parse(req.params.id)

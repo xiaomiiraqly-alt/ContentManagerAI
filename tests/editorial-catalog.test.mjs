@@ -33,7 +33,7 @@ test('миграция сохраняет черновики и настройк
  for(const v of ['001','006','007','008','082'])await migrate(v)
  const id=randomUUID(),admin=randomUUID(),other=randomUUID()
  await pool.query("INSERT INTO materials(id,org_id,title,body) VALUES($1,'parks','Тема','До миграции')",[id])
- await migrate('088')
+ await migrate('088');await migrate('110')
  await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'admin','x'),($2,'other','x')",[admin,other])
  await pool.query("INSERT INTO memberships VALUES($1,'parks','admin'),($2,'ministry','editor')",[admin,other])
  const fail=(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})}
@@ -47,6 +47,15 @@ test('миграция сохраняет черновики и настройк
  const catalog=await pool.query("SELECT org_id,count(*)::int AS n FROM editorial_rubrics WHERE name NOT IN ('Новости','Экопросвещение','ООПТ','Фотодневник','Маршруты','Дайджест','Люди и природа') GROUP BY org_id")
  assert.deepEqual(Object.fromEntries(catalog.rows.map(r=>[r.org_id,r.n])),{parks:28,ministry:26})
  assert.equal((await call(base,'GET',undefined,other)).statusCode,403)
+ const ideaApi='/api/organizations/parks/ideas'
+ const idea={id:randomUUID(),revision:0,title:'Новая тема',description:'Исходные сведения',rubric:'Новости',stage:'research',platforms:['vk','telegram'],format:'Фотоотчёт',priority:'Высокий',origin:'Редактор',season:'Весна'}
+ assert.equal((await call(ideaApi,'PUT',idea)).statusCode,200)
+ const draftId=randomUUID(),derivative=ideaApi+'/'+idea.id+'/material'
+ assert.equal((await call(derivative,'POST',{id:draftId,revision:1})).json().id,draftId)
+ assert.equal((await call(derivative,'POST',{id:draftId,revision:1})).json().id,draftId)
+ assert.equal((await call(ideaApi,'PUT',{...idea,revision:1,stage:'archived'})).statusCode,200)
+ assert.equal((await call(derivative,'POST',{id:randomUUID(),revision:2})).statusCode,409)
+ assert.equal((await call(ideaApi)).json().items.find(i=>i.id===idea.id).materials.length,1)
  const filled=await call(base+'/structure-fill','POST',{title:'Открытие',structure:'Поздравление',category:'Новости',platform:'vk',source:'Встреча в парке прошла в июне.'})
  assert.equal(filled.statusCode,200);assert.deepEqual(filled.json().answers,{'Повод':'Встреча в парке'})
  await pool.query("INSERT INTO channel_templates(org_id,platform,scope,layout,tag) VALUES('parks','vk','','{текст}','')")

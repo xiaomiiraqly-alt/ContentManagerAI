@@ -14,7 +14,6 @@ export async function prepareDeliveryMedia(tx,post,organization,text,root,platfo
     const attachment=await loadAttachment(tx,file,post.approvedFiles?.[file.id],organization,caption,root,platform)
     if(attachment.reason)return attachment
     if(file.id===post.imageAssetId && attachment.kind!=='photo')return {reason:'Общее изображение должно быть PNG или JPEG'}
-    if(platform==='vk' && attachment.kind==='video')return {reason:'Для видео VK используйте ручную выдачу'}
     attachments.push(attachment)
   }
   const documents=attachments.filter(item=>item.kind==='document').length

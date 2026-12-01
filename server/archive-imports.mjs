@@ -1,3 +1,4 @@
+import {registerSocialArchive} from './social-archive.mjs'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {drizzle} from 'drizzle-orm/node-postgres'
@@ -17,6 +18,7 @@ export async function insertArchiveItems(tx,actor,channel,items){
 }
 
 export function registerArchiveImports(app,db,user,requireMaterialEditor,fail){
+  registerSocialArchive(app,db,user,requireMaterialEditor,fail)
   const path='/api/organizations/:id/archive/import-jobs'
   app.post(path,{bodyLimit:32*1024*1024},async(req,res)=>{
     const actor=await user(req),org=req.params.id

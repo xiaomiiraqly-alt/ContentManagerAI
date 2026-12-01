@@ -1,3 +1,4 @@
+import {DispatchOptions,RubricPolicy} from './DispatchOptions'
 import {channelLabel} from './calendar'
 import {useEffect,useState} from 'react'
 import {api} from './Access'
@@ -60,11 +61,11 @@ export function PostDeliveries({post,channels,disabled}){
     if(!busy)readJobs()
     return ()=>{active=false;clearTimeout(timer)}
   },[path,post.revision,open,busy,refreshKey])
-  async function change(channel,job){
+  async function change(channel,job,options={}){
     setBusy(true);setJobs(null);setError('')
     try{
       if(job)await api(path+'/'+job.id+'/cancel','POST',{})
-      else await api(path,'POST',{channel,revision:post.revision})
+      else await api(path,'POST',{channel,revision:post.revision,...options})
     }catch(e){setError(e.message)}
     finally{setBusy(false);setRefreshKey(n=>n+1)}
   }
@@ -92,10 +93,11 @@ export function PostDeliveries({post,channels,disabled}){
       ['vk','max','telegram'].includes(c.platform) && !post.placed?.includes(c.id)).map(c=>{
         const job=jobs.find(j=>j.revision===post.revision && j.channel_id===c.id && j.state==='queued')
         if(jobs.some(j=>j.channel_id===c.id && (['unknown','sending'].includes(j.state) || (j.state==='sent' && j.revision===post.revision))))return null
-        return <button key={c.id} type="button" className="secondary" disabled={busy || disabled} onClick={()=>change(c.id,job)}>
+        return <div key={c.id}>{!job && <DispatchOptions channel={c} targets={targets} disabled={busy || disabled} onQueue={opts=>change(c.id,null,opts)}/>}<button type="button" className="secondary" disabled={busy || disabled} onClick={()=>change(c.id,job)}>
           {job?'Отменить доставку':'Поставить в очередь'} · {channelLabel(c)}
-        </button>
+        </button></div>
       })}
+    {post.status==='ready' && <RubricPolicy organization={post.organization} rubric={post.tag}/>}
     <button type="button" className="secondary" disabled={busy} onClick={()=>{
       setError('');setRefreshKey(n=>n+1)
     }}>Обновить состояние доставки</button>
@@ -106,6 +108,10 @@ export function PostDeliveries({post,channels,disabled}){
       {channels.some(c=>c.id===job.channel_id && c.platform==='vk') && /^-[1-9]\d*_[1-9]\d*$/.test(job.external_id ?? '') &&
         <a className="ml-2 underline" href={'https://vk.com/wall'+job.external_id} target="_blank" rel="noreferrer">Открыть запись VK</a>}
       {job.posted_at &&  <time dateTime={job.posted_at}> · {new Date(job.posted_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</time>}
+      {job.dispatch_at && <small> · Назначено на {new Date(job.dispatch_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</small>}
+      {job.after_channel && <small> · После {channelName(job.after_channel)}</small>}
+      {job.publication_url && !job.publication_url.startsWith('https://vk.com/wall') && <a href={job.publication_url} target="_blank" rel="noreferrer"> Открыть публикацию</a>}
+      {job.attempts?.map((a,i)=><small className="block" key={i}>Попытка {i+1} · {new Date(a.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {labels[a.state]??a.state} {a.detail}</small>)}
       {job.detail && <small className="block">{job.detail}</small>}
       {job.state==='unknown' && <Reconcile externalId={job.external_id ?? job.message_ids?.[0]} onSave={async data=>{
         try{await api(path+'/'+job.id+'/reconcile','POST',data)}

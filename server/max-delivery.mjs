@@ -77,11 +77,11 @@ async function postMessage(target,token,payload,request,deadline){
       if(payload.attachments && (message.body.attachments?.length!==payload.attachments.length ||
         payload.attachments.some((file,i)=>message.body.attachments[i]?.type!==file.type)))
         return {state:'unknown',id:message.body.mid,detail:'Макс вернул ID сообщения. Сверьте состав вложений'}
-      return {state:'sent',id:message.body.mid,at:new Date(message.timestamp).toISOString()}
+      return {state:'sent',...(/^https:\/\/max\.ru\/[^\s]+$/.test(message.url??'')?{url:message.url}:{}),id:message.body.mid,at:new Date(message.timestamp).toISOString()}
     }
     if(payload.attachments && response.status>=400 && response.status<500 && body.code==='attachment.not.ready')return {state:'processing'}
     if(response.status>=400 && response.status<500 && typeof body.code==='string' && body.code)
-      return {state:'failed',detail:'Макс отклонил запрос (код '+response.status+')'}
+      return {state:'failed',...(response.status===429?{retryAfter:60}:{}),detail:'Макс отклонил запрос (код '+response.status+')'}
   }catch{}
   return {state:'unknown',detail:'Проверьте канал перед повторной отправкой'}
 }

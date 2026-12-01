@@ -8,17 +8,25 @@ function attachmentId(value){
 
 async function uploadMedia(file,group,call,request){
   const photo=file.kind==='photo'
-  const type=photo?'photo':'doc'
-  const server=await call(photo?'photos.getWallUploadServer':'docs.getWallUploadServer',{group_id:group})
+  const video=file.kind==='video'
+  const type=video?'video':photo?'photo':'doc'
+  const server=video?await call('video.save',{group_id:group,name:file.name,wallpost:'0',is_private:'1'}):await call(photo?'photos.getWallUploadServer':'docs.getWallUploadServer',{group_id:group})
   if(!server.ok)throw new Error('Upload server unavailable')
   const url=new URL(server.body.response.upload_url)
   if(url.protocol!=='https:' || url.username || url.password || url.port || !/(^|\.)(vk\.com|vk\.ru|userapi\.com|vkuserphoto\.ru)$/.test(url.hostname))
     throw new Error('Invalid upload URL')
   const form=new FormData()
-  form.append(photo?'photo':'file',file.blob,file.name)
+  form.append(video?'video_file':photo?'photo':'file',file.blob,file.name)
   const response=await request(url.href,{method:'POST',redirect:'error',signal:AbortSignal.timeout(60000),body:form})
   if(!response.ok)throw new Error('Upload failed')
   const data=await response.json()
+  if(video){
+    const reservation=server.body.response
+    if(String(reservation.owner_id)!=='-'+group || !Number.isSafeInteger(reservation.video_id) ||
+      data.error || String(data.video_id)!==String(reservation.video_id) || String(data.owner_id)!==String(reservation.owner_id))
+      throw new Error('Invalid video receipt')
+    return attachmentReference('video',{...reservation,id:reservation.video_id})
+  }
   let saved,value
   if(photo){
     if(!data.server || typeof data.photo!=='string' || !data.hash)throw new Error('Invalid photo receipt')
@@ -54,6 +62,7 @@ export async function vkText(target,token,source,request=fetch,jobId,files=[],ca
     if(attachments.length)params.attachments=attachments.map(item=>item.reference).join(',')
     const created=await call('wall.post',params)
     const code=created.body.error?.error_code
+    if(code===6)return {state:'failed',retryAfter:60,detail:'VK отклонил запрос из-за ограничения частоты'}
     if([5,7,15,100,214].includes(code))
       return {state:'failed',detail:'VK отклонил публикацию (код '+code+')'}
     const id=created.body.response?.post_id

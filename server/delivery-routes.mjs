@@ -19,6 +19,15 @@ export function registerDeliveryRoutes(app,db,user,fail) {
       ELSE 'manual' END AS state FROM channels c JOIN memberships m ON m.org_id=c.org_id
       WHERE c.org_id=${org} AND m.user_id=${actor.id} ORDER BY c.id`)).rows
   })
+  app.put('/api/organizations/:id/delivery-policy',async req=>{
+    const actor=await user(req),org=req.params.id
+    const p=z.object({rubric:z.string().trim().max(160),grace:z.number().int().min(1).max(10080),action:z.enum(['review','skip','send'])}).parse(req.body)
+    const result=await db.execute(sql`INSERT INTO delivery_rubric_policies(org_id,rubric,grace_minutes,action)
+      SELECT ${org},${p.rubric},${p.grace},${p.action} WHERE EXISTS(SELECT 1 FROM memberships WHERE org_id=${org} AND user_id=${actor.id} AND role='admin')
+      ON CONFLICT(org_id,rubric) DO UPDATE SET grace_minutes=excluded.grace_minutes,action=excluded.action RETURNING rubric`)
+    if(!result.rowCount)fail(403,'Требуются права администратора учреждения.')
+    return {ok:true}
+  })
   app.get('/api/delivery-control',async req=>{
     const actor=await user(req)
     return (await db.execute(sql`SELECT paused,revision,(SELECT recovery_id FROM restore_delivery_guard WHERE singleton) AS "recoveryId",${globalAdmin(actor)} AS editable FROM delivery_control`)).rows[0]
@@ -38,14 +47,17 @@ export function registerDeliveryRoutes(app,db,user,fail) {
   app.get('/api/posts/:id/deliveries',async req=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id)
     return (await db.execute(sql`SELECT d.id,d.channel_id,d.revision,
-      CASE WHEN ${staleSend} THEN 'unknown' ELSE d.state END AS state,d.cancel_reason,d.message_ids,d.external_id,d.posted_at,
+      CASE WHEN ${staleSend} THEN 'unknown' ELSE d.state END AS state,d.dispatch_at,d.after_channel,d.expires_at,d.next_attempt_at,d.attempts,d.publication_url,d.cancel_reason,d.message_ids,d.external_id,d.posted_at,
       CASE WHEN ${staleSend} THEN 'Обработчик не записал результат' ELSE d.detail END AS detail FROM channel_deliveries d
       JOIN materials p ON p.id=d.material_id JOIN memberships m ON m.org_id=p.org_id AND m.user_id=${actor.id}
       WHERE p.id=${id} ORDER BY d.requested_at DESC,d.id`)).rows
   })
   app.post('/api/posts/:id/deliveries',async req=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id)
-    const {revision,channel}=z.object({revision:z.number().int().positive(),channel:z.string().min(1)}).parse(req.body)
+    const {revision,channel,when,at,after}=z.object({revision:z.number().int().positive(),channel:z.string().min(1),
+      when:z.enum(['calendar','now','at']).default('calendar'),at:z.iso.datetime().optional(),after:z.string().optional()}).parse(req.body)
+    if(when==='at' && !at)fail(422,'Укажите время доставки.')
+    if(after===channel)fail(422,'Канал не может ожидать самого себя.')
     return db.transaction(async tx=>{
       const post=(await tx.execute(sql`SELECT p.*,m.role FROM materials p JOIN memberships m ON m.org_id=p.org_id
         WHERE p.id=${id} AND m.user_id=${actor.id} FOR UPDATE OF p FOR SHARE OF m`)).rows[0]
@@ -55,10 +67,24 @@ export function registerDeliveryRoutes(app,db,user,fail) {
       const target=(await tx.execute(sql`SELECT platform,external_id FROM channels WHERE id=${channel} AND org_id=${post.org_id} FOR SHARE`)).rows[0]
       if(!target || !post.content.platforms.includes(target.platform) || !['telegram','vk','max'].includes(target.platform))
         fail(422,'Для этой площадки доступна ручная выдача')
+      if(after){
+        const previous=await tx.execute(sql`SELECT 1 FROM channels WHERE org_id=${post.org_id} AND id=${after}
+          AND platform=ANY(${sql`ARRAY[${sql.join(post.content.platforms.map(p=>sql`${p}`),sql`,`)}]::text[]`})`)
+        if(!previous.rowCount)fail(422,'Предыдущий канал отсутствует в согласованной версии.')
+        const cycle=await tx.execute(sql`WITH RECURSIVE links(ch) AS (
+          SELECT ${after}::text UNION SELECT d.after_channel FROM channel_deliveries d JOIN links ON links.ch=d.channel_id
+          WHERE d.material_id=${id} AND d.revision=${revision} AND d.state='queued' AND d.after_channel IS NOT NULL)
+          SELECT 1 FROM links WHERE ch=${channel}`)
+        if(cycle.rowCount)fail(422,'Такой порядок создаёт цикл ожидания.')
+      }
+      const policy=(await tx.execute(sql`SELECT * FROM delivery_rubric_policies WHERE org_id=${post.org_id} AND rubric=${post.content.tag ?? ''}`)).rows[0]
+      const dispatch=when==='now'?sql`now()`:when==='at'?sql`${at}::timestamptz`:sql`NULL::timestamptz`
+      const planned=post.planned_on?sql`(${post.planned_on}::date+coalesce(nullif(${post.content.time ?? ''},''),'00:00')::time) AT TIME ZONE 'Europe/Moscow'`:sql`now()`
       const unresolved=await tx.execute(sql`SELECT 1 FROM channel_deliveries WHERE material_id=${id} AND channel_id=${channel} AND state IN ('sending','unknown')`)
       if(unresolved.rowCount)fail(409,'Предыдущая отправка требует сверки')
-      return (await tx.execute(sql`INSERT INTO channel_deliveries(id,material_id,revision,channel_id,requested_by,target)
-        VALUES(${randomUUID()},${id},${revision},${channel},${actor.id},${target.external_id})
+      return (await tx.execute(sql`INSERT INTO channel_deliveries(id,material_id,revision,channel_id,requested_by,target,dispatch_at,after_channel,expires_at,overdue_action)
+        VALUES(${randomUUID()},${id},${revision},${channel},${actor.id},${target.external_id},${dispatch},${after??null},
+          coalesce(${dispatch},${planned}) + (${policy?.grace_minutes??null}::int * interval '1 minute'),${policy?.action??'review'})
         ON CONFLICT(material_id,revision,channel_id) WHERE state='queued'
         DO UPDATE SET channel_id=excluded.channel_id RETURNING id,state`)).rows[0]
     })

@@ -1,5 +1,7 @@
 import {channelLabel} from './calendar'
 import {ArchiveImports} from './ArchiveImports'
+import {SocialArchive} from './SocialArchive'
+import {telegramArchive} from './telegram-archive'
 import {CatalogSettings} from './EditorialCatalog'
 import {RubricCatalog} from './RubricCatalog'
 import {EditorPrompts,CorrectionRule} from './EditorPrompts'
@@ -237,7 +239,8 @@ function PublicationArchive({org,channels,onReuse}) {
     setBusy(true)
     try {
       if(file.size>30*1024*1024) throw new Error('Файл должен быть не больше 30 МБ')
-      const items=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
+      const raw=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
+      const items=Array.isArray(raw)?raw:telegramArchive(raw,channels.find(c=>c.id===fields.get('channel')))
       if(!Array.isArray(items) || !items.length || items.length>10000) throw new Error('В файле должен быть массив от 1 до 10 000 публикаций.')
       const channel=fields.get('channel')
       if(items.length>500 || file.size>1024*1024){
@@ -268,8 +271,10 @@ function PublicationArchive({org,channels,onReuse}) {
       <button className="secondary">Добавить в архив</button>
     </fieldset></form>
     <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
+    <SocialArchive channels={channels.filter(c=>c.org_id===org.id)} path={path} onSaved={()=>load()}/>
       <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
       <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
+      <p>Для Telegram выберите JSON-выгрузку одного канала из Telegram Desktop. Bot API не предоставляет историю канала. Импортируются сообщения с текстом или подписью.</p>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
         <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
         <label>Файл архива<input type="file" name="archive" accept=".json,application/json" onChange={()=>{importAttempt.current=null}} required/></label>

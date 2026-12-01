@@ -33,10 +33,18 @@ export async function deliverText(db,platform,config,request=fetch) {
       AND NOT coalesce((p.content->'placed') ? c.id,false)
       AND NOT EXISTS(SELECT 1 FROM interagency_release_windows w WHERE w.target_material_id=p.id
         AND (w.release_at IS NULL OR w.release_at>now() OR NOT(c.platform=ANY(w.platforms))))
-      AND (p.planned_on IS NULL OR (p.planned_on+coalesce(nullif(p.content->>'time',''),'00:00')::time) AT TIME ZONE 'Europe/Moscow' <=now())
+      AND coalesce(d.dispatch_at,(p.planned_on+coalesce(nullif(p.content->>'time',''),'00:00')::time) AT TIME ZONE 'Europe/Moscow','-infinity') <=now()
+      AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=now())
+      AND (d.after_channel IS NULL OR EXISTS(SELECT 1 FROM confirmed_channel_placements prev WHERE
+        prev.material_id=p.id AND prev.revision=p.revision AND prev.channel_id=d.after_channel))
       AND NOT EXISTS(SELECT 1 FROM channel_deliveries x WHERE x.material_id=p.id AND x.channel_id=c.id AND x.state IN ('sending','unknown'))
       ORDER BY d.requested_at,d.id LIMIT 1 FOR UPDATE OF p,d SKIP LOCKED`)).rows[0]
     if(!row)return
+    if(row.expires_at && new Date(row.expires_at)<=new Date() && row.overdue_action!=='send'){
+      await tx.execute(sql`UPDATE channel_deliveries SET state=${row.overdue_action==='skip'?'cancelled':'manual'},
+        cancel_reason='overdue',detail='Истёк срок по политике рубрики. Для переноса задайте новое время.' WHERE id=${row.id}`)
+      return
+    }
     const post=row.snapshot,text=publicationText(post,platform)
     const hasMedia=post.image || post.imageAssetId || post.channelFiles?.[platform]?.length
     let prepared={text}
@@ -50,7 +58,7 @@ export async function deliverText(db,platform,config,request=fetch) {
       await tx.execute(sql`UPDATE channel_deliveries SET state='manual',detail=${prepared.reason} WHERE id=${row.id}`)
       return
     }
-    await tx.execute(sql`UPDATE channel_deliveries SET state='sending',started_at=now() WHERE id=${row.id}`)
+    await tx.execute(sql`UPDATE channel_deliveries SET state='sending',started_at=now(),attempt_count=attempt_count+1 WHERE id=${row.id}`)
     return {...row,...prepared}
   })
   if(!job)return
@@ -60,6 +68,9 @@ export async function deliverText(db,platform,config,request=fetch) {
       JOIN channels c ON c.id=d.channel_id AND c.org_id=p.org_id JOIN memberships m ON m.org_id=p.org_id AND m.user_id=d.requested_by
       JOIN users u ON u.id=m.user_id CROSS JOIN delivery_control gate WHERE d.id=${job.id} AND d.state='sending' AND d.started_at>=now()-interval '2 minutes'
       AND NOT gate.paused AND EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL) AND p.revision=d.revision AND p.content->>'status'='ready' AND c.external_id=d.target
+      AND (d.expires_at IS NULL OR d.overdue_action='send' OR now()<d.expires_at)
+      AND NOT EXISTS(SELECT 1 FROM interagency_release_windows w WHERE w.target_material_id=p.id
+        AND (w.release_at IS NULL OR w.release_at>now() OR NOT(c.platform=ANY(w.platforms))))
       AND m.role IN ('approver','admin') AND NOT u.disabled AND NOT coalesce((p.content->'placed') ? c.id,false)`)
     return Boolean(check.rowCount)
   }
@@ -68,7 +79,11 @@ export async function deliverText(db,platform,config,request=fetch) {
     : {state:'cancelled',detail:'Разрешение на отправку изменилось до обращения к площадке'}
   await db.transaction(async tx=>{
     const material=(await tx.execute(sql`SELECT revision,content FROM materials WHERE id=${job.material_id} FOR UPDATE`)).rows[0]
-    const recorded=await tx.execute(sql`UPDATE channel_deliveries SET state=${result.state},detail=${result.detail ?? null},
+    const retry=result.state==='failed' && result.retryAfter && job.attempt_count<2
+    const link=result.state==='sent' && (platform==='vk'?'https://vk.com/wall'+result.id:platform==='telegram'?'https://t.me/c/'+job.target.slice(4)+'/'+result.id:result.url)
+    const recorded=await tx.execute(sql`UPDATE channel_deliveries SET state=${retry?'queued':result.state},publication_url=${link||null},
+      next_attempt_at=CASE WHEN ${Boolean(retry)} THEN now()+(${Math.min(86400,Math.max(60*(job.attempt_count+1),Number(result.retryAfter)||0))}::int * interval '1 second') END,
+      attempts=attempts || ${JSON.stringify([{at:new Date().toISOString(),state:result.state,id:result.id??null,detail:result.detail??null}])}::jsonb,detail=${result.detail ?? null},
       message_ids=${JSON.stringify(result.ids ?? [])}::jsonb,external_id=${result.id ?? null},posted_at=${result.at ?? null} WHERE id=${job.id} AND state='sending' RETURNING id`)
     if(!recorded.rowCount || result.state!=='sent' || material.revision!==job.revision)return
     const post=material.content

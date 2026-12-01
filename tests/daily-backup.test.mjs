@@ -43,3 +43,25 @@ test('daily snapshot restores services on failure and rotates only after verific
   await promisify(execFile)(process.execPath,['server/backup-archive.mjs','decrypt',join(root,archive),join(root,'copy')])
   assert.equal(await readFile(join(root,'copy'),'utf8'),'snapshot fixture')
 })
+
+test('independent mount confirms the transferred ciphertext before retention',async t=>{
+  const {independentMount,replicateBackup}=await import('../server/backup-replica.mjs')
+  const root=await mkdtemp(join(tmpdir(),'cm-replica-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  await assert.rejects(independentMount(root,root),/не смонтирован/)
+  const destination='/dev/shm'
+  try{await independentMount(root,destination)}catch{return t.skip('requires an independent writable tmpfs')}
+  const filename='contentmanager-'+new Date().toISOString().replaceAll(':','-')+'.enc',dst=join(destination,filename)
+  const env={...process.env,BACKUP_KEY_HEX:randomBytes(32).toString('hex')},crypt='server/backup-archive.mjs'
+  const exec=promisify(execFile)
+  const source=join(root,'input')
+  await writeFile(source,'coordinated database and originals')
+  await exec(process.execPath,[crypt,'encrypt',source,join(root,filename)],{env})
+  // Far-past test cutoff preserves every other archive on the shared tmpfs.
+  const date=new Date('1970-01-01')
+  await assert.rejects(replicateBackup(root,filename,destination,async()=>{throw Error('failed authentication')},date))
+  await assert.rejects(readFile(dst),{code:'ENOENT'})
+  t.after(()=>rm(dst,{force:true}))
+  await replicateBackup(root,filename,destination,p=>exec(process.execPath,[crypt,'verify',p],{env}),date)
+  assert.deepEqual(await readFile(dst),await readFile(join(root,filename)))
+})

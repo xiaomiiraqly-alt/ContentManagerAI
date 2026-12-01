@@ -1,3 +1,5 @@
+import {registerPhotoAnalysis} from './photo-analysis.mjs'
+import {registerVisualLayouts} from './visual-layout.mjs'
 import {registerMediaPreview} from './media-preview.mjs'
 import {resolve} from 'node:path'
 import {sql} from 'drizzle-orm'
@@ -12,6 +14,8 @@ const filters=z.object({q:z.string().trim().max(200).default(''),folder:z.string
 const pageSize=30
 
 export function registerMediaLibrary(app,db,user,fail){
+  registerPhotoAnalysis(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
+  registerVisualLayouts(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
   registerMediaPreview(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
   const base='/api/organizations/:id/media-library'
   async function member(tx,org,actor,write=false){

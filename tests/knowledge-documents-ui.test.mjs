@@ -35,6 +35,7 @@ test('База знаний загружает проверенный файл, 
       if(req.method()==='POST')calls.push([path,req.postDataJSON()])
       if(path==='/api/assets')return route.fulfill({json:{id:assetId,state:'quarantine'}})
       if(path==='/api/assets/'+assetId)return route.fulfill({json:{state:clean?'clean':'quarantine'}})
+      if(req.method()==='GET' && /^\/api\/organizations\/(parks|ministry)\/knowledge-references$/.test(path))return route.fulfill({json:[]})
       if(path==='/api/organizations/parks/knowledge-documents'){
         if(req.method()==='POST'){indexed=true;return route.fulfill({json:{id:docId,revision:1}})}
         return route.fulfill({json:{documents:indexed?[{id:docId,title:'Отчёт',revision:1,pages:2,format:'xlsx',assetId}]:[],

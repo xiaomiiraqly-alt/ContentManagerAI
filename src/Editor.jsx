@@ -648,7 +648,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       }
       const hashtags = result.hashtags.join(' ') || draft.hashtags
       setDraft((previous) => ({ ...previous, ...attribution, hashtags,
-        ...(action === 'generate' ? { body: result.body } : {}),
+        ...(action === 'generate' ? {body:result.body,generatedCitations:(result.citations??[]).map(({quote,source})=>({quote,sourceId:source?evidence[source-1]?.id:null}))}: {}),
         ...(action === 'hashtags' ? {} : { versions: { ...makeVersions(result.body, result.versions, hashtags), ...previous.versions } }),
       }))
       tell(action === 'hashtags' ? 'Хештеги добавлены в отдельное поле.' : 'Обработка завершена. Ранее подготовленные версии сохранены.')
@@ -770,6 +770,13 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Напиши текст или начни с заголовка и рубрики" />
             </div>
             {draft.lastEditorialContext?.org===draft.organization && <EditorialContext value={draft.lastEditorialContext}/>}
+            {draft.generatedCitations?.length>0 && <details className="wide"><summary>Источники утверждений ИИ</summary>
+              <p>Проверьте, подтверждает ли выдержка утверждение. Связи предложены моделью.</p>
+              {draft.generatedCitations.map(({quote,sourceId},index)=>{
+                const source=draft.sources?.find(item=>item.id===sourceId)
+                return <section key={index}><blockquote>{quote}</blockquote>{!draft.body.includes(quote) && <small>Формулировка изменена.</small>}
+                  {source?<SourceCitation item={source}/>:<p>Требуется источник.</p>}</section>
+              })}</details>}
             {draft.sources?.length>0 && <fieldset className="wide"><legend>Источники для локального ИИ</legend>
               <p>Выберите до восьми выдержек. Модель получит их текст и даты, а также заметку о расхождении, если она есть.</p>
               {draft.sources.map(source=><label key={source.id} className="flex items-start gap-2">

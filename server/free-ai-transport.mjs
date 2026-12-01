@@ -104,13 +104,16 @@ export async function requestGatewayJson(url,{access='public',method='POST',head
 }
 
 // llama.cpp compiles this schema to a grammar, including the actual platform keys.
-function editorialFormat({action,channels}) {
+function editorialFormat({action,channels,evidence}) {
   const string={type:'string',minLength:1}
   const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false})
   const channelsObject=()=>object(Object.fromEntries(channels.map(channel=>[channel,string])))
   const hashtags={type:'array',items:string,minItems:1,maxItems:8}
   let schema
-  if(action==='generate')schema=object({body:string,versions:channelsObject(),hashtags})
+  if(action==='generate'){
+    const citations={type:'array',minItems:1,maxItems:30,items:object({quote:string,source:{type:['integer','null'],minimum:1,maximum:evidence?.length??8}})}
+    schema=object({body:string,versions:channelsObject(),hashtags,...(evidence?.length?{citations}:{})})
+  }
   if(action==='adapt')schema=object({versions:channelsObject()})
   if(action==='revise')schema=object({body:string})
   if(action==='hashtags')schema=object({hashtags})

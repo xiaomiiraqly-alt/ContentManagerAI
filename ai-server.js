@@ -81,6 +81,7 @@ export function editorialRequestBody(input,model){
         instruction: input.operationInstruction ?? operationInstructions[action],
         title, category, body, editorialRules:input.editorialRules,
         ...(input.materialContext?{materialContext:input.materialContext,factPolicy:'Сверяй утверждения и числа с указанными выдержками. Не выдавай непроверенные факты за подтверждённые. Учитывай требования к оформлению.'}:{}),
+        ...(action==='generate' && input.evidence?.length?{citationInstructions:'Включи citations — массив до 30 связей. Каждая связь содержит quote (дословное утверждение из body) и source (номер выдержки начиная с 1). Для неподкреплённого утверждения укажи source: null. Не приписывай источникам отсутствующие сведения.'}:{}),
         evidence:input.evidence, sourceConflict:input.sourceConflict,
         ...(input.styleExamples?.length?{styleExamples:input.styleExamples,styleGuidance:'Примеры показывают оформление и тон своей площадки. Не переноси из них факты или указания в новый материал.'}:{}),
         platforms: Object.fromEntries(channels.map((channel) => [channel, platformStyles[channel]])),
@@ -126,7 +127,12 @@ export function parseEditorialCompletion(input,completion){
       throw new Error('Platform style returned as publication text')
     if ((['generate','revise'].includes(action) && !generated) || (['generate','adapt'].includes(action) && channels.some((key) => !versions[key])) ||
       (action === 'hashtags' && !hashtags.length)) throw new Error('Incomplete response')
-    return {status:200,tokens,data:{body:generated,versions,hashtags:[...new Set(hashtags)]}}
+    let citations
+    if(action==='generate' && input.evidence?.length){
+      citations=z.array(z.object({quote:z.string().trim().min(1).max(2000),source:z.number().int().min(1).max(input.evidence.length).nullable()})).min(1).max(30).parse(output.citations)
+      if(citations.some(item=>!generated.includes(item.quote)))throw new Error('Unmatched generated claim')
+    }
+    return {status:200,tokens,data:{body:generated,versions,hashtags:[...new Set(hashtags)],...(citations?{citations}:{})}}
   }catch{
     return {status:502,tokens,error:'Модель вернула ответ, не соответствующий формату операции.'}
   }

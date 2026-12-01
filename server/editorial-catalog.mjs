@@ -1,6 +1,6 @@
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
-import {editorialFields,setupSteps,inheritedRules} from '../src/editorial-fields.js'
+import {editorialFields,setupSteps,inheritedRules,matchesStructure} from '../src/editorial-fields.js'
 
 const text=z.string().trim().max(2000)
 const number=(max)=>z.string().regex(/^$|^\d{1,6}$/).refine(v=>!v||Number(v)<=max)
@@ -33,11 +33,15 @@ export async function productionContext(db,org,tag,platforms){
   const settings=await latest(db,org)
   const rubric=(await db.execute(sql`SELECT details FROM editorial_rubrics WHERE org_id=${org} AND name=${tag||''}`)).rows[0]?.details||{}
   const profile=settings.find(s=>s.kind==='profile')?.value||{}
-  const groups=[['Профиль',profile],['Рубрика',rubric],...(platforms||[]).flatMap(p=>[[p,catalogContext(settings,tag,p).values],[p,settings.find(s=>s.kind==='channel'&&s.scope===p)?.value||{}]])]
+  const scopes=(platforms||[]).map(p=>catalogContext(settings,tag,p).values.structure).filter(Boolean)
+  const structures=scopes.length?(await db.execute(sql`SELECT title,sections FROM editorial_structures WHERE title IN (SELECT jsonb_array_elements_text(${JSON.stringify(scopes)}::jsonb))`)).rows:[]
+  const groups=[['Схемы',Object.fromEntries(structures.map(s=>[s.title,s.sections.join(' → ')]))],['Профиль',profile],['Рубрика',rubric],...(platforms||[]).flatMap(p=>[[p,catalogContext(settings,tag,p).values],[p,settings.find(s=>s.kind==='channel'&&s.scope===p)?.value||{}]])]
   return groups.flatMap(([label,group])=>Object.entries(group).filter(([k,v])=>v && !['logo','brandbook','palette','color','icon'].includes(k))
     .map(([k,v])=>label+' · '+(editorialFields.profile[k]||editorialFields.layer[k]||editorialFields.rubric[k]||editorialFields.channel[k]||k)+': '+v)).join('\n')
 }
-export function registerEditorialCatalog(app,db,user,fail){
+async function editorialModel(...args){const {runEditorialAi}=await import('./editorial-ai.mjs');return runEditorialAi(...args)}
+
+export function registerEditorialCatalog(app,db,user,fail,runModel=editorialModel){
   const base='/api/organizations/:id/editorial-catalog'
   async function access(db,req,admin=false){
     const actor=await user(req),org=z.string().max(120).parse(req.params.id)
@@ -48,6 +52,24 @@ export function registerEditorialCatalog(app,db,user,fail){
   app.get(base,async req=>{
     const {org}=await access(db,req)
     return {settings:await latest(db,org),structures:(await db.execute(sql`SELECT title,sections FROM editorial_structures ORDER BY title`)).rows}
+  })
+  app.post(base+'/structure-fill',async(req,res)=>{
+    const {org,actor}=await access(db,req)
+    const input=z.strictObject({title:z.string().min(1).max(180),structure:z.string().max(180),
+      category:z.string().max(120),platform:z.string().max(64),source:z.string().trim().min(1).max(30000)}).parse(req.body)
+    const accessRow=(await db.execute(sql`SELECT 1 FROM memberships m JOIN channels c USING(org_id)
+      WHERE m.org_id=${org} AND m.user_id=${actor.id} AND m.role IN ('editor','admin','approver') AND c.platform=${input.platform}`)).rows[0]
+    if(!accessRow)fail(403,'Недостаточно прав для работы с текстом канала.')
+    const structure=(await db.execute(sql`SELECT sections FROM editorial_structures WHERE title=${input.structure}`)).rows[0]
+    if(!structure)fail(422,'Выберите существующую схему.')
+    const instruction='Заполни разделы '+JSON.stringify(structure.sections)+' исключительно точными непрерывными цитатами из исходного текста. Для отсутствующих сведений оставь пустую строку. Верни внутри поля text строку JSON с ключами, точно совпадающими с названиями разделов.'
+    const output=await runModel(db,actor,{organization:org,action:'revise',title:input.title,category:input.category,
+      channels:[input.platform],body:input.source,evidence:[],allowExternal:false},{previewPrompt:{draft:true,instruction}})
+    if(!output.data||output.status!==200)return res.code(output.status||503).send({error:output.error||'Модель сейчас недоступна.'})
+    let fields
+    try{fields=JSON.parse(output.data.text)}catch{fail(422,'Модель не вернула поля схемы. Сохраните собственные значения или повторите запрос.')}
+    if(!fields||Array.isArray(fields)||typeof fields!=='object')fail(422,'Проверьте ответ модели.')
+    return {answers:Object.fromEntries(structure.sections.filter(name=>typeof fields[name]==='string'&&fields[name].trim()&&input.source.includes(fields[name])).map(name=>[name,fields[name]]))}
   })
   app.put(base,async req=>db.transaction(async tx=>{
     const {org,actor}=await access(tx,req,true)
@@ -90,6 +112,14 @@ export function registerEditorialCatalog(app,db,user,fail){
 }
 
 export async function checkRubricRelease(tx,org,post,action,fail){
+  if(post.strictStructure){
+    const structure=(await tx.execute(sql`SELECT sections FROM editorial_structures WHERE title=${post.strictStructure.title}`)).rows[0]
+    if(!structure)fail(422,'Выберите существующую обязательную схему.')
+    for(const platform of post.platforms){
+      if(!matchesStructure(post.versions?.[platform]??post.body,structure.sections))
+        fail(422,'Заполните все разделы схемы в установленном порядке для '+platform+'.')
+    }
+  }
   const found=(await tx.execute(sql`SELECT details FROM editorial_rubrics WHERE org_id=${org} AND name=${post.tag||''} FOR SHARE`)).rows[0]
   if(!found)return
   const rules=found.details||{}

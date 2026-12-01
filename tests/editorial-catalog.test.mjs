@@ -37,13 +37,22 @@ test('миграция сохраняет черновики и настройк
  await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'admin','x'),($2,'other','x')",[admin,other])
  await pool.query("INSERT INTO memberships VALUES($1,'parks','admin'),($2,'ministry','editor')",[admin,other])
  const fail=(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})}
- registerEditorialCatalog(app,db,async req=>({id:req.headers.actor}),fail)
+ registerEditorialCatalog(app,db,async req=>({id:req.headers.actor}),fail,async(db,actor,input)=>{
+   assert.equal(input.allowExternal,false)
+   return {status:200,data:{text:JSON.stringify({'Повод':'Встреча в парке','Пожелания':'Добавленное моделью пожелание'})}}
+ })
  const base='/api/organizations/parks/editorial-catalog'
  const call=(url,method='GET',payload,actor=admin)=>app.inject({method,url,payload,headers:{actor}})
  assert.equal((await call(base)).json().structures.length,18)
  const catalog=await pool.query("SELECT org_id,count(*)::int AS n FROM editorial_rubrics WHERE name NOT IN ('Новости','Экопросвещение','ООПТ','Фотодневник','Маршруты','Дайджест','Люди и природа') GROUP BY org_id")
  assert.deepEqual(Object.fromEntries(catalog.rows.map(r=>[r.org_id,r.n])),{parks:28,ministry:26})
  assert.equal((await call(base,'GET',undefined,other)).statusCode,403)
+ const filled=await call(base+'/structure-fill','POST',{title:'Открытие',structure:'Поздравление',category:'Новости',platform:'vk',source:'Встреча в парке прошла в июне.'})
+ assert.equal(filled.statusCode,200);assert.deepEqual(filled.json().answers,{'Повод':'Встреча в парке'})
+ await pool.query("INSERT INTO channel_templates(org_id,platform,scope,layout,tag) VALUES('parks','vk','','{текст}','')")
+ await pool.query("UPDATE channel_templates SET layout='{текст} {тег}',revision=2 WHERE org_id='parks' AND platform='vk'")
+ assert.deepEqual((await call(base+'/layouts?platform=vk')).json().map(r=>r.revision),[2,1])
+
  assert.equal((await call(base+'?kind=profile','PUT',{revision:0,value:{audience:'Туристы'}})).statusCode,200)
  assert.equal((await call(base+'?kind=profile','PUT',{revision:0,value:{audience:'X'}})).statusCode,409)
  assert.match(await productionContext(db,'parks','Новости',['vk']),/Туристы/)

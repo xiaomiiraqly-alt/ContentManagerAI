@@ -54,16 +54,27 @@ export function inheritedRules(layers) {
 
 export function versionWarnings(post,platform,text,files,channel={},rubric={}){
   const messages=[]
-  const limits={telegram:[files.length?1024:4096,10],max:[4000,10],vk:[16384,10]}
+  const limits={telegram:[files.length?1024:4096,10],max:[4000,12],vk:[16384,10]}
   const [characters,attachments]=limits[platform]||[Infinity,Infinity]
   const max=Math.min(Number(channel.maxLength)||Infinity,characters)
   if(Array.from(text).length>max)messages.push('Превышен допустимый объём: '+max+' символов.')
-  if(files.length>Math.min(Number(channel.maxFiles ?? Infinity),attachments))messages.push('Слишком много вложений.')
+  if(files.length>Math.min(channel.maxFiles===''?Infinity:Number(channel.maxFiles ?? Infinity),attachments))messages.push('Слишком много вложений.')
+  const mediaKinds=files.map(file=>{
+    if(!file.name || file.variantOf || /\.(?:png|jpe?g)$/i.test(file.name))return 'photo'
+    if(/\.mp4$/i.test(file.name))return 'video'
+    return 'document'
+  })
+  const docs=mediaKinds.filter(k=>k==='document').length
+  if(platform!=='vk' && docs && docs<files.length)messages.push('Для автоматической отправки документы нужно отделить от фотографий и видео.')
+  if(platform==='max' && docs>1)messages.push('В одну автоматическую публикацию MAX можно включить один документ.')
+  if(files.some(f=>/\.(?:webp|gif|tiff?|bmp|avif)$/i.test(f.name||'')))messages.push('Для автоматической отправки в качестве фотографии используйте PNG или JPEG.')
   const allowed=(channel.formats||'').toLowerCase().split(/[ ,]+/).filter(Boolean)
   if(allowed.length && files.some(f=>f.name&&!allowed.includes(f.name.split('.').pop().toLowerCase())))messages.push('Тип вложения отсутствует в списке форматов канала.')
   for(const tag of [channel.hashtags,rubric.hashtags].filter(Boolean).join(' ').split(/\s+/).filter(Boolean))
     if(!text.includes(tag))messages.push('Отсутствует обязательный хештег '+tag)
   if(/<\/?[a-z][^>]*>/i.test(text))messages.push('HTML-разметка может быть выведена как обычный текст.')
+  if(post.strictStructure?.sections && !matchesStructure(text,post.strictStructure.sections))
+    messages.push('Текст не соблюдает последовательность и заполнение разделов строгой схемы.')
   if(/\{[^{}]+\}|\[Заполнить[^\]]*\]/i.test(text))messages.push('Остались незаполненные поля шаблона.')
   if(rubric.channels && !rubric.channels.split(/[ ,]+/).includes(platform))messages.push('Площадка не разрешена для рубрики.')
   if(Number(rubric.facts)>(post.facts||[]).filter(f=>f.verified).length)messages.push('Недостаточно подтверждённых фактов по требованиям рубрики.')
@@ -82,4 +93,15 @@ export function adaptationChanges(source,versions,facts=[]){
     const added=[...present].filter(n=>!validNumbers.has(n))
     return missing.length||added.length?[{channel,missing,added}]:[]
   })
+}
+
+export function matchesStructure(text,sections){
+  const lines=String(text).split(/\r?\n/).map(x=>x.trim())
+  let previous=-1
+  for(const name of sections){
+    const index=lines.indexOf(name,previous+1)
+    if(index<0 || previous>=0&&!lines.slice(previous+1,index).some(Boolean))return false
+    previous=index
+  }
+  return previous>=0 && lines.slice(previous+1).some(Boolean) && !/\[Заполнить[^\]]*\]/i.test(text)
 }

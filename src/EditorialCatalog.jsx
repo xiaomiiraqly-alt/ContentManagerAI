@@ -105,6 +105,7 @@ export function TextEditions({id,draft,onRestore}){
 
 export function StructureFields({data,draft,current,updateBody}){
  const [chosen,setChosen]=useState(''),[answers,setAnswers]=useState({}),[strict,setStrict]=useState(true)
+ const [filling,setFilling]=useState(false),[message,setMessage]=useState('')
  if(!data)return null
  const scope=['workspace','organization','rubric:'+draft.tag,'channel:'+current]
  const {values}=inheritedRules(scope.map(s=>[s,data.settings.find(r=>r.kind==='layer'&&r.scope===s)?.value]))
@@ -113,11 +114,22 @@ export function StructureFields({data,draft,current,updateBody}){
  if(!structure)return null
  const fields=structure.sections,filled=answers[title]||{}
  const result=fields.map(f=>f+'\n'+(filled[f]?.trim()||'[Заполнить: '+f+']')).join('\n\n')
+ async function fill(){
+   setFilling(true);setMessage('')
+   try{
+     const {answers:parts}=await api('/organizations/'+draft.organization+'/editorial-catalog/structure-fill','POST',
+       {title:draft.title,structure:title,category:draft.tag||'',platform:current,source:draft.body})
+     setAnswers(prev=>({...prev,[title]:{...parts,...Object.fromEntries(Object.entries(prev[title]||{}).filter(([,v])=>v?.trim()))}}))
+     setMessage('Подобрано выдержек из исходника: '+Object.keys(parts).length+'. Проверьте разделы перед вставкой.')
+   }catch(e){setMessage(e.message)}finally{setFilling(false)}
+ }
  return <details><summary>Заполнить текстовую схему</summary><label>Схема<select value={title} onChange={e=>setChosen(e.target.value)}>{data.structures.map(s=><option key={s.title}>{s.title}</option>)}</select></label>
+ <button type="button" className="secondary" disabled={filling||!draft.body?.trim()||!draft.title?.trim()||!current} onClick={fill}>Заполнить выдержками из общего текста с ИИ</button><span role="status">{message}</span>
  {fields.map(f=><label key={f}>{f}<textarea value={filled[f]||''} onChange={e=>setAnswers({...answers,[title]:{...filled,[f]:e.target.value}})}/></label>)}
  <label><input type="checkbox" checked={strict} onChange={e=>setStrict(e.target.checked)}/> Требовать заполнения всех разделов</label>
  <pre className="whitespace-pre-wrap">{result}</pre><button type="button" className="secondary" disabled={strict&&fields.some(f=>!filled[f]?.trim())}
- onClick={()=>{if(!draft.body||window.confirm('Заменить общий текст заполненной схемой?'))updateBody(result)}}>Вставить в общий текст</button></details>
+ onClick={()=>{if(!draft.body||window.confirm('Заменить общий текст заполненной схемой?'))updateBody(result,strict?{title,sections:fields}:null)}}>Вставить в общий текст</button>
+ {draft.strictStructure&&<button type="button" className="secondary" onClick={()=>updateBody(draft.body,null)}>Снять обязательную схему «{draft.strictStructure.title}»</button>}</details>
 }
 
 export function PreviewChecks({draft,platform,data,rubric}){

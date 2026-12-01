@@ -36,8 +36,6 @@ export function registerIntakeProduction(app,db,user,access,fail,generate=runEdi
     const row=await db.transaction(async tx=>{await access(tx,actor,org,true);return source(tx,org,id)})
     let claims=row.parts.flatMap(p=>p.split(/(?<=[.!?])\s+|\n+/)).map(p=>p.trim()).filter(p=>p && p.length<=2000)
     const details=row.content.intakeDetails ?? {}
-    const missing=[['Дата события',row.content.eventDate],['Место',details.place],['Участники',details.participants],
-      ['Результат',details.result],['Источник',details.reference]].filter(([,v])=>!v).map(([v])=>v)
     const literal=literalDetails(row.parts)
     const choices=await intakeChoices(db,org,actor)
     let suggestion={date:row.content.eventDate||literal.date,place:details.place||'',participants:details.participants||literal.participants,result:details.result||'',
@@ -62,6 +60,8 @@ export function registerIntakeProduction(app,db,user,access,fail,generate=runEdi
       catch{fail(422,'Модель вернула неподходящий список. Доступен выбор исходных выдержек.')}
       claims=selected.filter(c=>row.parts.some(p=>p.includes(c)));model=response.model
     }
+    const missing=[['Дата события',suggestion.date],['Место',suggestion.place],['Участники',suggestion.participants],['Результат',suggestion.result],['Источник',details.reference]]
+      .filter(([,v])=>!v).map(([field])=>field)
     const matches=await db.execute(sql`SELECT id,title FROM materials m WHERE org_id=${org} AND id<>${id} AND content->>'intake'='true'
       AND NOT EXISTS(SELECT 1 FROM intake_merges g WHERE g.child_id=m.id) AND (lower(title)=lower(${row.title}) OR (length(${row.body})>15 AND body=${row.body}) OR EXISTS(
         SELECT 1 FROM jsonb_array_elements_text(coalesce(m.content->'intakeAssetIds','[]')) x WHERE ${JSON.stringify(row.ids)}::jsonb ? x.value))

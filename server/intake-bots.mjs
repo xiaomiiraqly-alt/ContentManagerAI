@@ -43,7 +43,7 @@ export function registerIntakeBots(app,db,fail,env=process.env,transport=botTran
       const existing=(await tx.execute(sql`SELECT material_id FROM intake_bot_receipts WHERE org_id=${org} AND provider=${provider}
         AND chat_id=${msg.chat} AND message_id=${msg.message}`)).rows[0]
       if(existing)return {accepted:true,id:existing.material_id}
-      const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} AND platform=${provider}`)).rows[0]
+      const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} AND split_part(platform,'~',1)=${provider} ORDER BY (platform=${provider}) DESC,id LIMIT 1`)).rows[0]
       if(!channel)fail(422,'Канал организации недоступен.')
       const id=randomUUID(),title=(body.trim().split('\n')[0]||msg.attachments[0]?.name||'Вложение из чата').slice(0,180)
       const assetIds=[]
@@ -60,7 +60,7 @@ export function registerIntakeBots(app,db,fail,env=process.env,transport=botTran
         await tx.execute(sql`INSERT INTO assets(id,org_id,name,bytes,sha256) VALUES(${asset},${org},${name},${bytes.length},${createHash('sha256').update(bytes).digest('hex')})`)
         assetIds.push(asset)
       }
-      const content={organization:org,title,body,date:'',time:'',status:'draft',placed:[],platforms:[provider],intake:true,
+      const content={organization:org,title,body,date:'',time:'',status:'draft',placed:[],platforms:[channel.platform],intake:true,
         intakeAssetIds:assetIds,intakeAssetId:assetIds[0]??null,intakeOrigin:{provider,chat:msg.chat,message:msg.message,sender:msg.sender,attachments:msg.attachments.map(({url,...a})=>a)}}
       await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,content) VALUES(${id},${org},${title},${body},${JSON.stringify(content)}::jsonb)`)
       await tx.execute(sql`INSERT INTO intake_bot_receipts VALUES(${org},${provider},${msg.chat},${msg.message},${id})`)

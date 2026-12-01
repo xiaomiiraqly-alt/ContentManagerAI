@@ -32,6 +32,7 @@ export function IntakeProposal({path,row,onNeed}){
     }catch(e){setError(e.message)}finally{setBusy(false)}}}>Прочитать входящую ссылку и документы ZIP</button><button type="button" className="secondary" disabled={busy} onClick={()=>inspect(false)}>Выбрать исходные выдержки</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>inspect(true)}>Предложить факты локальной моделью</button></div>
     {proposal && <fieldset disabled={busy}><legend>Кандидаты в факты</legend>
+      {proposal.dateEvidence && <small>Дата в источнике · {proposal.dateEvidence}</small>}
       {suggestion && <div className="fields">{[['date','Дата события'],['place','Место события'],['participants','Участники'],['result','Результат']].map(([key,label])=><label key={key}>{label}<input type={key==='date'?'date':'text'} value={suggestion[key]} onChange={e=>setSuggestion({...suggestion,[key]:e.target.value})}/></label>)}
       <label>Предлагаемое учреждение<select value={suggestion.organization} onChange={e=>setSuggestion({...suggestion,organization:e.target.value})}><option value="">Не выбрано</option>{proposal.choices.organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
       <label>Предлагаемая рубрика<select value={suggestion.rubric} onChange={e=>setSuggestion({...suggestion,rubric:e.target.value})}><option value="">Не выбрана</option>{proposal.choices.rubrics.map(v=><option key={v}>{v}</option>)}</select></label>

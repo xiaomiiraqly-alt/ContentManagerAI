@@ -1,4 +1,4 @@
-import {intakeModelSchema,suggested,intakeChoices,normalizeSuggestions} from './intake-suggestions.mjs'
+import {literalDetails,intakeModelSchema,suggested,intakeChoices,normalizeSuggestions} from './intake-suggestions.mjs'
 import {randomUUID} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -38,8 +38,9 @@ export function registerIntakeProduction(app,db,user,access,fail,generate=runEdi
     const details=row.content.intakeDetails ?? {}
     const missing=[['Дата события',row.content.eventDate],['Место',details.place],['Участники',details.participants],
       ['Результат',details.result],['Источник',details.reference]].filter(([,v])=>!v).map(([v])=>v)
+    const literal=literalDetails(row.parts)
     const choices=await intakeChoices(db,org,actor)
-    let suggestion={date:row.content.eventDate||'',place:details.place||'',participants:details.participants||'',result:details.result||'',
+    let suggestion={date:row.content.eventDate||literal.date,place:details.place||'',participants:details.participants||literal.participants,result:details.result||'',
       organization:org,rubric:row.content.tag||'',channels:(row.content.platforms||[]).filter(p=>choices.channels.includes(p)),versions:[row.title]}
     const others=(await db.execute(sql`SELECT id,title,left(body,500) AS body FROM materials m WHERE org_id=${org} AND id<>${id}
       AND content->>'intake'='true' AND NOT EXISTS(SELECT 1 FROM intake_merges g WHERE g.child_id=m.id) ORDER BY revision DESC,id LIMIT 40`)).rows
@@ -53,7 +54,8 @@ export function registerIntakeProduction(app,db,user,access,fail,generate=runEdi
         selected=z.array(z.string().max(2000)).max(12).parse(answer.claims).map(c=>c.trim()).filter(Boolean)
         suggestion=normalizeSuggestions(answer.suggestion,choices,[...row.parts,row.content.eventDate||''])
         for(const k of ['place','participants','result'])if(details[k])suggestion[k]=details[k]
-        if(row.content.eventDate)suggestion.date=row.content.eventDate
+        if(!suggestion.participants)suggestion.participants=literal.participants
+        suggestion.date=row.content.eventDate||literal.date||suggestion.date
         if(!suggestion.versions.length)suggestion.versions=[row.title]
         similar=others.filter(r=>Array.isArray(answer.similar) && answer.similar.includes(r.id))
       }
@@ -64,7 +66,7 @@ export function registerIntakeProduction(app,db,user,access,fail,generate=runEdi
       AND NOT EXISTS(SELECT 1 FROM intake_merges g WHERE g.child_id=m.id) AND (lower(title)=lower(${row.title}) OR (length(${row.body})>15 AND body=${row.body}) OR EXISTS(
         SELECT 1 FROM jsonb_array_elements_text(coalesce(m.content->'intakeAssetIds','[]')) x WHERE ${JSON.stringify(row.ids)}::jsonb ? x.value))
       ORDER BY title,id LIMIT 10`)
-    return {revision:row.revision,title:row.title,claims:[...new Set(claims)].slice(0,40),missing,model,suggestion,choices,matches:[...new Map([...matches.rows,...similar].map(r=>[r.id,{id:r.id,title:r.title}])).values()]}
+    return {revision:row.revision,title:row.title,claims:[...new Set(claims)].slice(0,40),missing,model,suggestion,dateEvidence:literal.dateEvidence,choices,matches:[...new Map([...matches.rows,...similar].map(r=>[r.id,{id:r.id,title:r.title}])).values()]}
   })
   app.post(base+'/intake-tracking/:id/event',async req=>{
     const actor=await user(req),org=req.params.org,id=z.uuid().parse(req.params.id),v=selection.parse(req.body)
@@ -83,7 +85,8 @@ export function registerIntakeProduction(app,db,user,access,fail,generate=runEdi
         VALUES(${v.id},${org},${v.title},${row.body.slice(0,8000)},nullif(${date},'')::date,${actor.id},${randomUUID()},'',${actor.id})`)
       else await tx.execute(sql`UPDATE production_events SET revision=revision+1,updated_at=now(),updated_by=${actor.id} WHERE id=${v.id}`)
       if(v.suggestion){
-        const choices=await intakeChoices(tx,org,actor)
+        const literal=literalDetails(row.parts)
+    const choices=await intakeChoices(tx,org,actor)
         if(v.suggestion.channels.some(p=>!choices.channels.includes(p)) || v.suggestion.rubric && !choices.rubrics.includes(v.suggestion.rubric) ||
           v.suggestion.organization && !choices.organizations.some(o=>o.id===v.suggestion.organization))fail(422,'Выберите доступные значения редакции.')
         await tx.execute(sql`UPDATE production_events SET proposal=${JSON.stringify(v.suggestion)}::jsonb WHERE id=${v.id}`)

@@ -12,6 +12,7 @@ import EmbeddedPostgres from 'embedded-postgres'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import Fastify from 'fastify'
 import {registerProductionEvents} from '../server/production-events.mjs'
+import {scanPass} from '../server/scan-quarantine.mjs'
 import {generateDueEcology} from '../server/ecology-planning.mjs'
 
 test('из входящей заявки в повод, версия, запрос сведений, пакет календаря и автодата',async t=>{
@@ -62,6 +63,8 @@ test('из входящей заявки в повод, версия, запро
     assert.equal((await app.inject(params)).json().id,result.json().id)
     const source=(await pool.query('SELECT content FROM materials WHERE id=$1',[result.json().id])).rows[0].content
     assert.equal(source.intakeAssetIds.length,1);assert.equal((await readFile(join(env.FILE_ROOT,source.intakeAssetId))).toString(),'original')
+    await scanPass(pool,env.FILE_ROOT,async path=>{assert.equal((await readFile(path)).toString(),'original');return 'clean'})
+    assert.equal((await pool.query('SELECT state FROM assets WHERE id=$1',[source.intakeAssetId])).rows[0].state,'clean')
     const question={id:randomUUID(),body:'Уточните дату.'},path='organizations/parks/intake-tracking/'+result.json().id+'/questions'
     assert.equal((await req('POST',path,question)).state,'sent');await req('POST',path,question)
     assert.equal(sent.filter(s=>s.provider===provider).length,1)

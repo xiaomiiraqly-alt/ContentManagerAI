@@ -130,6 +130,7 @@ test('сквозной путь владельца: мобильное влож�
     const audit=await (await page.request.get(url+'/api/posts/'+post.id+'/history')).json()
     assert.deepEqual(audit.filter(row=>row.kind==='confirm').map(row=>row.platform).sort(),['telegram','vk'])
     assert.deepEqual(await (await page.request.get(url+'/api/posts/'+post.id+'/deliveries')).json(),[])
+    await page.setViewportSize({width:390,height:844})
     await page.goto(url+'/#intake')
     const intakePage=page.getByRole('main')
     await intakePage.getByRole('heading',{name:'Входящие материалы'}).waitFor()

@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
 import {unzipSync,strFromU8} from 'fflate'
-import {Client} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {scanPass} from '../server/scan-quarantine.mjs'
+import {fileDigest} from '../server/file-digest.mjs'
 import {mkdtemp, open, readFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-export async function verifyMobileUploads(page,url,png,{databaseUrl,videoMiB=21}) {
+export async function verifyMobileUploads(page,url,png,{databaseUrl,fileRoot,videoMiB=21}) {
   await page.setViewportSize({width:390,height:844})
   await page.goto(url)
   const intake=page.locator('details').filter({has:page.getByText('Быстро добавить тему',{exact:true})})
@@ -95,9 +97,12 @@ export async function verifyMobileUploads(page,url,png,{databaseUrl,videoMiB=21}
     const asset=await (await page.request.get(url+'/api/assets/'+confirmed.id)).json()
     assert.equal(asset.bytes,videoMiB*1024*1024)
     assert.equal(asset.state,'quarantine')
-    const db=new Client({connectionString:databaseUrl})
-    await db.connect()
-    try{await db.query("UPDATE assets SET state='clean' WHERE id=$1",[confirmed.id])}finally{await db.end()}
+    const {pool,closePool}=testDatabasePool({connectionString:databaseUrl})
+    try{
+      const videoHash=await fileDigest(video)
+      const photoHash=createHash('sha256').update(png).digest('hex')
+      await scanPass(pool,fileRoot,async path=>[videoHash,photoHash].includes(await fileDigest(path))?'clean':'rejected')
+    }finally{await closePool()}
     await page.getByRole('button',{name:'Открыть пост «'+videoTitle+'»',exact:true}).click()
     await dialog.getByRole('button',{name:'Добавить во вложения · Telegram',exact:true}).click()
     const issue=dialog.getByRole('button',{name:'Скачать комплект для Telegram',exact:true})

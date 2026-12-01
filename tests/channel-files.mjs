@@ -2,9 +2,10 @@ import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {unzipSync,strFromU8} from 'fflate'
-import {Client} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {scanPass} from '../server/scan-quarantine.mjs'
 
-export async function verifyChannelFiles(page,url,secret,original) {
+export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   const title='Итоги акции'
   const open=async()=>{
     await page.goto(url)
@@ -39,11 +40,13 @@ export async function verifyChannelFiles(page,url,secret,original) {
   assert.equal(await readClipboard(),'Вторая иллюстрация')
   const files=idea.channelFiles.telegram
   assert.deepEqual(files.map(f=>f.name),['two.txt','one.txt'])
-  const db=new Client({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
-  await db.connect()
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
   try {
-    await db.query("UPDATE assets SET state='clean' WHERE id=ANY($1::uuid[])",[files.map(f=>f.id)])
-  } finally {await db.end()}
+    await scanPass(pool,fileRoot,async path=>{
+      const bytes=await readFile(path)
+      return [Buffer.from('one'),Buffer.from('two')].some(expected=>expected.equals(bytes))?'clean':'rejected'
+    })
+  } finally {await closePool()}
   const download=async(platform)=>{
     const event=page.waitForEvent('download')
     await dialog.getByRole('button',{name:'Скачать комплект для '+platform,exact:true}).click()

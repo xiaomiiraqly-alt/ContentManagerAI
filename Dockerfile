@@ -1,7 +1,9 @@
 FROM node:24-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN --mount=type=secret,id=npm-ca \
+    if [ -f /run/secrets/npm-ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/npm-ca; fi \
+    && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
 FROM dependencies AS frontend
 COPY index.html vite.config.js ./
@@ -23,7 +25,8 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 USER node
-RUN ffmpeg -nostdin -loglevel error -f lavfi -i color=size=32x32:rate=5 -t 1 -c:v libx264 -threads 1 /tmp/contentmanager-sample.mp4 \
+RUN node --input-type=module -e "import {mediaProfile} from './server/media-models.mjs'; await mediaProfile({model:'tesseract-rus-eng',operation:'ocr'}); await mediaProfile({model:'wan21-local',operation:'video-generation'});" \
+    && ffmpeg -nostdin -loglevel error -f lavfi -i color=size=32x32:rate=5 -t 1 -c:v libx264 -threads 1 /tmp/contentmanager-sample.mp4 \
     && node --input-type=module -e "import {exportVideo} from './server/video-export.mjs'; for (const kind of ['cover','clip']) { const bytes=await exportVideo('/tmp/contentmanager-sample.mp4',{start:0,end:0.6,kind}); if (!bytes.length) throw Error(kind); }" \
     && rm /tmp/contentmanager-sample.mp4
 

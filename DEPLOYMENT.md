@@ -28,6 +28,8 @@
 
 ## Доступный сейчас локальный стенд
 
+Если сеть сборки использует собственный удостоверяющий центр для npm, для каждой цели `api` и `worker` команда `docker build --target <цель> --secret id=npm-ca,src=/путь/к/доверенному-CA.pem -t <образ> .` передаёт его в шаг установки пакетов. Docker монтирует сертификат только на время этого шага. В общедоступной сети достаточно обычной сборки Compose.
+
 Требуются Docker Compose и свободный порт 3000. Скопировать .env.example в .env в корне проекта. Указать POSTGRES_PASSWORD, DATABASE_URL вида postgresql://editor:<пароль-в-URL-кодировке>@db:5432/editor и случайный BOOTSTRAP_KEY. Выполнить docker compose up --build -d и открыть http://localhost:3000. Ключ установки вводится один раз при создании администратора. Порт привязан к loopback; режим cookie без Secure предназначен только для этого локального HTTP-стенда. Для HTTPS указать домен в PUBLIC_HOST и COOKIE_SECURE=true, направить DNS на VPS, открыть порты 80 и 443 и запустить docker compose --profile https up --build -d. Caddy получает сертификат, хранит его в постоянном томе и передаёт запросы API. Проверка TLS на целевом домене входит в приёмку.
 
 Для проверки без Docker: npm ci, npx playwright install chromium --only-shell, npm run build, npm run test:first-run. Тест запускает временный PostgreSQL и Chromium, создаёт администратора на синтетических данных и выключает процессы. Для существующей БД задать DATABASE_URL, BOOTSTRAP_KEY и FILE_ROOT и выполнить npm run server; для локального HTTP добавить COOKIE_SECURE=false. Том PostgreSQL и каталог FILE_ROOT сохранять совместно; проверка полного восстановления входит в приёмку выпуска.

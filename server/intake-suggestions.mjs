@@ -11,8 +11,28 @@ export async function intakeChoices(db,org,actor){
  return {channels,rubrics,organizations}
 }
 export function normalizeSuggestions(input,options,parts){
- const s=suggested.parse(input)
- return {...s,place:parts.some(t=>t.includes(s.place))?s.place:'',participants:parts.some(t=>t.includes(s.participants))?s.participants:'',
-  result:parts.some(t=>t.includes(s.result))?s.result:'',organization:options.organizations.some(o=>o.id===s.organization)?s.organization:'',
+ const date=z.iso.date().safeParse(input?.date)
+ const s=suggested.parse({...input,date:date.success?date.data:'',versions:Array.isArray(input?.versions)?
+    input.versions.filter(t=>typeof t==='string' && t.trim()).slice(0,8).map(t=>t.trim().slice(0,180)):[]})
+ const [year,month,day]=s.date.split('-')
+ const words=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря']
+ const dates=[s.date,day+'.'+month+'.'+year,Number(day)+' '+words[Number(month)-1]+' '+year]
+ const exact=value=>value && /\p{L}/u.test(value) && parts.some(p=>p.includes(value))?value:''
+ const verifiedNumbers=new Set(parts.flatMap(p=>p.match(/\d+/g)||[]))
+ const versions=s.versions.filter(title=>/\p{L}/u.test(title) && (title.match(/\d+/g)||[]).every(n=>verifiedNumbers.has(n)))
+ return {...s,versions,date:s.date && parts.some(p=>dates.some(d=>p.toLocaleLowerCase('ru').includes(d)))?s.date:'',place:exact(s.place),
+  participants:exact(s.participants),result:exact(s.result),organization:options.organizations.some(o=>o.id===s.organization)?s.organization:'',
   rubric:options.rubrics.includes(s.rubric)?s.rubric:'',channels:[...new Set(s.channels.filter(p=>options.channels.includes(p)))]}
+}
+
+export function intakeModelSchema(claims,choices,others){
+ const string={type:'string',maxLength:200}
+ const list=(items,maxItems)=>({type:'array',items,maxItems})
+ const one=values=>({type:'string',enum:[...new Set(['',...values])]})
+ const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false})
+ const only=values=>({type:'string',enum:[...new Set(values.length?values:[''])]})
+ return object({claims:list(only(claims.slice(0,40)),Math.min(12,claims.length)),suggestion:object({
+   date:{type:'string',pattern:'^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$'},place:string,participants:string,result:string,rubric:one(choices.rubrics),
+   organization:one(choices.organizations.map(o=>o.id)),channels:list(only(choices.channels),Math.min(choices.channels.length,8)),versions:list(string,3)}),
+   similar:list(only(others.map(r=>r.id)),Math.min(others.length,5))})
 }

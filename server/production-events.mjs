@@ -41,7 +41,7 @@ const tracking = z.strictObject({
 }).refine(row=>row.status!=='waiting' || Boolean(row.requestedDetails))
 const list = z.object({q:z.string().trim().max(180).default(''),offset:z.coerce.number().int().min(0).max(1000000).default(0)})
 
-export function registerProductionEvents(app,db,user,fail,{env=process.env,transport}={}){
+export function registerProductionEvents(app,db,user,fail,{env=process.env,transport,read,generate}={}){
   const orgBase='/api/organizations/:org'
   const events=orgBase+'/production-events'
   const intake=orgBase+'/intake-tracking'
@@ -52,17 +52,17 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
   }
   registerCalendarContext(app,db,user)
   registerApprovalPaths(app,db,user,access,fail)
-  registerEvidence(app,db,user,access,fail,env)
+  registerEvidence(app,db,user,access,fail,env,read)
   registerFactNotices(app,db,user,access,fail)
   registerBotSettings(app,db,user,access,fail,env)
   registerQuestions(app,db,user,access,fail,env,transport)
   registerIntakeBots(app,db,fail,env,transport)
-  registerIdeaRanking(app,db,user,access,fail)
+  registerIdeaRanking(app,db,user,access,fail,generate)
   registerJointPlan(app,db,user,access,fail)
   registerEcologyPlanning(app,db,user,access,fail)
   registerCalendarChanges(app,db,user,access,fail)
   registerProductionTasks(app,db,user,access,fail)
-  registerIntakeProduction(app,db,user,access,fail)
+  registerIntakeProduction(app,db,user,access,fail,generate)
   app.get(events,async req=>{
     const actor=await user(req),org=req.params.org,{q,offset}=list.parse(req.query)
     return db.transaction(async tx=>{

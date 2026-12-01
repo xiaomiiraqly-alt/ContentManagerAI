@@ -5,6 +5,7 @@ import {channelLabel} from './calendar'
 export function IntakeProposal({path,row,onNeed}){
   const [proposal,setProposal]=useState(null),[claims,setClaims]=useState([]),[events,setEvents]=useState([])
   const [target,setTarget]=useState(''),[title,setTitle]=useState(row.title),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [mergeChoices,setMergeChoices]=useState([]),[candidate,setCandidate]=useState(''),[search,setSearch]=useState('')
   const [suggestion,setSuggestion]=useState(null)
   const eventId=useRef(crypto.randomUUID())
   const org=decodeURIComponent(path.split('/')[2])
@@ -21,7 +22,7 @@ export function IntakeProposal({path,row,onNeed}){
     setBusy(true);setError('')
     try{
       const {id}=await api(path+'/'+row.id+'/event','POST',{id:target||eventId.current,existing:Boolean(target),
-        title,revision:proposal.revision,claims,suggestion})
+        title,revision:proposal.revision,claims,suggestion:{...suggestion,versions:suggestion.versions.map(v=>v.trim()).filter(Boolean)}})
       location.hash='#events/'+encodeURIComponent(org)+'/'+id
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
@@ -40,6 +41,12 @@ export function IntakeProposal({path,row,onNeed}){
         onChange={e=>setClaims(current=>e.target.checked?[...current,c]:current.filter(item=>item!==c))}/> {c}</label>)}
       {proposal.missing.length>0 && <button type="button" onClick={()=>onNeed('Уточнить: '+proposal.missing.join(', '))}>Запросить сведения · {proposal.missing.join(', ')}</button>}
       {proposal.matches.length>0 && <p>Похожие заявки: {proposal.matches.map(m=>m.title).join(', ')}. Их можно связать с тем же поводом.</p>}
+      <details><summary>Найти заявку для объединения</summary>
+      <label>Тема второй заявки<input value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      <button type="button" onClick={async()=>{try{const result=await api(path+'?'+new URLSearchParams({q:search}));setMergeChoices(result.rows.filter(m=>m.id!==row.id));setCandidate('')}catch(e){setError(e.message)}}}>Найти входящую заявку</button>
+      {mergeChoices.length>0 && <><select aria-label="Заявка для объединения" value={candidate} onChange={e=>setCandidate(e.target.value)}><option value="">Выбрать</option>
+       {mergeChoices.map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select>
+       <button type="button" disabled={!candidate} onClick={async()=>{try{await api(path+'/'+row.id+'/merge','POST',{child:candidate});setMergeChoices([]);await inspect(false)}catch(e){setError(e.message)}}}>Сохранить общую группу</button></>}</details>
       {proposal.matches.map(m=><button type="button" key={m.id} onClick={async()=>{setBusy(true);try{await api(path+'/'+row.id+'/merge','POST',{child:m.id});await inspect(false)}catch(e){setError(e.message)}finally{setBusy(false)}}}>Объединить заявку «{m.title}» с этой</button>)}
       <label>Повод<select value={target} onChange={e=>setTarget(e.target.value)}><option value="">Создать новый</option>
         {events.map(e=><option key={e.id} value={e.id}>{e.title}</option>)}</select></label>

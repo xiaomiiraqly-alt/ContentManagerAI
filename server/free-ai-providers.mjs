@@ -1,5 +1,6 @@
 import {inspectFreeModels} from './free-ai-transport.mjs'
 import {createHash,randomUUID} from 'node:crypto'
+import {readManagedSecret} from './managed-secrets.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
@@ -67,7 +68,7 @@ function bindings(provider,env){
   const origin=new URL(provider.base_url).origin
   const allowedOrigin=safeOrigin(env[originRef])
   return {originRef,keyRef,allowedOrigin,originApproved:allowedOrigin===origin,
-    keyConfigured:Boolean(keyRef && Object.hasOwn(env,keyRef) && typeof env[keyRef]==='string' && env[keyRef].trim())}
+    keyConfigured:Boolean(keyRef && readManagedSecret(env,keyRef)?.trim())}
 }
 
 async function member(tx,org,actor,admin){
@@ -212,7 +213,7 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
     if(tokens)await tx.execute(sql`UPDATE free_ai_reservations SET reserved_tokens=${tokens} WHERE id=${requestId}`)
     await tx.execute(sql`UPDATE free_ai_providers SET last_reserved_at=clock_timestamp() WHERE id=${id}`)
     const bound=bindings(p,env)
-    return {ok:true,requestId,route:{...descriptor(p,r,env),apiKey:p.local||!bound.keyRef?'':env[bound.keyRef]}}
+    return {ok:true,requestId,route:{...descriptor(p,r,env),apiKey:p.local||!bound.keyRef?'':readManagedSecret(env,bound.keyRef)}}
   })
 }
 
@@ -266,7 +267,7 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
       const route=routes.find(r=>!policy({...p,account_snapshot:null},r,env))
       if(!route)fail(409,'Включите разрешённый бесплатный маршрут.')
       const binding=bindings(p,env)
-      return {config:{...descriptor(p,route,env),apiKey:p.local||!binding.keyRef?'':env[binding.keyRef]},configured:routes.map(r=>r.model)}
+      return {config:{...descriptor(p,route,env),apiKey:p.local||!binding.keyRef?'':readManagedSecret(env,binding.keyRef)},configured:routes.map(r=>r.model)}
     })
     const answer=await inspectFreeModels(result.config)
     if(answer.status!==200)fail(answer.status,answer.error)

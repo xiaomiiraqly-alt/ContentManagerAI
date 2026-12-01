@@ -4,7 +4,7 @@ import {DeferredAiRequests, SearchResults} from './DeferredAiRequests'
 
 import {searchDomain} from './search-site.js'
 
-export function SourceSearch({organization, onSelect, selectionBlocked}) {
+export function SourceSearch({materialId,organization, onSelect, selectionBlocked}) {
   const [query, setQuery] = useState('')
   const [site, setSite] = useState('')
   const [consent, setConsent] = useState(false)
@@ -28,7 +28,7 @@ export function SourceSearch({organization, onSelect, selectionBlocked}) {
     setLoading(true); setConsent(false); setError(''); setResponse(null)
     try {
       const result = await api('/organizations/' + encodeURIComponent(organization) + '/source-search',
-        'POST', {query:phrase, ...(domain ? {site:domain} : {}), allowExternal:true})
+        'POST', {query:phrase,...(materialId?{materialId}:{}), ...(domain ? {site:domain} : {}), allowExternal:true})
       if (result.deferred && result.id) setQueued({id:result.id, organization})
       else setResponse(result)
     } catch (failure) { setError(failure.message) }

@@ -27,7 +27,7 @@ export function registerSecurityLog(app,db,user,fail){
       if(global==='1' && (await tx.execute(sql`SELECT 1 FROM organizations o WHERE NOT EXISTS(
         SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin') LIMIT 1`)).rowCount)
         fail(403,'Системный журнал доступен администратору всех организаций.')
-      const rows=(await tx.execute(sql`SELECT e.id,e.happened_at,e.action,e.resource,e.http_status,e.request_id,u.login
+      const rows=(await tx.execute(sql`SELECT e.id,e.happened_at,e.action,e.resource,e.details,e.http_status,e.request_id,u.login
         FROM security_events e LEFT JOIN users u ON u.id=e.actor
         WHERE ${global==='1'?sql`true`:sql`e.org_id=${org}`} AND ${before?sql`e.id<${before}::bigint`:sql`true`}
         AND ${errors==='1'?sql`e.http_status>=400`:sql`true`} ORDER BY e.id DESC LIMIT 51`)).rows
@@ -44,5 +44,10 @@ export async function registerRetentionWorker(boss,pool){
     await pool.query("DELETE FROM security_events WHERE happened_at<now()-interval '180 days'")
     await pool.query("DELETE FROM account_links WHERE expires_at<now()-interval '30 days'")
     await pool.query('DELETE FROM sessions WHERE expires_at<now()')
+    for(const table of ['deferred_job_events','process_step_events']){
+      await pool.query("DELETE FROM "+table+" WHERE happened_at<now()-interval '180 days'")
+    }
+    await pool.query("DELETE FROM ai_result_cache WHERE cached_at<now()-interval '30 days'")
+    await pool.query("DELETE FROM ai_operations WHERE finished_at<now()-interval '365 days'")
   })
 }

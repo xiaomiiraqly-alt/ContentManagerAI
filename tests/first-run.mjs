@@ -392,6 +392,9 @@ try {
  const updated=await page.request.put(endpoint,{...http,data:{...post,revision:post.revision+1,status:'review',platforms:['telegram','vk']}})
  assert.equal(updated.status(),200)
  await page.reload()
+ // The saved calendar filter still selects drafts. The API change moved this material to review.
+ assert.equal(await page.getByLabel('Фильтр по статусу').inputValue(),'draft')
+ await page.getByLabel('Фильтр по статусу').selectOption('')
  await page.getByRole('button',{name:'Открыть пост «Проверка материала»'}).click()
  await page.getByText('Вернуть на доработку',{exact:true}).click()
  assert.equal(await page.getByRole('button',{name:'Подтвердить возврат'}).isDisabled(),true)
@@ -408,7 +411,10 @@ try {
  await page.getByRole('dialog').waitFor({state:'hidden'})
  await page.reload()
  await page.getByRole('button',{name:cardName}).click()
+ const releaseResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/workflow'))
  await page.getByRole('button',{name:'Согласовать сохранённую версию'}).click()
+ const approvedResponse=await releaseResponse
+ assert.equal(approvedResponse.status(),200,await approvedResponse.text())
  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:url})
  await page.getByRole('button',{name:'Скопировать текст для Telegram'}).click()
  assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replaceAll('\r\n','\n'),[post.title,'Подпись уточнена после замечания <редактора>','#природа'].join('\n\n'))

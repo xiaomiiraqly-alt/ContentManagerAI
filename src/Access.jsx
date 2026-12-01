@@ -1,3 +1,4 @@
+import {recoveryKey} from './editor-recovery'
 import {RedeemAccount} from './AccountAccess'
 import React, { useEffect, useState } from 'react'
 
@@ -25,7 +26,14 @@ export function Access({ children }) {
     try {
       if ((await api('/setup')).required) return setMode('setup')
       const workspace = await api('/workspace')
-      setState({ workspace, initialPosts: await api('/posts') })
+      let pending
+      try{pending=JSON.parse(sessionStorage.getItem(recoveryKey(workspace.user.id)))}catch{}
+      const initialPosts=[]
+      if(pending?.id && /^[0-9a-f-]{36}$/i.test(pending.id)){
+        try{initialPosts.push(await api('/posts/'+pending.id))}
+        catch(e){if(e.status!==404)throw e}
+      }
+      setState({workspace,initialPosts})
       setMode('ready')
     } catch (e) {
       setMode(e.status === 401 ? 'login' : 'error')

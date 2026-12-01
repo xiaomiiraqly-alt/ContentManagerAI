@@ -10,13 +10,13 @@ import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
 const freePort=async()=>{const socket=createServer();await new Promise(r=>socket.listen(0,'127.0.0.1',r));const port=socket.address().port;await new Promise(r=>socket.close(r));return port}
-export async function temporaryEditorialApi(t){
+export async function temporaryEditorialApi(t,environment={}){
   const dir=await mkdtemp(join(tmpdir(),'editorial-release-')),port=await freePort(),apiPort=await freePort(),password=randomUUID()
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise();await pg.start()
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const root=join(dir,'files'),url='http://127.0.0.1:'+apiPort
-  const server=spawn(process.execPath,['server/app.ts'],{stdio:['ignore','ignore','pipe'],env:{...process.env,DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(apiPort),FILE_ROOT:root,COOKIE_SECURE:'false',BOOTSTRAP_KEY:randomUUID()}})
+  const server=spawn(process.execPath,['server/app.ts'],{stdio:['ignore','ignore','pipe'],env:{...process.env,...environment,DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(apiPort),FILE_ROOT:root,COOKIE_SECURE:'false',BOOTSTRAP_KEY:randomUUID()}})
   let log='';server.stderr.on('data',d=>log=(log+d).slice(-2000))
   t.after(async()=>{if(server.exitCode===null&&server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}await closePool();await pg.stop();await rm(dir,{recursive:true,force:true})})
   let ready=false

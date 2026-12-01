@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {searchDomain} from '../src/search-site.js'
-import {externalMaterialAllowed,detectSensitivity} from './data-policy.mjs'
+import {externalMaterialAllowed,detectSensitivity,tagAiOperation} from './data-policy.mjs'
 import {sql} from 'drizzle-orm'
 import {organizationProfile} from './editorial-policy.mjs'
 import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
@@ -83,9 +83,12 @@ export async function runSourceSearch(db,actor,input,{env=process.env,transport,
       if(response.status===200 && Array.isArray(response.data?.results)){
         const results=site?response.data.results.filter(result=>withinSite(result,site)):response.data.results
         const entry={kind:namespace,results,expiresAt:Date.now()+60*60*1000}
-        await db.execute(sql`INSERT INTO ai_result_cache(org_id,actor_id,cache_key,result)
+        await db.transaction(async tx=>{
+          await tagAiOperation(tx,input,true)
+          await tx.execute(sql`INSERT INTO ai_result_cache(org_id,actor_id,cache_key,result)
           VALUES(${org},${actor.id},${key},${JSON.stringify(entry)}::jsonb)
           ON CONFLICT(org_id,actor_id,cache_key) DO UPDATE SET result=excluded.result`)
+        })
         return {status:200,data:{results,provider:route.name}}
       }
       if(response.status===429){

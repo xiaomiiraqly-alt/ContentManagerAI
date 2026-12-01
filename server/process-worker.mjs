@@ -86,7 +86,7 @@ async function claim(pool){
     run.state[stepId]=active
     await writeState(client,run.id,run.state)
     return {token,controlRevision:gate.revision,request:{org:run.org_id,actor:run.created_by,model:active.model,
-      prompt:active.prompt,promptVersion:active.promptVersion,runId:run.id,stepId}}
+      prompt:active.prompt,promptVersion:active.promptVersion,processTemplate:definition.template,runId:run.id,stepId}}
   })
 }
 

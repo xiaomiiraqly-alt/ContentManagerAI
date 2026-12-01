@@ -1,3 +1,4 @@
+import {detectSensitivity} from './sensitivity'
 import {PlacementOperations} from './PlacementOperations'
 import {plainText} from './editor-data'
 import {useState} from 'react'
@@ -6,6 +7,7 @@ import {platforms} from './calendar'
 
 function Edition({row,path,reload,canApprove}){
   const latest=row.edits.at(-1)
+  const [disclosure,setDisclosure]=useState('')
   const [draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const network=platforms[row.platform]
   const current=latest?.body ?? row.original
@@ -14,9 +16,9 @@ function Edition({row,path,reload,canApprove}){
     setBusy(true);setError('')
     try{
       const payload={channel:row.channel_id,revision:row.revision,edition:latest?.edition ?? 0}
-      if(!action)payload.body=draft
+      if(!action){payload.body=draft;if(disclosure.trim())payload.disclosureReason=disclosure.trim()}
       await api(path+action,'POST',payload)
-      setDraft(null)
+      setDraft(null);setDisclosure('')
       await reload()
     }catch(e){setError(e.message)}
     finally{setBusy(false)}
@@ -37,6 +39,7 @@ function Edition({row,path,reload,canApprove}){
       <button type="button" className="secondary" onClick={()=>setDraft(current)}>Предложить правку</button> : <>
         <label>{row.caption?'Новая подпись вложения':'Новая редакция текста'}<textarea value={draft} maxLength={50000} onChange={e=>setDraft(e.target.value)}/></label>
         {row.caption && <small>{captionLength} / 1024 для подписи Telegram</small>}
+        {detectSensitivity(draft).length>0&&<label>Основание допуска чувствительных сведений<textarea maxLength={1000} value={disclosure} onChange={e=>setDisclosure(e.target.value)}/></label>}
         <button type="button" className="secondary" disabled={busy || captionLength>1024 || !draft.trim() || draft.trim()===current.trim()} onClick={()=>save('')}>{row.canSend?'Сохранить правку':'Создать ручное задание'}</button>
         <button type="button" disabled={busy} onClick={()=>setDraft(null)}>Отмена</button>
       </>)}

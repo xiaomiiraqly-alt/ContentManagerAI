@@ -1,9 +1,13 @@
+import {readManagedSecret} from './managed-secrets.mjs'
+import {registerDeliveryGroup} from './delivery-group.mjs'
+import {channelEnvironment,channelNetwork} from '../src/channel-address.js'
 import {enqueueApprovedDelivery} from './enqueue-approved-delivery.mjs'
 import {randomUUID} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
 export function registerDeliveryRoutes(app,db,user,fail) {
+  registerDeliveryGroup(app,db,user,fail)
   const staleSend=sql`state='sending' AND started_at<now()-interval '2 minutes'`
   function globalAdmin(actor) {
     return sql`NOT EXISTS(SELECT 1 FROM organizations o WHERE NOT EXISTS(
@@ -13,27 +17,27 @@ export function registerDeliveryRoutes(app,db,user,fail) {
     const actor=await user(req),org=z.string().parse(req.params.id)
     const rows=(await db.execute(sql`WITH live AS (
       SELECT connections FROM delivery_worker_presence WHERE seen_at>now()-interval '90 seconds'
-    ) SELECT c.id,c.external_id,c.org_id,c.platform,m.role,CASE WHEN c.platform NOT IN ('telegram','vk','max') THEN 'manual'
+    ) SELECT c.id,c.external_id,c.org_id,c.platform,m.role,(SELECT jsonb_build_object('at',ck.checked_at,'detail',ck.detail,'permissions',ck.permissions) FROM channel_access_checks ck WHERE ck.channel_id=c.id AND ck.target=c.external_id) AS checked,CASE WHEN c.network NOT IN ('telegram','vk','max') THEN 'manual'
       WHEN NOT EXISTS(SELECT 1 FROM live) THEN 'unknown'
       WHEN c.external_id IS NOT NULL AND EXISTS(SELECT 1 FROM live
         WHERE connections @> jsonb_build_array(jsonb_build_object('channel',c.id,'target',c.external_id))) THEN 'configured'
       ELSE 'manual' END AS state FROM channels c JOIN memberships m ON m.org_id=c.org_id
       WHERE c.org_id=${org} AND m.user_id=${actor.id} ORDER BY c.id`)).rows
-    return rows.map(({id,external_id,org_id,platform,role,state})=>{
-      const p=platform.toUpperCase(),s=org_id.toUpperCase()
-      const linked=Boolean(external_id && process.env[p+'_TOKEN_'+s] && process.env[p+'_TARGET_'+s]===external_id)
+    return rows.map(({id,external_id,org_id,platform,role,state,checked})=>{
+      const p=channelNetwork(platform).toUpperCase(),s=channelEnvironment(org_id,platform)
+      const linked=Boolean(external_id && readManagedSecret(process.env,p+'_TOKEN_'+s) && process.env[p+'_TARGET_'+s]===external_id)
       const allowed=k=>linked && process.env[k+'_'+p+'_ENABLED_'+s]==='true'
-      return {id,state,policyEditable:role==='admin',operations:{delivery:state==='configured',edit:allowed('EDIT'),withdraw:allowed('WITHDRAW'),
-        compare:platform!=='telegram' && allowed('SYNC'),archive:platform!=='telegram' && allowed('ARCHIVE'),statistics:platform==='telegram'?Boolean(process.env['TELEGRAM_OBSERVATION_SECRET_'+s] && process.env['TELEGRAM_TARGET_'+s]===external_id):allowed('STATISTICS'),
+      return {id,state,checked,policyEditable:role==='admin',operations:{delivery:state==='configured',edit:allowed('EDIT'),withdraw:allowed('WITHDRAW'),
+        compare:p!=='TELEGRAM' && allowed('SYNC'),archive:p!=='TELEGRAM' && allowed('ARCHIVE'),statistics:p==='TELEGRAM'?Boolean(readManagedSecret(process.env,'TELEGRAM_OBSERVATION_SECRET_'+s) && process.env['TELEGRAM_TARGET_'+s]===external_id):allowed('STATISTICS'),
         audience:allowed('AUDIENCE')}}
     })
   })
   app.put('/api/organizations/:id/delivery-policy',async req=>{
     const actor=await user(req),org=req.params.id
-    const p=z.object({rubric:z.string().trim().max(160),grace:z.number().int().min(1).max(10080),action:z.enum(['review','skip','send'])}).parse(req.body)
-    const result=await db.execute(sql`INSERT INTO delivery_rubric_policies(org_id,rubric,grace_minutes,action)
-      SELECT ${org},${p.rubric},${p.grace},${p.action} WHERE EXISTS(SELECT 1 FROM memberships WHERE org_id=${org} AND user_id=${actor.id} AND role='admin')
-      ON CONFLICT(org_id,rubric) DO UPDATE SET grace_minutes=excluded.grace_minutes,action=excluded.action RETURNING rubric`)
+    const p=z.object({rubric:z.string().trim().max(160),grace:z.number().int().min(1).max(10080),action:z.enum(['review','skip','send','reschedule']),delay:z.number().int().min(1).max(10080).default(60)}).parse(req.body)
+    const result=await db.execute(sql`INSERT INTO delivery_rubric_policies(org_id,rubric,grace_minutes,action,reschedule_minutes)
+      SELECT ${org},${p.rubric},${p.grace},${p.action},${p.delay} WHERE EXISTS(SELECT 1 FROM memberships WHERE org_id=${org} AND user_id=${actor.id} AND role='admin')
+      ON CONFLICT(org_id,rubric) DO UPDATE SET grace_minutes=excluded.grace_minutes,action=excluded.action,reschedule_minutes=excluded.reschedule_minutes RETURNING rubric`)
     if(!result.rowCount)fail(403,'Требуются права администратора учреждения.')
     return {ok:true}
   })
@@ -56,7 +60,7 @@ export function registerDeliveryRoutes(app,db,user,fail) {
   app.get('/api/posts/:id/deliveries',async req=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id)
     return (await db.execute(sql`SELECT d.id,d.channel_id,d.revision,
-      CASE WHEN ${staleSend} THEN 'unknown' ELSE d.state END AS state,d.dispatch_at,d.after_channel,d.expires_at,d.next_attempt_at,d.attempts,d.publication_url,d.cancel_reason,d.message_ids,d.external_id,d.posted_at,
+      CASE WHEN ${staleSend} THEN 'unknown' ELSE d.state END AS state,d.dispatch_at,d.after_channel,d.expires_at,d.next_attempt_at,d.attempts,(SELECT jsonb_agg(jsonb_build_object('at',r.observed_at,'method',r.method,'status',r.http_status,'receipt',r.receipt) ORDER BY ordinal) FROM delivery_api_responses r WHERE r.delivery_id=d.id) AS responses,d.publication_url,d.cancel_reason,d.message_ids,d.external_id,d.posted_at,
       CASE WHEN ${staleSend} THEN 'Обработчик не записал результат' ELSE d.detail END AS detail FROM channel_deliveries d
       JOIN materials p ON p.id=d.material_id JOIN memberships m ON m.org_id=p.org_id AND m.user_id=${actor.id}
       WHERE p.id=${id} ORDER BY d.requested_at DESC,d.id`)).rows

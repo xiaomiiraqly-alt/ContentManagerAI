@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
@@ -31,16 +32,7 @@ test('local media registry, quotas, protected generation, speech/OCR and indepen
   const fail=(statusCode,message)=>{throw Object.assign(Error(message),{statusCode})}
   const cleanup=[]
   t.after(async()=>{for(const fn of cleanup)await fn();await app.close();await closePool();await pg.stop();await rm(dir,{recursive:true,force:true})})
-  const migration=async n=>pool.query(await readFile(new URL('../server/'+n+'.sql',import.meta.url),'utf8'))
-  await migration('001')
-  await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
-  for(const n of ['004','019','064','091','115'])await migration(n)
-  await pool.query(`CREATE TABLE asset_ocr(asset_id uuid PRIMARY KEY,source_hash text,recognized_text text,engine_key text,created_at timestamptz DEFAULT now());
-    ALTER TABLE asset_transcripts ADD COLUMN segments jsonb DEFAULT '[]', ADD COLUMN engine_key text;
-    ALTER TABLE free_ai_providers ADD COLUMN model_options jsonb NOT NULL DEFAULT '{}';
-    ALTER TABLE free_ai_reservations ADD COLUMN completed_at timestamptz, ADD COLUMN reserved_tokens bigint DEFAULT 0;
-    ALTER TABLE local_image_jobs ADD COLUMN on_hold boolean DEFAULT false, ADD COLUMN priority int DEFAULT 0;
-    CREATE FUNCTION automation_allowed(text,text) RETURNS boolean LANGUAGE sql AS 'SELECT true'`)
+  await migrateOpsDatabase(pool)
   await pool.query("INSERT INTO users VALUES($1,'media-editor','fixture',false),($2,'viewer','fixture',false)",[actor,viewer])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','editor'),($2,'parks','viewer')",[actor,viewer])
   const textImage=await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="850" height="180"><rect width="100%" height="100%" fill="white"/><text x="20" y="115" font-family="sans-serif" font-size="76">NATURE PARK</text></svg>')).png().toBuffer()

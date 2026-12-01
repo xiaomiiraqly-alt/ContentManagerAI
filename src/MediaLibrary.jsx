@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import {api} from './Access'
+import {AssetPolicy} from './DisclosurePolicy'
 import {AssetRights} from './AssetRights'
 import {uploadOriginal,originalSizeHint} from './original-upload'
 
@@ -89,7 +90,7 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
       {editable && <button className="secondary">Сохранить сведения каталога</button>}
     </fieldset></form>
     {message && <p role="alert">{message}</p>}
-    <AssetRights id={asset.id}/>
+    <AssetRights id={asset.id}/><AssetPolicy id={asset.id}/>
     {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&
       <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/generated','POST',{});refresh()}catch(e){setMessage(e.message)}}}>Пометить оригинал как ИИ-иллюстрацию</button>}
     {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&

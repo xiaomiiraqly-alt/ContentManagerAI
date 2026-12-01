@@ -13,6 +13,7 @@ import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
 import {ImageReferences} from './ImageReferences'
 import {SourcePage} from './SourcePage'
+import {DisclosurePolicy} from './DisclosurePolicy'
 import {SourceSearch} from './SourceSearch'
 import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
 import {PlacementStatistics} from './PlacementStatistics'
@@ -28,6 +29,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { pendingSave, replaySave, writeRecovery } from './editor-recovery'
 import { api } from './Access'
 import { Bold, ImagePlus, Italic, List, Settings2, Sparkles, X } from 'lucide-react'
+import {channelNames,channelNetwork} from './channel-address'
 import { platforms, statuses, todayKey } from './calendar'
 import { effectivePlatformFiles, materialFormats, telegramCaption, plainText, publicationText, postPlatforms, renderTemplate, resizeImage, seriesLayout, templateFor, templateKey } from './editor-data'
 
@@ -311,7 +313,7 @@ function MaterialFacts({facts,sources,onChange,materials}) {
   </details>
 }
 
-function MaterialSources({organization,items,note,onItems,onNote,topic,resolution,onResolution}) {
+function MaterialSources({materialId,organization,items,note,onItems,onNote,topic,resolution,onResolution}) {
   const empty={url:'',date:'',excerpt:''}
   const [entry,setEntry]=useState(empty)
   const [error,setError]=useState('')
@@ -347,7 +349,7 @@ function MaterialSources({organization,items,note,onItems,onNote,topic,resolutio
     </div>)}
     {items.length<30 && <div className="grid gap-2">
       <KnowledgeSourcePicker organization={organization} topic={topic} items={items} onAttach={source=>onItems([...items,source])}/>
-      <SourceSearch organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
+      <SourceSearch materialId={materialId} organization={organization} selectionBlocked={Boolean(entry.url || entry.date || entry.excerpt)}
         onSelect={row=>{
           setEntry({...(row.snapshotId?{snapshotId:row.snapshotId}:{}),url:row.url,date:/^\d{4}-\d{2}-\d{2}$/.test(row.date)?row.date:'',excerpt:(row.excerpt || '').slice(0,4000)})
           setError('')
@@ -391,6 +393,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     eventDate:post.eventDate ?? '',preparationDue:post.preparationDue ?? '',approvalDue:post.approvalDue ?? '',
     versions: post.versions ?? {}, hashtags: post.hashtags ?? '', image: post.image ?? '' }))
   const [draft, setDraft] = useState(recovery?.draft ?? original)
+  const [adaptation,setAdaptation]=useState(null)
+  const names={...platforms,...channelNames(workspace.channels,draft.organization,platforms)}
   const latestDraft = useRef(draft)
   const initialDraft = useRef(original)
   const storage = useRef({ id: recovery?.id ?? post.id ?? crypto.randomUUID(), revision: recovery ? recovery.revision : post.revision, snapshot: JSON.stringify(original), attempt:replaySave(recovery), tail: Promise.resolve(), pending: 0 })
@@ -543,7 +547,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const update = (name, value) => setDraft((previous) => ({ ...previous, [name]: value }))
   const tell = (message, error = false) => setFeedback({ message, error })
   const field = (name) => ({ name, value: draft[name], onChange: (event) => update(name, event.target.value) })
-  const composedPreview=draft.versions[current]!=null || Boolean(seriesLayout(draft,current)) || (['max','vk'].includes(current) && draft.channelFiles?.[current]?.some(file=>file.caption))
+  const composedPreview=draft.versions[current]!=null || Boolean(seriesLayout(draft,current)) || (['max','vk'].includes(channelNetwork(current)) && draft.channelFiles?.[current]?.some(file=>file.caption))
   const preview=composedPreview?publicationText(draft,current):draft.body
   const text = editing === 'base' ? draft.body : (draft.versions[current] ?? draft.body)
   const [catalog]=useCatalog(draft.organization)
@@ -552,10 +556,10 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const orgRubrics=workspace.rubrics.filter(row=>row.org_id===draft.organization && row.state==='active')
   const rubrics = [...new Set([...orgRubrics.map(row=>row.name), ...(draft.tag ? [draft.tag] : [])])]
   const publication=publicationText(draft,current)
-  const telegramFiles=effectivePlatformFiles(draft,'telegram')
+  const telegramFiles=effectivePlatformFiles(draft,channelNetwork(current)==='telegram'?current:'telegram')
   const telegramMediaCount=telegramFiles.length+Number(Boolean(draft.image && !draft.imageAssetId))
   const telegramCaptionMode=telegramMediaCount===1
-  const copyText=current==='telegram' && telegramCaptionMode?telegramCaption(publication,telegramFiles[0]?.caption):publication
+  const copyText=channelNetwork(current)==='telegram' && telegramCaptionMode?telegramCaption(publication,telegramFiles[0]?.caption):publication
   const previewFiles=effectivePlatformFiles(draft,current).filter(file=>file.id!==draft.imageAssetId || !draft.image)
   const showCommon=draft.image && !previewFiles.some(file=>file.variantOf===draft.imageAssetId)
   const telegramLength = Array.from(plainText(copyText)).length
@@ -581,7 +585,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     try {
       if(formatted)await copyFormatted(value)
       else await navigator.clipboard.writeText(plainText(value))
-      tell(formatted?'Текст с оформлением скопирован.':'Текст для '+platforms[current]+' скопирован.')
+      tell(formatted?'Текст с оформлением скопирован.':'Текст для '+names[current]+' скопирован.')
     } catch { tell('Буфер обмена недоступен. Выделите текст в предпросмотре и скопируйте вручную.',true) }
   }
 
@@ -626,7 +630,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const [sendInternalContext,setSendInternalContext]=useState(true)
   const internalContext=editorialInputs(draft,evidence,templates)
   const materialContext=sendInternalContext?internalContext:undefined
-  const externalBlocked=Boolean(materialContext || evidence.length || draft.sourceConflict?.trim())
+  const externalBlocked=Boolean(draft.dataClass!=='public' || !storage.current.revision || materialContext || evidence.length || draft.sourceConflict?.trim())
   useEffect(()=>{setExternalOrg(null)},[draft.organization,externalBlocked])
   async function assist(action) {
     if (request.current || !draft.title.trim() || !draft.platforms.length) return
@@ -651,7 +655,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     try {
       const response = await fetch('/api/editor-ai', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1',Prefer:'respond-async' },
-        body: JSON.stringify({ organization:draft.organization, action, sourceCapacity:Math.min(8,30-(draft.sources?.length??0)), ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
+        body: JSON.stringify({ organization:draft.organization, action, ...(storage.current.revision?{materialId:storage.current.id}:{}), sourceCapacity:Math.min(8,30-(draft.sources?.length??0)), ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
       })
       let result = await response.json()
       if (!response.ok) throw new Error(result.error)
@@ -698,8 +702,11 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         const changed=adaptationChanges(draft.body,versions,draft.facts)
         if(changed.length){
           const details=changed.map(r=>r.channel+' · '+[r.missing.length?'утрачено '+r.missing.join(', '):'',r.added.length?'добавлено '+r.added.join(', '):''].filter(Boolean).join(' / ')).join('; ')
-          return tell('Адаптация требует сверки. Тексты сохранены без изменений. '+details,true)
+          return tell('Адаптация требует исправления защищённых фактов. '+details,true)
         }
+        const hashtags=result.hashtags.join(' ')||draft.hashtags
+        setAdaptation({source:draft,versions:makeVersions(result.body,result.versions,hashtags),hashtags,attribution})
+        return
       }
       const hashtags = result.hashtags.join(' ') || draft.hashtags
       setDraft((previous) => ({ ...previous, ...attribution, hashtags,
@@ -786,7 +793,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             <fieldset className="wide" disabled={uploading}>
               <legend>Площадки</legend>
               <div className="flex flex-wrap gap-2">
-                {Object.entries(platforms).filter(([key])=>workspace.channels.some(c=>c.org_id===draft.organization && c.platform===key)).map(([key, label]) => <label key={key} className="channel-choice">
+                {Object.entries(channelNames(workspace.channels,draft.organization,platforms)).map(([key, label]) => <label key={key} className="channel-choice">
                   <input type="checkbox" checked={draft.platforms.includes(key)} onChange={() => togglePlatform(key)} />
                   <span className={`platform ${key}`}>{label}</span>
                 </label>)}
@@ -801,6 +808,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
               <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
             </select></label>
+            <DisclosurePolicy id={storage.current.id} revision={storage.current.revision} draft={draft} canDecide={workspace.organizations.some(org=>org.id===draft.organization && ['admin','approver'].includes(org.role))}
+              onChange={(dataClass,sensitivityFlags)=>setDraft(prev=>({...prev,dataClass,sensitivityFlags}))}/>
             <MaterialPreparation draft={draft} update={update}/>
             <label>Статус<select {...field('status')}>{Object.entries(statuses).filter(([key])=>['draft','review',draft.status].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
             <label className="wide">Учреждение<select value={draft.organization} onChange={event=>{
@@ -818,7 +827,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <div className="text-edit-heading">
                 <label htmlFor="post-text">Текст поста</label>
                 <select aria-label="Редактируемая версия" value={editing} onChange={(event) => setEditing(event.target.value)}>
-                  <option value="base">Общий текст</option>{current && <option value="channel">Версия для {platforms[current]}</option>}
+                  <option value="base">Общий текст</option>{current && <option value="channel">Версия для {names[current]}</option>}
                 </select>
               </div>
               <div className="format-bar" aria-label="Форматирование">
@@ -828,6 +837,14 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               </div>
               <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Напиши текст или начни с заголовка и рубрики" />
             </div>
+            {adaptation&&<section className="wide"><h3>Сверка адаптации</h3><p>Проверьте имена, действие, участников, время и смысл по исходнику и подтверждённым фактам.</p>
+              <strong>Исходник</strong><pre className="whitespace-pre-wrap">{adaptation.source.body}</pre>
+              {(adaptation.source.facts||[]).filter(f=>f.verified).map(f=><p key={f.id}>{f.claim}</p>)}
+              {Object.entries(adaptation.versions).map(([k,v])=><div key={k}><strong>{names[k]||k}</strong><pre className="whitespace-pre-wrap">{v}</pre></div>)}
+              <button type="button" className="secondary" disabled={draft!==adaptation.source} onClick={()=>{
+                setDraft(prev=>({...prev,...adaptation.attribution,hashtags:adaptation.hashtags,versions:{...adaptation.versions,...prev.versions}}));setAdaptation(null)
+              }}>Подтверждаю соответствие исходным фактам и смыслу</button>
+              <button type="button" onClick={()=>setAdaptation(null)}>Отбросить адаптацию</button></section>}
             {draft.lastEditorialContext?.org===draft.organization && <EditorialContext value={draft.lastEditorialContext}/>}
             {draft.generatedCitations?.length>0 && <details className="wide"><summary>Источники утверждений ИИ</summary>
               <p>Проверьте, подтверждает ли выдержка утверждение. Связи предложены моделью.</p>
@@ -882,10 +899,10 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 tell('У каждой выбранной площадки есть своя версия. Готовые тексты сохранены.')
               }}>Применить шаблоны</button>
               {current && draft.versions[current] !== undefined && <button type="button" className="secondary" disabled={!draft.body.trim()} onClick={()=>{
-                if(!window.confirm('Заменить текст для '+platforms[current]+' версией по шаблону из общего текста?')) return
+                if(!window.confirm('Заменить текст для '+names[current]+' версией по шаблону из общего текста?')) return
                 update('versions',{...draft.versions,[current]:makeVersions(draft.body)[current]})
-                tell('Версия для '+platforms[current]+' обновлена.')
-              }}>Пересобрать для {platforms[current]}</button>}
+                tell('Версия для '+names[current]+' обновлена.')
+              }}>Пересобрать для {names[current]}</button>}
             </div>
             <IntakeScenario draft={draft} id={storage.current.id} revision={()=>storage.current.revision} save={()=>persist(draft,true)}/>
             <LinkedProductionFacts organization={draft.organization} materialId={post.id} sources={draft.sources ?? []}
@@ -913,13 +930,13 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 'Ожидается подтверждение исходной публикации. Интервал после неё — '+post.transferSchedule.intervalMinutes+' мин.'}</p>
             </section>}
             {post.archiveOrigin && <p className="wide">Архивная публикация от {post.archiveOrigin.date} · <a href={post.archiveOrigin.url} target="_blank" rel="noreferrer">Открыть оригинал</a></p>}
-            <MaterialSources topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
+            <MaterialSources materialId={storage.current.revision?storage.current.id:undefined} topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)} resolution={draft.sourceResolution} onResolution={v=>update('sourceResolution',v)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
-            <VisualProject key={draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
+            <VisualProject brand={catalog?.settings.find(s=>s.kind==='profile')?.value} key={draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
             <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>
-            <ImageReferences key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
+            <ImageReferences materialId={storage.current.revision?storage.current.id:undefined} key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
               onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
             <div className="wide editor-media">
               <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>
@@ -952,20 +969,25 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 <label>Срок согласования<input {...field('approvalDue')} type="date"/></label>
               </div>
             </details>
-            <label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
+            <details className="wide"><summary>Свои даты и время для каналов</summary>
+              {draft.platforms.map(key=>{const schedule=draft.channelSchedule||{},slot=schedule[key]
+                return <fieldset key={key}><legend>{names[key]||key}</legend><label>Дата канала<input type="date" value={slot?.date||''} onChange={e=>{
+                  const next={...schedule};if(e.target.value)next[key]={date:e.target.value,time:slot?.time||draft.time||'09:00'};else delete next[key];update('channelSchedule',next)
+                }}/></label>{slot&&<label>Время канала (МСК)<input type="time" value={slot.time} onChange={e=>{if(e.target.value)update('channelSchedule',{...schedule,[key]:{...slot,time:e.target.value}})}}/></label>}</fieldset>})}
+            </details><label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
           </fieldset>
           <aside className="preview-pane" aria-label="Предпросмотр поста">
             <div className="preview-heading"><h3>Предпросмотр</h3><label>Экран<select value={previewWidth} onChange={e=>setPreviewWidth(e.target.value)}><option value="auto">По ширине панели</option><option value="mobile">Смартфон · 360 px</option><option value="desktop">Настольный · 680 px</option></select></label>
               <button type="button" className="icon-button" aria-pressed={templatePanel} aria-label="Настроить шаблоны" onClick={() => setTemplatePanel(!templatePanel)}><Settings2 size={18} /></button>
             </div>
             <div className="preview-tabs" aria-label="Площадка предпросмотра">
-              {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={uploading || Boolean(busy)} onClick={() => { setCurrent(key) }}>{platforms[key]}</button>)}
+              {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={uploading || Boolean(busy)} onClick={() => { setCurrent(key) }}>{names[key]}</button>)}
             </div>
             {current && <ChannelFiles onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} upload={uploadOriginal}
               uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
               onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
             {current && templatePanel && <fieldset className="template-fields" disabled={Boolean(busy)}>
-              <legend>Шаблон для {platforms[current]}</legend>
+              <legend>Шаблон для {names[current]}</legend>
               <label>Рубрика<select value={templateScope} onChange={(event) => { setTemplateScope(event.target.value) }}>
                 <option value="">Все рубрики</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}
               </select></label>
@@ -974,9 +996,9 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <small>{'{заголовок}, {текст}, {тег}, {хештеги}, {подпись}'}. Для оформления можно использовать полужирный, курсив и переносы строк.</small>
               <button type="button" className="secondary" disabled={workspace.organizations.find(org=>org.id===draft.organization)?.role!=='admin'} onClick={saveTemplate}>Сохранить шаблон</button>
             </fieldset>}
-            {current && <PreviewChecks draft={draft} platform={current} data={catalog} rubric={orgRubrics.find(r=>r.name===draft.tag)?.details}/>}
+            {current && <PreviewChecks post={post} dirty={dirty} draft={draft} platform={current} data={catalog} rubric={orgRubrics.find(r=>r.name===draft.tag)?.details}/>}
             {current ? <article style={{width:previewWidth==='auto'?undefined:previewWidth==='mobile'?360:680,maxWidth:previewWidth==='desktop'?'none':'100%',borderTop:brandColor?'4px solid '+brandColor:undefined}} className={`network-preview preview-${current}`}>
-              <div className="network-author"><span className={`platform ${current}`}>{platforms[current]}</span><span>{draft.organization === 'both' ? 'Пресс-служба' : workspace.organizations.find(org=>org.id===draft.organization)?.name}</span></div>
+              <div className="network-author"><span className={`platform ${current}`}>{names[current]}</span><span>{draft.organization === 'both' ? 'Пресс-служба' : workspace.organizations.find(org=>org.id===draft.organization)?.name}</span></div>
               {showCommon && <img src={draft.image} alt="Изображение публикации" />}
               {previewFiles.map(file=><PreviewAttachment key={file.id} file={file} common={file.id===draft.imageAssetId} platform={current}/>)}
               <div className="network-copy">
@@ -987,17 +1009,17 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               </div>
             </article> : <p>Выбери площадку для предпросмотра.</p>}
             {current && <button type="button" className="secondary" disabled={!copyText.trim()}
-              onClick={()=>copyForPublication(copyText,false)}>Скопировать текст для {platforms[current]}</button>}
+              onClick={()=>copyForPublication(copyText,false)}>Скопировать текст для {names[current]}</button>}
             {current && <button type="button" className="secondary" disabled={!copyText.trim()}
-              onClick={()=>copyForPublication(copyText,true)}>Скопировать с оформлением для {platforms[current]}</button>}
-            {current === 'telegram' && telegramMediaCount<=1 && telegramLength > 0 && <p className="length-note">
+              onClick={()=>copyForPublication(copyText,true)}>Скопировать с оформлением для {names[current]}</button>}
+            {channelNetwork(current) === 'telegram' && telegramMediaCount<=1 && telegramLength > 0 && <p className="length-note">
               {telegramLength <= (telegramCaptionMode ? 1024 : 4096) ? 'Длина ОК для Telegram' : 'Текст длиннее ориентира для Telegram'} · {telegramLength} / {telegramCaptionMode ? '1024 для подписи' : '4096 для сообщения'} <a href={telegramCaptionMode?'https://core.telegram.org/bots/api#sending-files':'https://core.telegram.org/bots/api#sendmessage'} target="_blank" rel="noreferrer">по Bot API</a>
             </p>}
-            {current==='telegram' && telegramMediaCount>1 && <details>
+            {channelNetwork(current)==='telegram' && telegramMediaCount>1 && <details>
               <summary>Подписи вложений Telegram · {telegramMediaCount}</summary>
               {telegramMediaCount>10 && <p>В одну группу Telegram можно включить до 10 вложений.</p>}
               <ol>{(draft.image && !draft.imageAssetId?[{name:'Общее изображение'},...telegramFiles]:telegramFiles).map((file,index)=>{
-                const caption=telegramCaption(index===0?publicationText(draft,'telegram'):'',file.caption)
+                const caption=telegramCaption(index===0?publicationText(draft,channelNetwork(current)==='telegram'?current:'telegram'):'',file.caption)
                 const length=Array.from(plainText(caption)).length
                 return <li key={file.id ?? 'common'} className="my-2">
                   <strong>{index+1}. {file.name || 'Общее изображение'}</strong>

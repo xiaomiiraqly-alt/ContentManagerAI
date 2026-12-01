@@ -60,7 +60,7 @@ test('фоновый обработчик процессов',async t=>{
   await t.test('параллельные захваты выполняют каждый шаг один раз и продолжают независимую ветвь',async()=>{
     const id=await createRun([modelStep('a'),modelStep('b'),{id:'review',label:'Проверка',kind:'approval',needs:['a'],template:'{{a}}'}])
     const slow=suspended(),first=await slow.started
-    assert.deepEqual(first,{org:'parks',actor,model:'planned',prompt:'Текст наблюдения',promptVersion:'v3',runId:id,stepId:'a'})
+    assert.deepEqual(first,{org:'parks',actor,model:'planned',prompt:'Текст наблюдения',promptVersion:'v3',processTemplate:'Текст {{input}}',runId:id,stepId:'a'})
     const seen=[]
     await Promise.all(Array.from({length:6},()=>once(async request=>{seen.push(request.stepId);return success()})))
     assert.deepEqual(seen,['b'])

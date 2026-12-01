@@ -1,13 +1,15 @@
+import {readManagedSecret} from './managed-secrets.mjs'
+import {channelEnvironment} from '../src/channel-address.js'
 import {plainText} from '../src/editor-data.js'
 import {vkCall,attachmentReference} from './vk-delivery.mjs'
 
 export function vkEditToken(row,env){
-  const suffix=row.org_id.toUpperCase()
+  const suffix=channelEnvironment(row.org_id,row.channel_key??row.platform)
   if(env['EDIT_VK_ENABLED_'+suffix]!=='true' || env['VK_TARGET_'+suffix]!==row.target ||
     !/^-?[1-9]\d*$/.test(row.target) || !/^-[1-9]\d*_[1-9]\d*$/.test(row.message_id))return null
   const [owner,id]=row.message_id.split('_')
   if(owner!=='-'+row.target.replace(/^-/,'') || !Number.isSafeInteger(Number(id)))return null
-  return env['VK_TOKEN_'+suffix] || null
+  return readManagedSecret(env,'VK_TOKEN_'+suffix) || null
 }
 
 export async function editVkWall(job,request){

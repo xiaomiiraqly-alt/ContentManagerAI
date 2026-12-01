@@ -3,6 +3,9 @@ import {createEcologyDraft} from './ecology-planning.mjs'
 import {frameInput} from './visual-layout.mjs'
 import {registerVideoLibrary} from './video-library.mjs'
 import {registerMediaAcquisition} from './media-acquisition.mjs'
+import {dataClass,sensitivityFlags,registerDataPolicy,ensurePublicationAllowed} from './data-policy.mjs'
+import {registerMaterialWindow} from './material-window.mjs'
+import {registerManagedSecrets} from './managed-secrets.mjs'
 import {registerSecurityLog} from './security-log.mjs'
 import {registerHttpContract,rewriteApiVersion} from './http-contract.mjs'
 import {registerAccounts} from './account-management.mjs'
@@ -15,6 +18,7 @@ import {independentReleaseReview} from './material-release-review.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {registerArchivePractice} from './archive-practice.mjs'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
+import {registerPublicationPreflight} from './publication-preflight.mjs'
 import {registerEditorialCatalog,rubricSchema,checkRubricRelease} from './editorial-catalog.mjs'
 import {registerJobOverview} from './job-overview.mjs'
 import {registerMaterialNotifications} from './material-notifications.mjs'
@@ -360,6 +364,8 @@ async function user(req){const token=req.cookies.session
   req.auditActor=r.rows[0].id
   return r.rows[0]}
 registerSecurityLog(app,db,user,fail)
+registerDataPolicy(app,db,user,fail)
+registerManagedSecrets(app,db,user,fail)
 registerAccounts(app,db,user,fail)
 registerDeliveryRoutes(app,db,user,fail)
 registerPlacementEdits(app,db,user,fail)
@@ -367,6 +373,7 @@ registerMediaLibrary(app,db,user,fail)
 registerProductionEvents(app,db,user,fail)
 registerMaterialNotifications(app,db,user,fail)
 registerEditorialCatalog(app,db,user,fail)
+registerPublicationPreflight(app,db,user,fail,vault)
 registerJobOverview(app,db,user,fail)
 registerArchivePractice(app,db,user,vault)
 registerArchiveImports(app,db,user,requireMaterialEditor,fail)
@@ -406,9 +413,9 @@ async function requireMaterialEditor(tx,actor,org){
 for(const action of ['search','image-search']){
   const endpoint=action==='search'?'source-search':'image-search'
   app.post('/api/organizations/:id/'+endpoint,{bodyLimit:8000},async(req,res)=>{
-    const {query,allowExternal,site}=z.strictObject({query:z.string().trim().min(1).max(500),allowExternal:z.boolean(),site:z.string().trim().min(1).max(253).optional()}).parse(req.body)
+    const {query,allowExternal,site,materialId}=z.strictObject({materialId:z.uuid().optional(),query:z.string().trim().min(1).max(500),allowExternal:z.boolean(),site:z.string().trim().min(1).max(253).optional()}).parse(req.body)
     const actor=await user(req)
-    const input={organization:z.string().parse(req.params.id),action,query,allowExternal,...(site?{site}:{})}
+    const input={organization:z.string().parse(req.params.id),action,query,allowExternal,...(materialId?{materialId}:{}),...(site?{site}:{})}
     if(req.headers.prefer==='respond-async'){
       await requireMaterialEditor(db,actor,input.organization)
       if(!allowExternal)fail(403,'Подтвердите передачу поисковой фразы')
@@ -427,11 +434,12 @@ app.post('/api/editor-ai',{bodyLimit:300000},async(req,res)=>{
     materialContext:z.strictObject({brief:z.string().max(4000),signature:z.string().max(4000),
       layouts:z.record(z.string().max(64),z.object({layout:z.string().max(8000),tag:z.string().max(500)})),
       facts:z.array(z.object({claim:z.string().min(1).max(1000),verified:z.boolean(),source:z.number().int().min(1).max(8).nullable()})).max(50)}).optional(),
-    allowExternal:z.boolean().default(false),candidateId:z.uuid().optional(),sourceConflict:z.string().max(2000).optional(),
-    channels:z.array(z.enum(['vk','telegram','max','instagram','tiktok','youtube'])).min(1).max(6)
+    materialId:z.uuid().optional(),allowExternal:z.boolean().default(false),candidateId:z.uuid().optional(),sourceConflict:z.string().max(2000).optional(),
+    channels:z.array(z.string().regex(/^(?:vk|telegram|max|instagram|tiktok|youtube|rutube|ok)(?:~[0-9a-f-]{36})?$/)).min(1).max(64)
   }).parse(req.body)
   if(input.materialContext?.facts.some(f=>f.source!==null && f.source>input.evidence.length))fail(422,'Факт ссылается на отсутствующую выдержку.')
   const actor=await organization(req,input.organization)
+  if(input.channels.some(key=>key.includes('~')) && (await db.execute(sql`SELECT 1 FROM channels WHERE org_id=${input.organization} AND platform IN(SELECT jsonb_array_elements_text(${JSON.stringify(input.channels)}::jsonb))`)).rowCount!==new Set(input.channels).size)fail(422,'Выберите каналы своей организации.')
   if(!(await db.execute(sql`SELECT 1 FROM memberships WHERE org_id=${input.organization} AND user_id=${actor.id} AND role IN ('editor','approver','admin')`)).rowCount)fail(403,'Недостаточно прав для работы с ИИ')
   if(input.action==='feed-topics'){
     if(!input.candidateId)fail(422,'Выберите запись из мониторинга')
@@ -668,7 +676,8 @@ app.post('/api/organizations',async req=>{
     if(!permission.rowCount)fail(403,'Недостаточно прав для добавления организации')
     const created=await tx.execute(sql`INSERT INTO organizations(id,name) VALUES(${input.id},${input.name}) ON CONFLICT DO NOTHING RETURNING *`)
     if(created.rowCount){
-      await tx.execute(sql`INSERT INTO memberships VALUES(${actor.id},${input.id},'admin')`)
+      await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
+    await tx.execute(sql`INSERT INTO memberships VALUES(${actor.id},${input.id},'admin')`)
       for(const platform of new Set(input.platforms)){
         await tx.execute(sql`INSERT INTO channels(id,org_id,platform) VALUES(${input.id+'-'+platform},${input.id},${platform})`)
       }
@@ -682,12 +691,17 @@ app.post('/api/organizations',async req=>{
 })
 app.post('/api/organizations/:id/channels',async req=>{
   const actor=await user(req),org=z.string().parse(req.params.id)
-  const {platform}=z.object({platform:supportedPlatform}).parse(req.body)
+  const {platform,displayName,address}=z.object({platform:supportedPlatform,displayName:z.string().trim().min(1).max(180).optional(),address:z.uuid().optional()}).parse(req.body)
+  const key=address?platform+'~'+address:platform
   return db.transaction(async tx=>{
     const permission=await tx.execute(sql`SELECT 1 FROM memberships WHERE org_id=${org} AND user_id=${actor.id} AND role='admin' FOR SHARE`)
     if(!permission.rowCount) fail(403,'Требуются права администратора учреждения')
-    const result=await tx.execute(sql`INSERT INTO channels(id,org_id,platform) VALUES(${org+'-'+platform},${org},${platform})
+    const result=await tx.execute(sql`INSERT INTO channels(id,org_id,platform,display_name) VALUES(${org+'-'+key},${org},${key},${displayName||''})
       ON CONFLICT DO NOTHING RETURNING *`)
+    if(!result.rowCount && address){
+      const existing=(await tx.execute(sql`SELECT * FROM channels WHERE id=${org+'-'+key} AND org_id=${org} AND platform=${key} AND display_name=${displayName||''}`)).rows[0]
+      if(existing)return existing
+    }
     if(!result.rowCount) fail(409,'Площадка уже добавлена')
     return result.rows[0]
   })
@@ -703,6 +717,7 @@ app.post('/api/organizations/:id/members',async req=>{
     const id=randomUUID()
     const created=await tx.execute(sql`INSERT INTO users(id,login,hash) VALUES(${id},${input.login},${hash}) ON CONFLICT(login) DO NOTHING RETURNING id`)
     if(!created.rowCount) fail(409,'Этот логин уже занят')
+    await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
     await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role) VALUES(${id},${org},${input.role})`)
     return {id,login:input.login,role:input.role}
   })
@@ -714,6 +729,7 @@ app.post('/api/organizations/:id/members/assign',async req=>{
   return db.transaction(async tx=>{
     const permission=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role='admin' FOR SHARE`)
     if(!permission.rowCount) fail(403,'Требуются права администратора учреждения')
+    await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
     const result=await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role)
       SELECT id,${org},${input.role} FROM users WHERE login=${input.login} AND NOT disabled
       ON CONFLICT DO NOTHING RETURNING user_id`)
@@ -735,6 +751,7 @@ app.patch('/api/organizations/:id/members/:member',async req=>{
     const admin=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role='admin' FOR SHARE`)
     if(!admin.rowCount) fail(403,'Требуются права администратора учреждения')
     const target=sql`WHERE user_id=${member} AND org_id=${org} AND role=${input.previous}`
+    await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
     const result=await tx.execute(input.role===null?sql`DELETE FROM memberships ${target}`:sql`UPDATE memberships SET role=${input.role} ${target}`)
     if(!result.rowCount) fail(409,'Доступ сотрудника изменился. Обновите список.')
   })
@@ -775,6 +792,7 @@ app.post('/api/setup',{config:{rateLimit:{max:5}}},async req=>{
   await db.transaction(async tx=>{await tx.execute(sql`SELECT pg_advisory_xact_lock(684205)`)
     if((await tx.execute(sql`SELECT 1 FROM users LIMIT 1`)).rowCount)fail(409,'Настройка завершена')
     await tx.execute(sql`INSERT INTO users(id,login,hash) VALUES(${id},${input.login},${hash})`)
+    await tx.execute(sql`SELECT set_config('cm.actor',${id},true),set_config('cm.request_id',${req.id},true)`)
     await tx.execute(sql`INSERT INTO memberships SELECT ${id}::uuid,id,'admin' FROM organizations`)})
   return {created:true}})
 app.post('/api/session',{config:{rateLimit:{max:10}}},async(req,res)=>{
@@ -900,6 +918,7 @@ app.patch('/api/channels/:id',async req=>{
 function visiblePostQuery(actorId:string){
   return sql`SELECT (content-'archiveOrigin'-'transferSchedule') ||jsonb_strip_nulls(jsonb_build_object('lastEditorSaveId',p.editor_save_id,'transferSchedule',CASE WHEN w.target_material_id IS NOT NULL THEN jsonb_build_object('releaseAt',w.release_at,'intervalMinutes',w.interval_minutes,'sourceRevision',w.source_revision,'platforms',w.platforms) END,'archiveOrigin',CASE WHEN a.id IS NOT NULL THEN jsonb_build_object('url',a.source_url,'date',(a.published_at AT TIME ZONE 'Europe/Moscow')::date::text) END,'eventId',e.id,'eventTitle',e.title,'eventFact',e.shared_fact,'eventRevision',e.fact_revision)) ||jsonb_build_object('id',p.id,'organization',p.org_id,'title',p.title,'body',p.body,'date',coalesce(p.planned_on::text,''),'revision',p.revision) AS post FROM materials p LEFT JOIN interagency_release_windows w ON w.target_material_id=p.id LEFT JOIN publication_archive a ON a.id=p.archive_source_id LEFT JOIN editorial_events e ON e.id=p.event_id JOIN memberships m ON m.org_id=p.org_id WHERE m.user_id=${actorId}`
 }
+registerMaterialWindow(app,db,user,visiblePostQuery)
 app.get('/api/posts',async req=>{
   const actor=await user(req)
   return (await db.execute(visiblePostQuery(actor.id))).rows.map(row=>row.post)
@@ -953,7 +972,7 @@ app.put('/api/posts/:id',async req=>{
    styleExamples:z.array(z.object({platform:z.string().max(64),url:z.url({protocol:/^https?$/}).max(2048),
      excerpt:z.string().max(1200),rule:z.string().max(1000)})).max(6).optional(),
    promptRevision:z.number().int().nonnegative(),instruction:z.string().max(4000),rulesRevision:z.number().int().nonnegative(),rules:z.string().max(4000)})
- const p=z.object({visualPurpose:z.enum(['','illustration','documentary']).optional(),visualFactId:z.union([z.uuid(),z.literal('')]).optional(),visualFrames:z.array(frameInput).max(10).optional(),videoStoryboard:z.array(z.object({shot:z.string().max(500),speech:z.string().max(500),seconds:z.number().min(1).max(3600)})).max(30).optional(),repeatExceptions:z.record(z.uuid(),z.string().trim().min(1).max(200)).optional(),generatedCitations:z.array(z.object({quote:z.string().min(1).max(2000),sourceId:z.uuid().nullable()})).max(30).optional(),strictStructure:z.strictObject({title:z.string().min(1).max(180),sections:z.array(z.string().max(180)).min(1).max(24)}).nullable().optional(),ideaDetails:z.strictObject({season:z.string().max(2000).optional(),priority:z.string().max(2000).optional(),origin:z.string().max(2000).optional(),stage:z.string().max(2000).optional()}).optional(),lastEditorialContext:aiContext.optional(),imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),sourceResolution:resolution.optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
+ const p=z.object({dataClass:dataClass.optional(),sensitivityFlags:sensitivityFlags.optional(),visualPurpose:z.enum(['','illustration','documentary']).optional(),visualFactId:z.union([z.uuid(),z.literal('')]).optional(),visualFrames:z.array(frameInput).max(10).optional(),videoStoryboard:z.array(z.object({shot:z.string().max(500),speech:z.string().max(500),seconds:z.number().min(1).max(3600)})).max(30).optional(),repeatExceptions:z.record(z.uuid(),z.string().trim().min(1).max(200)).optional(),generatedCitations:z.array(z.object({quote:z.string().min(1).max(2000),sourceId:z.uuid().nullable()})).max(30).optional(),channelSchedule:z.record(z.string().max(64),z.strictObject({date:z.iso.date(),time:z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)})).optional(),strictStructure:z.strictObject({title:z.string().min(1).max(180),sections:z.array(z.string().max(180)).min(1).max(24)}).nullable().optional(),ideaDetails:z.strictObject({season:z.string().max(2000).optional(),priority:z.string().max(2000).optional(),origin:z.string().max(2000).optional(),stage:z.string().max(2000).optional()}).optional(),lastEditorialContext:aiContext.optional(),imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.record(z.string().regex(/^(?:base|(?:vk|telegram|max|instagram|tiktok|youtube|rutube|ok)(?:~[0-9a-f-]{36})?)$/),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),sourceResolution:resolution.optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
  validatePreparation(p)
  const writer=await organization(req,p.organization)
  if(p.facts?.some(fact=>(fact.sourceId && !p.sources?.some(item=>item.id===fact.sourceId)) ||
@@ -1008,9 +1027,20 @@ app.put('/api/posts/:id',async req=>{
  delete p.lastEditorSaveId
  delete p.transferSchedule
  delete p.archiveOrigin
- const content=JSON.stringify({...p, placed:[]})
  return db.transaction(async tx=>{
  await requireMaterialEditor(tx,writer,p.organization)
+ if(p.revision){
+   const previous=(await tx.execute(sql`SELECT p.content,m.role FROM materials p JOIN memberships m ON m.org_id=p.org_id AND m.user_id=${writer.id}
+     WHERE p.id=${id} AND p.org_id=${p.organization} FOR UPDATE OF p`)).rows[0]
+   if(previous){
+     const old=previous.content
+     if(p.dataClass===undefined&&old.dataClass!==undefined)p.dataClass=old.dataClass
+     if(p.sensitivityFlags===undefined&&old.sensitivityFlags!==undefined)p.sensitivityFlags=old.sensitivityFlags
+     const lowering=(old.dataClass==='restricted'&&p.dataClass!=='restricted')||(old.sensitivityFlags??[]).some(flag=>!p.sensitivityFlags?.includes(flag))
+     if(lowering&&!['admin','approver'].includes(previous.role))fail(403,'Снятие ограничений требует согласования.')
+   }
+ }
+ const content=JSON.stringify({...p,placed:[]})
  const replaySave=async()=>saveId && (await tx.execute(sql`SELECT revision FROM materials
    WHERE id=${id} AND org_id=${p.organization} AND editor_save_id=${saveId}
      AND revision=${(p.revision??0)+1} AND content=${content}::jsonb FOR SHARE`)).rows[0]
@@ -1329,6 +1359,7 @@ app.post('/api/posts/:id/workflow', async req => {
     if (!['admin','approver'].includes(String(record.role))) fail(403,'Недостаточно прав')
     if (record.revision !== action.revision) fail(409,'Версия изменилась. Откройте материал заново.')
     const post = record.content as {status:string, platforms:string[], placed:string[]}
+    if(action.kind!=='return')await ensurePublicationAllowed(tx,record,fail)
     if (action.kind === 'return') {
       if(post.status!=='review') fail(409,'Материал уже снят с проверки.')
       await tx.execute(sql`INSERT INTO review_returns(material_id,revision,reviewer,reason) VALUES(${id},${action.revision},${actor.id},${action.reason})`)

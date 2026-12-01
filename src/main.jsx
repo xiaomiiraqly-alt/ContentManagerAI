@@ -20,6 +20,7 @@ import '@fontsource-variable/inter'
 import './style.css'
 import Editor from './Editor'
 import QuickIntake from './QuickIntake'
+import {useMaterialWindow} from './useMaterialWindow'
 import { readRecovery } from './editor-recovery'
 import { Access, api } from './Access'
 import Analytics from './Analytics.jsx'
@@ -27,6 +28,7 @@ import {TemplateLibrary} from './TemplateLibrary'
 import {IdeaRegister} from './IdeaRegister'
 import OrganizationSettings from './OrganizationSettings'
 import { materialFormats, postPlatforms } from './editor-data'
+import {channelNames,calendarEditions} from './channel-address'
 import { addDays, calendarDays, dateFromKey, examplePosts, firstOfMonth, formatDay, keyFromDate, organizations, periodLabel, platforms, statuses, todayKey, weekdays } from './calendar'
 
 function reviewReasons(post) {
@@ -38,6 +40,7 @@ function reviewReasons(post) {
 }
 function PostCard({ post, context, organizationName, channels, onEdit, onDrag, onEnd, movable }) {
   const selected=postPlatforms(post)
+  const names={...platforms,...channelNames(channels,post.organization,platforms)}
   const confirmed=new Set(channels.filter(channel=>channel.org_id===post.organization && post.placed?.includes(channel.id)).map(channel=>channel.platform))
   const partial=confirmed.size>0 && confirmed.size<selected.length
   const characters = Array.from(post.title)
@@ -47,7 +50,7 @@ function PostCard({ post, context, organizationName, channels, onEdit, onDrag, o
       onDragStart={(event) => onDrag(event, post.id)} onDragEnd={onEnd}
       onClick={() => onEdit(post)} title={post.title} aria-label={`Открыть пост «${post.title}»`} aria-describedby={[`post-org-${post.id}`,partial && `placements-${post.id}`].filter(Boolean).join(' ')}>
       <span className="flex items-center justify-between gap-1">
-        <span className="flex flex-wrap gap-1">{selected.map(key=><span className={`platform ${key}`} key={key}>{platforms[key]}{confirmed.has(key) && <span aria-hidden="true"> ✓</span>}</span>)}</span>
+        <span className="flex flex-wrap gap-1">{selected.map(key=><span className={`platform ${key}`} key={key}>{names[key]}{confirmed.has(key) && <span aria-hidden="true"> ✓</span>}</span>)}</span>
         {movable && <GripVertical size={14} className="grip shrink-0" aria-hidden="true" />}
       </span>
       <span className="post-title">{title}</span>
@@ -60,7 +63,7 @@ function PostCard({ post, context, organizationName, channels, onEdit, onDrag, o
       {post.intake && (!post.body?.trim() || !post.eventDate) && <small className="block text-amber-800">Уточнить: {[!post.body?.trim() && 'подробности',!post.eventDate && 'дату события'].filter(Boolean).join(', ')}</small>}
       <span id={`post-org-${post.id}`} className="block truncate text-xs text-slate-600" title={organizationName}>{organizationName}</span>
       {post.tag && <span className="tag" title={post.tag}>{post.tag}</span>}
-      {partial && <span id={`placements-${post.id}`} className="block text-xs text-slate-600">Ожидает размещения: {selected.filter(key=>!confirmed.has(key)).map(key=>platforms[key]).join(', ')}</span>}
+      {partial && <span id={`placements-${post.id}`} className="block text-xs text-slate-600">Ожидает размещения: {selected.filter(key=>!confirmed.has(key)).map(key=>names[key]||key).join(', ')}</span>}
       <span className="post-meta">
         <span className="status"><i className={post.status} />{statuses[post.status]}</span>
         {post.image && <span role="img" aria-label="Прикреплено изображение" title="Прикреплено изображение"><ImageIcon size={13} aria-hidden="true"/></span>}
@@ -163,6 +166,10 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   const [notice, setNotice] = useState('')
   const [storageError, setStorageError] = useState(false)
   const days = calendarDays(anchor, view)
+  const firstVisible=keyFromDate(days[0]),lastVisible=keyFromDate(days[days.length-1])
+  const isCalendar=!['#overview','#search','#media','#jobs','#events','#intake','#notifications','#knowledge','#templates','#settings','#analytics'].includes(route)
+  const postWindow=useMaterialWindow({org:organization,from:firstVisible,to:lastVisible,q:query.trim(),platform,rubric,status,format,
+    analytics:showAnalytics,active:isCalendar||showAnalytics,posts,setPosts})
   const organizationPosts = posts.filter((post) => organization === 'all' || organization === post.organization || (post.organization === 'both' && ['parks','ministry'].includes(organization)))
   const rubrics=[...new Set([...workspace.rubrics.filter(row=>row.state==='active' && (organization==='all' || row.org_id===organization)).map(row=>row.name),
     ...organizationPosts.map(post=>post.tag).filter(Boolean)])]
@@ -187,12 +194,11 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
       }
     }
   }
-  const scheduled = filtered.filter((post) => post.date)
-  const firstVisible=keyFromDate(days[0])
-  const lastVisible=keyFromDate(days[days.length-1])
+  const calendarRows=filtered.flatMap(post=>calendarEditions(post,platform))
+  const scheduled = calendarRows.filter((post) => post.date)
   const otherDates=search ? scheduled.filter(post=>post.date<firstVisible || post.date>lastVisible)
     .sort((a,b)=>a.date.localeCompare(b.date) || (a.time||'').localeCompare(b.time||'')) : []
-  const ideas = filtered.filter((post) => !post.date)
+  const ideas = calendarRows.filter((post) => !post.date)
   const count = scheduled.filter((post) => days.some((day) =>
     keyFromDate(day) === post.date && (view === 'week' || day.getUTCMonth() === anchor.getUTCMonth()))).length
   const postCount = new Intl.PluralRules('ru').select(count)
@@ -286,6 +292,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   }
 
   function canMove(post){
+    if(post.calendarOriginal)return false
     return post.status!=='published' && !post.placed?.length &&
       workspace.organizations.some(org=>org.id===post.organization && ['editor','approver','admin'].includes(org.role))
   }
@@ -324,7 +331,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   }
 
   const organizationNames=new Map(workspace.organizations.map(org=>[org.id,org.name]))
-  const card = (post) => <PostCard key={post.id} context={calendarContext[post.id]} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Оба учреждения':post.organization)} movable={canMove(post)} onEdit={setEditor} onDrag={startDrag} onEnd={finishDrag} />
+  const card = (post) => <PostCard key={post.id+'/'+post.date+'/'+post.time} context={calendarContext[post.id]} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Оба учреждения':post.organization)} movable={canMove(post)} onEdit={item=>setEditor(item.calendarOriginal||item)} onDrag={startDrag} onEnd={finishDrag} />
 
   return (
     <>
@@ -359,13 +366,10 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           rubrics:[...old.rubrics.filter(row=>row.org_id!==added.id),...rubrics]}))
         chooseOrganization(added.id);setPlatform('all')
       }} onReuse={async id=>{
-        const current=await api('/posts')
-        setPosts(current)
-        const material=current.find(row=>row.id===id)
-        if(material)setEditor(material)
+        await openMaterial(id)
       }} workspace={workspace} selected={organization} onSaved={(group,result)=>
         setWorkspace(old=>({...old,[group]:old[group].some(item=>item.id===result.id)
-          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /></> : showAnalytics ? <Analytics organization={organization} posts={organizationPosts} /> : <main className="shell page">
+          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /></> : showAnalytics ? postWindow.busy||postWindow.error ? <main className="shell page"><h1>Аналитика</h1>{postWindow.error?<><p role="alert">{postWindow.error}</p><button onClick={postWindow.refresh}>Повторить загрузку</button></>:<p role="status">Загружаем данные отчёта…</p>}</main> : <Analytics organization={organization} posts={organizationPosts} /> : <main className="shell page">
         <div className="page-heading flex flex-wrap items-end justify-between gap-4">
           <div><h1>Контент-план</h1><p>Календарь публикаций пресс-службы</p></div>
           <button type="button" className="primary" onClick={() => createPost()}><Plus size={17} aria-hidden="true" />Новый пост</button>
@@ -375,7 +379,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           <button type="button" className="filter" aria-pressed={showDeadlines} onClick={()=>setShowDeadlines(value=>!value)}>События и сроки</button>
           <input className="filter" type="search" aria-label="Поиск по материалам" placeholder="Поиск по материалам" value={query} onChange={event=>setQuery(event.target.value)} />
           <button className="filter" type="button" aria-pressed={platform === 'all'} onClick={() => setPlatform('all')}>Все площадки</button>
-          {Object.entries(platforms).filter(([key])=>workspace.channels.some(c=>c.platform===key && (organization==='all'||c.org_id===organization))).map(([key, label]) => (
+          {Object.entries(channelNames(workspace.channels,organization,platforms)).map(([key, label]) => (
             <button key={key} className="filter" type="button" aria-pressed={platform === key} onClick={() => setPlatform(key)}>
               <i className={key} />{label}
             </button>
@@ -397,11 +401,15 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           <option value="">Все исполнители</option>{[...new Set([...Object.values(calendarContext).flatMap(c=>c.people),...posts.map(p=>p.seriesAssigneeLogin),...tasks.map(t=>t.login)].filter(Boolean))].sort().map(name=><option key={name}>{name}</option>)}</select></label>
           <label>Группировка карточек<select value={calendar.groupBy} onChange={e=>fieldSetter('groupBy')(e.target.value)}>
             <option value="">По дате</option><option value="org">По организациям</option><option value="platform">По площадкам</option></select></label></div>
-        <CalendarBatch materials={filtered.filter(p=>p.revision)} onUpdated={async()=>setPosts(await api('/posts'))}/>
-        <div data-workspace-target="series"><WeeklySeries workspace={workspace} organization={organization} from={firstVisible} to={lastVisible} onApplied={async()=>setPosts(await api('/posts'))}/></div>
+        {postWindow.error && <div role="alert">{postWindow.error} <button onClick={postWindow.refresh}>Повторить загрузку</button></div>}
+        {postWindow.busy && <p role="status">Загружаем материалы…</p>}
+        {Object.keys(postWindow.more).filter(scope=>postWindow.more[scope]).map(scope=><button type="button" disabled={postWindow.busy} key={scope} onClick={()=>postWindow.load(scope)}>
+          {scope==='bank'?'Ещё идеи':scope==='search'?'Ещё совпадения':'Ещё материалы периода'}</button>)}
+        <CalendarBatch materials={filtered.filter(p=>p.revision)} onUpdated={postWindow.refresh}/>
+        <div data-workspace-target="series"><WeeklySeries workspace={workspace} organization={organization} from={firstVisible} to={lastVisible} onApplied={postWindow.refresh}/></div>
         <div data-workspace-target="matrix"><ContentMatrix workspace={workspace} organization={organization} platform={platform} from={firstVisible} to={lastVisible}/></div>
         <div data-workspace-target="ecology"><EcologyCalendar organizations={workspace.organizations} scope={organization} today={today} onOpen={async id=>{
-          const material=(await api('/posts')).find(item=>item.id===id)
+          const material=await api('/posts/'+id)
           if(!material) throw new Error('Материал недоступен')
           setPosts(items=>[...items.filter(item=>item.id!==id),material])
           setEditor(material)
@@ -492,7 +500,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
             {myTasks.length>0 && <section aria-label="Мои доработки"><h3>Мои доработки · {myTasks.length}</h3>
               {myTasks.map(task=><button type="button" className="secondary" key={task.material_id} onClick={async()=>{
                 try {
-                  const current=(await api('/posts')).find(item=>item.id===task.material_id)
+                  const current=await api('/posts/'+task.material_id)
                   if(!current) throw new Error('Материал недоступен')
                   setPosts(items=>[...items.filter(item=>item.id!==current.id),current])
                   setEditor(current)

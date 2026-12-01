@@ -1,6 +1,7 @@
 import {attachArchiveOriginals} from './archive-originals'
 import {ArchiveOriginals} from './ArchiveOriginals'
 import {uploadOriginal as uploadArchiveOriginal} from './original-upload'
+import {CredentialVersions} from './CredentialVersions'
 import {AccountAdministration,SecurityJournal} from './AccountAccess'
 import {channelLabel} from './calendar'
 import {SocialArchive} from './SocialArchive'
@@ -551,7 +552,7 @@ export default function OrganizationSettings({ workspace, selected, onSaved,onRe
         {org.role==='admin' && <><EditorPrompts organization={org.id}/><AiRules org={org}/></>}
         {org.role==='admin' && <AiHistory org={org}/>}
         {org.role==='admin' && <div data-workspace-target="rubrics"><RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/></div>}
-        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/></div>}
+        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/><CredentialVersions org={org.id}/></div>}
         {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
       </section>)}
   </main>

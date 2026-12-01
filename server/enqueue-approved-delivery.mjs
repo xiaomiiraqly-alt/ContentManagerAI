@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import {ensurePublicationAllowed} from './data-policy.mjs'
 import {sql} from 'drizzle-orm'
 
 export async function enqueueApprovedDelivery(tx,{id,revision,actor,channel,when='calendar',at,after},fail){
@@ -12,8 +13,9 @@ export async function enqueueApprovedDelivery(tx,{id,revision,actor,channel,when
         fail(409,'Требуется согласованная версия без размещения в этом канале')
       if(!(await tx.execute(sql`SELECT 1 FROM material_approvals WHERE material_id=${id} AND revision=${revision} FOR SHARE`)).rowCount)
         fail(409,'Согласованный снимок недоступен')
-      const target=(await tx.execute(sql`SELECT platform,external_id FROM channels WHERE id=${channel} AND org_id=${post.org_id} FOR SHARE`)).rows[0]
-      if(!target || !post.content.platforms.includes(target.platform) || !['telegram','vk','max'].includes(target.platform))
+      await ensurePublicationAllowed(tx,post,fail)
+      const target=(await tx.execute(sql`SELECT platform,network,external_id FROM channels WHERE id=${channel} AND org_id=${post.org_id} FOR SHARE`)).rows[0]
+      if(!target || !post.content.platforms.includes(target.platform) || !['telegram','vk','max'].includes(target.network))
         fail(422,'Для этой площадки доступна ручная выдача')
       if(after){
         const previous=await tx.execute(sql`SELECT 1 FROM channels WHERE org_id=${post.org_id} AND id=${after}
@@ -26,13 +28,15 @@ export async function enqueueApprovedDelivery(tx,{id,revision,actor,channel,when
         if(cycle.rowCount)fail(422,'Такой порядок создаёт цикл ожидания.')
       }
       const policy=(await tx.execute(sql`SELECT * FROM delivery_rubric_policies WHERE org_id=${post.org_id} AND rubric=${post.content.tag ?? ''}`)).rows[0]
-      const dispatch=when==='now'?sql`now()`:when==='at'?sql`${at}::timestamptz`:sql`NULL::timestamptz`
+      const schedule=post.content.channelSchedule?.[target.platform]
+      const calendar=schedule?.date?sql`(${schedule.date}::date+coalesce(nullif(${schedule.time??''},''),'00:00')::time) AT TIME ZONE 'Europe/Moscow'`:sql`NULL::timestamptz`
+      const dispatch=when==='now'?sql`now()`:when==='at'?sql`${at}::timestamptz`:calendar
       const planned=post.planned_on?sql`(${post.planned_on}::date+coalesce(nullif(${post.content.time ?? ''},''),'00:00')::time) AT TIME ZONE 'Europe/Moscow'`:sql`now()`
       const unresolved=await tx.execute(sql`SELECT 1 FROM channel_deliveries WHERE material_id=${id} AND channel_id=${channel} AND state IN ('sending','unknown')`)
       if(unresolved.rowCount)fail(409,'Предыдущая отправка требует сверки')
-      return (await tx.execute(sql`INSERT INTO channel_deliveries(id,material_id,revision,channel_id,requested_by,target,dispatch_at,after_channel,expires_at,overdue_action)
+      return (await tx.execute(sql`INSERT INTO channel_deliveries(id,material_id,revision,channel_id,requested_by,target,dispatch_at,after_channel,expires_at,overdue_action,reschedule_minutes)
         VALUES(${randomUUID()},${id},${revision},${channel},${actor.id},${target.external_id},${dispatch},${after??null},
-          coalesce(${dispatch},${planned}) + (${policy?.grace_minutes??null}::int * interval '1 minute'),${policy?.action??'review'})
+          coalesce(${dispatch},${planned}) + (${policy?.grace_minutes??null}::int * interval '1 minute'),${policy?.action??'review'},${policy?.reschedule_minutes??60})
         ON CONFLICT(material_id,revision,channel_id) WHERE state='queued'
         DO UPDATE SET channel_id=excluded.channel_id RETURNING id,state`)).rows[0]
 }

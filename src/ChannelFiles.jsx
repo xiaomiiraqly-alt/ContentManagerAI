@@ -8,6 +8,7 @@ import {zipSync,strToU8} from 'fflate'
 import {saveBlob} from './CarouselPanel'
 import {platforms} from './calendar'
 import {api} from './Access'
+import {detectSensitivity} from './sensitivity'
 import {plainText,publicationText,effectivePlatformFiles} from './editor-data'
 
 function archiveName(name) {
@@ -20,7 +21,7 @@ function rightsText(name,rights){
     rights.verified?'Проверено редактором':'Ожидает проверки'].join('\n')
 }
 
-export async function makePackage(post,platform,{approved=false}={}) {
+export async function makePackage(post,platform,{approved=false,materialId=post.id}={}) {
   if(post.image && !post.imageAssetId)throw new Error('Прикрепите оригинал общего изображения для выдачи комплекта.')
   const entries={'post.txt':strToU8(plainText(publicationText(post,platform)))}
   const originals=[],captions=[],attributions=[],changedRights=[]
@@ -31,7 +32,7 @@ export async function makePackage(post,platform,{approved=false}={}) {
     const expected=approved?post.approvedFiles?.[file.id]:null
     if(approved && post.approvedFiles && !expected)throw new Error('Вложение отсутствует в согласованной версии.')
     if(expected?.sha256 && asset.sha256!==expected.sha256)throw new Error('Файл «'+asset.name+'» отличается от согласованной версии.')
-    const base=path+'/publication-copy?sha256='+encodeURIComponent(asset.sha256)
+    const base=path+'/publication-copy?sha256='+encodeURIComponent(asset.sha256)+(materialId?'&materialId='+encodeURIComponent(materialId):'')
     const copy=await api(base+'&info=1')
     const name=String(index+1).padStart(2,'0')+'-'+archiveName(copy.name)
     const download='/api'+base+'&copy='+encodeURIComponent(copy.sha256)
@@ -114,8 +115,12 @@ export default function ChannelFiles({draft,platform,onChange,onAttachVariant,up
     setPacking(true);setMessage('')
     try {
       const approved=['ready','published'].includes(draft.status)
+      if(draft.dataClass==='restricted')throw new Error('Выпуск ограничен классом материала.')
+      const sensitive=detectSensitivity(publicationText(draft,platform)).length||draft.sensitivityFlags?.length
+      if(sensitive&&!approved)throw new Error('Сохраните и согласуйте редакцию с чувствительными сведениями.')
+      if(approved&&!(await api('/posts/'+draft.id+'/disclosure')).allowed)throw new Error('Требуется допуск материала к публикации.')
       const source=approved?await api('/posts/'+draft.id+'/approvals/'+draft.revision):draft
-      const originals=await makePackage(source,platform,{approved})
+      const originals=await makePackage(source,platform,{approved,materialId:draft.id})
       if(originals)setManual({fileOrder,originals})
     }
     catch(error){setMessage(error.message)}

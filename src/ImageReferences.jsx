@@ -15,7 +15,7 @@ const fields = [
   ['imageUrl','Адрес изображения',2048], ['author','Автор фотографии',500], ['terms','Условия использования',4000],
 ]
 
-export function ImageReferences({organization, items, onChange, onAttach}) {
+export function ImageReferences({materialId,organization, items, onChange, onAttach}) {
   const [query, setQuery] = useState('')
   const [consent, setConsent] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -38,7 +38,7 @@ export function ImageReferences({organization, items, onChange, onAttach}) {
     setLoading(true); setError(''); setConsent(false); setResponse(null)
     try {
       const result = await api('/organizations/' + encodeURIComponent(organization) + '/image-search',
-        'POST', {query:query.trim(),allowExternal:true})
+        'POST', {query:query.trim(),...(materialId?{materialId}:{}),allowExternal:true})
       if (result.deferred && result.id) setQueued({id:result.id,organization})
       else setResponse(result)
     } catch (failure) { setError(failure.message) }

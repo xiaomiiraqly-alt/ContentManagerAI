@@ -101,6 +101,7 @@ function SecurityEntries({org}){
     <button type="button" onClick={()=>{setBefore('');setRevision(n=>n+1)}}>Последние события</button>
     {error && <p role="alert">{error}</p>}
     {data && (data.events.length?<ol>{data.events.map(row=><li key={row.id}><strong>{row.action}</strong> · {row.http_status}
+      {row.details&&<span> · {row.resource} · {row.details.previousRole??'без доступа'} → {row.details.role??'без доступа'}</span>}
       <p>{new Date(row.happened_at).toLocaleString('ru-RU')} · {row.login??'Система'} · {row.request_id}</p></li>)}</ol>:<p>Событий нет.</p>)}
     {data?.more && <button type="button" onClick={()=>setBefore(data.events.at(-1).id)}>Более ранние события</button>}
   </div>

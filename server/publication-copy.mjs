@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import {createHash} from 'node:crypto'
 import {open,readFile} from 'node:fs/promises'
 import {join} from 'node:path'
+import {checkPublicationAsset} from './data-policy.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {verifiedStream} from './file-digest.mjs'
@@ -48,6 +49,7 @@ export function registerPublicationCopies(app,db,user,fail,root){
     const actor=await user(req),id=z.uuid().parse(req.params.id)
     const row=(await db.execute(sql`SELECT a.* FROM assets a JOIN memberships m ON m.org_id=a.org_id WHERE a.id=${id} AND m.user_id=${actor.id} AND a.state='clean'`)).rows[0]
     if(!row)fail(404,'Проверенный оригинал недоступен.')
+    await checkPublicationAsset(db,row,actor.id,req.query.materialId,fail)
     if(req.query.sha256!==row.sha256)fail(409,'Оригинал изменился.')
     const path=join(root,id),f=await open(path,'r'),head=Buffer.alloc(64)
     try{await f.read(head,0,64,0)}finally{await f.close()}

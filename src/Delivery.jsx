@@ -1,3 +1,4 @@
+import {channelLabel} from './calendar'
 import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
@@ -67,7 +68,7 @@ export function PostDeliveries({post,channels,disabled}){
     }catch(e){setError(e.message)}
     finally{setBusy(false);setRefreshKey(n=>n+1)}
   }
-  const channelName=id=>platforms[channels.find(c=>c.id===id)?.platform] ?? id
+  const channelName=id=>{const channel=channels.find(c=>c.id===id);return channel?channelLabel(channel):id}
   const labels={queued:'В очереди',sending:'Отправляется',unknown:'Требуется сверка',sent:'Опубликовано',failed:'Отправка не подтверждена',manual:'Ручная выдача'}
   const reason={user:'Отменено редакцией',manual_placement:'Снято после ручного размещения',version_changed:'Снято после изменения материала'}
   const targets=channels.filter(c=>c.org_id===post.organization && post.platforms.includes(c.platform))
@@ -84,7 +85,7 @@ export function PostDeliveries({post,channels,disabled}){
   if(!['ready','published'].includes(post.status) && !jobs?.length && !error)return null
   return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>Очередь доставки</summary>
     {connections && <ul aria-label="Подключения каналов">{targets.map(c=>
-      <li key={c.id}>{platforms[c.platform]} · {connections[c.id]==='configured'?'Обработчик настроен':
+      <li key={c.id}>{channelLabel(c)} · {connections[c.id]==='configured'?'Обработчик настроен':
         connections[c.id]==='manual'?'Ручное размещение':'Нет актуальных сведений об обработчике'} · {currentState(c)}</li>)}</ul>}
     <p>Ожидающие задания можно отменить до начала отправки.</p>
     {jobs && post.status==='ready' && targets.filter(c=>
@@ -92,7 +93,7 @@ export function PostDeliveries({post,channels,disabled}){
         const job=jobs.find(j=>j.revision===post.revision && j.channel_id===c.id && j.state==='queued')
         if(jobs.some(j=>j.channel_id===c.id && (['unknown','sending'].includes(j.state) || (j.state==='sent' && j.revision===post.revision))))return null
         return <button key={c.id} type="button" className="secondary" disabled={busy || disabled} onClick={()=>change(c.id,job)}>
-          {job?'Отменить доставку':'Поставить в очередь'} · {platforms[c.platform]}
+          {job?'Отменить доставку':'Поставить в очередь'} · {channelLabel(c)}
         </button>
       })}
     <button type="button" className="secondary" disabled={busy} onClick={()=>{
@@ -139,7 +140,7 @@ export function ManualPlacement({channel,placed,disabled,workflow}){
   const [publishedAt,setPublishedAt]=useState('')
   const [externalId,setExternalId]=useState('')
   const [url,setUrl]=useState('')
-  const label=platforms[channel.platform]
+  const label=channelLabel(channel)
   function confirm(){
     const action={kind:'confirm',channel:channel.id}
     if(publishedAt)action.publishedAt=new Date(publishedAt+'+03:00').toISOString()

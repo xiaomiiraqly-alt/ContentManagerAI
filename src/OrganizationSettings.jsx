@@ -1,3 +1,4 @@
+import {channelLabel} from './calendar'
 import {ArchiveImports} from './ArchiveImports'
 import {RubricCatalog} from './RubricCatalog'
 import {EditorPrompts,CorrectionRule} from './EditorPrompts'
@@ -32,7 +33,8 @@ function SettingsForm({ organization, channel, onSaved }) {
   return <form className="fields" onSubmit={submit}>
     <fieldset className="wide grid gap-2" disabled={organization.role!=='admin' || saving}>
       {channel ? <>
-        <legend>{platforms[channel.platform]}</legend>
+        <legend>{channelLabel(channel)}</legend>
+        <label>Название канала<input name="display_name" maxLength={180} defaultValue={channel.display_name || ''}/></label>
         <label>Ссылка на канал<input name="url" type="url" defaultValue={channel.url || ''} placeholder="https://" /></label>
         <label>Внешний идентификатор<input name="external_id" defaultValue={channel.external_id || ''} maxLength={180} /></label>
       </> : <label>Название учреждения<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
@@ -149,7 +151,7 @@ function ChannelStyleProfile({org,channels}) {
   }
   return <details><summary>Профиль стиля канала</summary>
     <form onSubmit={analyze}><label>Канал для анализа<select name="channel" disabled={busy} onChange={()=>{setProfile(null);setError('')}}>
-      {channels.filter(channel=>channel.org_id===org.id).map(channel=><option key={channel.id} value={channel.id}>{platforms[channel.platform]}</option>)}
+      {channels.filter(channel=>channel.org_id===org.id).map(channel=><option key={channel.id} value={channel.id}>{channelLabel(channel)}</option>)}
     </select></label>
     <button className="secondary" disabled={busy}>{busy?'Анализ…':'Проанализировать последние 100 публикаций'}</button></form>
     {error && <p role="alert">{error}</p>}
@@ -257,7 +259,7 @@ function PublicationArchive({org,channels,onReuse}) {
     <ChannelStyleProfile org={org} channels={channels}/>
     {['editor','approver','admin'].includes(org.role) && <>
     <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
-      <label>Канал архива<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
+      <label>Канал архива<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
       <label>Идентификатор публикации<input name="externalId" required maxLength={250}/></label>
       <label>Ссылка на публикацию<input name="url" type="url" required maxLength={2048}/></label>
       <label>Дата публикации по Москве<input name="publishedAt" type="datetime-local" required/></label>
@@ -268,7 +270,7 @@ function PublicationArchive({org,channels,onReuse}) {
       <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
       <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
-        <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
+        <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
         <label>Файл архива<input type="file" name="archive" accept=".json,application/json" onChange={()=>{importAttempt.current=null}} required/></label>
         <button className="secondary">Импортировать публикации</button>
       </fieldset></form>
@@ -470,7 +472,7 @@ function ChannelSetup({workspace,selected,onSaved}) {
       {open?'Свернуть мастер':completed?'Продолжить настройку':'Начать настройку'}
     </button>}
     {open && next && <div>
-      <h3>Шаг {completed+1} из {steps.length} · {next.org.name} · {platforms[next.channel.platform]}</h3>
+      <h3>Шаг {completed+1} из {steps.length} · {next.org.name} · {channelLabel(next.channel)}</h3>
       <p>Для ручного размещения ссылку и идентификатор можно оставить пустыми.</p>
       <SettingsForm key={next.channel.id} organization={next.org} channel={next.channel} onSaved={onSaved}/>
     </div>}

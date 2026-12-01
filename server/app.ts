@@ -311,7 +311,7 @@ await db.transaction(async tx=>{
     await tx.execute(sql.raw(await readFile(new URL('./063.sql',import.meta.url),'utf8')))
     await tx.execute(sql`INSERT INTO schema_versions VALUES(63)`)
   }
-  for(const version of [64,65,66,67,68,69,70,71,72,73,74,75,76,77,79,80,81,82,83,84,85,86]){
+  for(const version of [64,65,66,67,68,69,70,71,72,73,74,75,76,77,79,80,81,82,83,84,85,86,87]){
     if(!(await tx.execute(sql`SELECT 1 FROM schema_versions WHERE version=${version}`)).rowCount){
       await tx.execute(sql.raw(await readFile(new URL('./'+String(version).padStart(3,'0')+'.sql',import.meta.url),'utf8')))
       await tx.execute(sql`INSERT INTO schema_versions VALUES(${version})`)
@@ -841,9 +841,9 @@ app.patch('/api/organizations/:id',async req=>{
 app.patch('/api/channels/:id',async req=>{
   const actor=await user(req)
   const id=z.string().parse(req.params.id)
-  const input=z.object({url:z.union([z.url({protocol:/^https$/}).max(2048),z.literal('')]),external_id:z.string().trim().max(180),revision:z.number().int().positive()}).parse(req.body)
+  const input=z.object({url:z.union([z.url({protocol:/^https$/}).max(2048),z.literal('')]),external_id:z.string().trim().max(180),display_name:z.string().trim().max(180).optional(),revision:z.number().int().positive()}).parse(req.body)
   try {
-    const result=await db.execute(sql`UPDATE channels c SET url=NULLIF(${input.url},''),external_id=NULLIF(${input.external_id},''),revision=revision+1
+    const result=await db.execute(sql`UPDATE channels c SET display_name=coalesce(${input.display_name??null},c.display_name),url=NULLIF(${input.url},''),external_id=NULLIF(${input.external_id},''),revision=revision+1
       FROM memberships m WHERE m.org_id=c.org_id AND m.user_id=${actor.id} AND m.role='admin'
       AND c.id=${id} AND c.revision=${input.revision} RETURNING c.*`)
     if(!result.rowCount) fail(409,'Настройки изменились или у вас нет доступа.')

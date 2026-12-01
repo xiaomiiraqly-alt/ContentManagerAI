@@ -1,3 +1,4 @@
+import {channelLabel} from './calendar'
 import {useRef,useState} from 'react'
 import {platforms} from './calendar'
 import {originalSizeHint,uploadOriginal} from './original-upload'
@@ -82,7 +83,7 @@ export default function QuickIntake({workspace,organization,onSave}){
         const sameOrg=available.find(item=>item.id===next)?.org_id===available.find(item=>item.id===draft.channel)?.org_id
         remember({...draft,channel:next,assetIds:sameOrg?draft.assetIds:[]})
       }}>{available.map(channel=><option key={channel.id} value={channel.id}>
-        {workspace.organizations.find(org=>org.id===channel.org_id)?.name} · {platforms[channel.platform]}</option>)}</select></label>
+        {workspace.organizations.find(org=>org.id===channel.org_id)?.name} · {channelLabel(channel)}</option>)}</select></label>
       <label>Что известно<textarea name="body" rows={3} placeholder="Что произошло, где и кто участвовал" {...field('body')}/></label>
       <label>Дата события<input type="date" name="eventDate" {...field('eventDate')}/></label>
       <button className="primary" disabled={!available.length}>В банк идей</button>

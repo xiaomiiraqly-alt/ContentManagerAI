@@ -62,3 +62,8 @@ export function examplePosts(today) {
     date: day === null ? '' : keyFromDate(addDays(start, day)),
   }))
 }
+
+export function channelLabel(channel){
+  const platform=platforms[channel.platform] || channel.platform
+  return channel.display_name ? channel.display_name+' · '+platform : platform
+}

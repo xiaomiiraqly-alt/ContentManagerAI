@@ -91,6 +91,8 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
     {message && <p role="alert">{message}</p>}
     <AssetRights id={asset.id}/>
     {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&
+      <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/generated','POST',{});refresh()}catch(e){setMessage(e.message)}}}>Пометить оригинал как ИИ-иллюстрацию</button>}
+    {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&
       <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/documentary','POST',{});refresh()}catch(e){setMessage(e.message)}}}>Подтверждаю документальное происхождение оригинала</button>}
     <details onToggle={e=>setHistory(e.currentTarget.open)}><summary>История использования</summary>
       {history && (uses.error?<p role="alert">{uses.error}</p>:!uses.data?<p role="status">Загрузка…</p>:<>

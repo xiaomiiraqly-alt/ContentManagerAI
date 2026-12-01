@@ -1,3 +1,4 @@
+import {ObservationSeries} from './ObservationSeries'
 import {StatisticsImport} from './StatisticsImport'
 import {useState} from 'react'
 import {api} from './Access'
@@ -29,6 +30,7 @@ function ChannelStatistics({row,path,reload}){
   }
   return <section className="my-3 grid gap-2" aria-label={'Статистика '+platforms[row.platform]+' · версия '+row.revision}>
     <strong>{platforms[row.platform]} · версия {row.revision}</strong>
+    <ObservationSeries history={row.history}/>
     {row.poll && <p>Проверка {platforms[row.platform]} · {time(row.poll.at)} МСК · {row.poll.available?'Запись доступна':'Данные получить не удалось'}</p>}
     {!row.history.length && <p>Показатели пока не записаны.</p>}
     {row.history.map((s,i)=><details key={s.observedAt+' '+s.source+' '+s.origin} open={i===0}>

@@ -18,7 +18,7 @@ BEGIN
     RETURN NEW;
   END IF;
   UPDATE materials m SET revision=m.revision+1,
-    content=m.content || jsonb_build_object('sourceConflict',left(concat_ws(E'\n',nullif(m.content->>'sourceConflict',''),warning),2000),
+    content=m.content || jsonb_build_object('sourceConflict',left(concat_ws(E'\n',warning,nullif(m.content->>'sourceConflict','')),2000),
     'status',CASE WHEN m.content->>'status'='ready' THEN 'review' ELSE m.content->>'status' END)
     WHERE EXISTS(SELECT 1 FROM production_fact_materials link WHERE link.material_id=m.id
       AND link.event_id=OLD.event_id AND link.fact_id=OLD.id);

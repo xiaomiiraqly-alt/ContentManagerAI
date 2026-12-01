@@ -76,7 +76,7 @@ export async function registerImageWorker(boss,pool,root){
     const paths=[]
     try{await db.transaction(async tx=>{
       if(!(await tx.execute(sql`SELECT pg_try_advisory_xact_lock(7942393) AS ok`)).rows[0].ok)return
-      const job=(await tx.execute(sql`SELECT * FROM local_image_jobs WHERE state='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0]
+      const job=(await tx.execute(sql`SELECT * FROM local_image_jobs WHERE NOT on_hold AND automation_allowed('generation',org_id) AND state='queued' ORDER BY priority DESC,created_at LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0]
       if(!job)return
       const directory=await mkdtemp(join(tmpdir(),'cm-image-'))
       try{

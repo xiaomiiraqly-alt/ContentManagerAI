@@ -31,7 +31,11 @@ export default function VisualProject({draft,update,onAttach}){
       setMessage('Проверено кадров для прикрепления: '+n+' из '+results.length+'.')}
     catch(e){setMessage(e.message)}finally{setBusy(false)}}
   return <details className="wide"><summary>Визуальный проект и карусель · {frames.length}</summary>
-    <fieldset disabled={busy}><label>Предметный макет<select value={template} onChange={e=>setTemplate(e.target.value)}>{Object.keys(layouts).map(k=><option key={k}>{k}</option>)}</select></label>
+    <fieldset disabled={busy}><label>Назначение изображений в публикации<select value={draft.visualPurpose || ''} onChange={e=>update('visualPurpose',e.target.value)}>
+      <option value="">Выбрать</option><option value="illustration">Художественная иллюстрация</option><option value="documentary">Документальное подтверждение события</option></select></label>
+    {draft.visualPurpose==='illustration' && <label>Тематический факт для иллюстрации<select value={draft.visualFactId || ''} onChange={e=>update('visualFactId',e.target.value)}>
+      <option value="">Общая тема публикации</option>{(draft.facts||[]).map(f=><option key={f.id} value={f.id}>{f.claim}</option>)}</select></label>}
+    <label>Предметный макет<select value={template} onChange={e=>setTemplate(e.target.value)}>{Object.keys(layouts).map(k=><option key={k}>{k}</option>)}</select></label>
     <button type="button" disabled={frames.length>=10} onClick={()=>{write([...frames,visualFrame(template)]);setIndex(frames.length)}}>Добавить кадр</button>
     {frame && <>
       <label>Кадр<select value={index} onChange={e=>setIndex(Number(e.target.value))}>{frames.map((s,i)=><option value={i} key={i}>{i+1} · {s.template}</option>)}</select></label>

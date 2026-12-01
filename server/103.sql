@@ -28,3 +28,7 @@ CREATE TABLE placement_operations (
   FOREIGN KEY(material_id,revision) REFERENCES material_approvals
 );
 CREATE UNIQUE INDEX one_withdrawal ON placement_operations(material_id,revision,channel_id) WHERE kind='withdraw' AND state IN ('manual','pending','unknown','confirmed');
+ALTER TABLE channel_deliveries ADD COLUMN media_digest text;
+ALTER TABLE placement_operations ALTER COLUMN actor_id DROP NOT NULL;
+ALTER TABLE placement_operations ADD CHECK(actor_id IS NOT NULL OR kind='compare');
+ALTER TABLE placement_operations ADD COLUMN replacement_revision integer;

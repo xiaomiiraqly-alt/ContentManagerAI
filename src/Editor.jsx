@@ -1,10 +1,11 @@
-import VisualProject,{VideoStoryboard} from './VisualProject'
+import {MaterialPreparation} from './MaterialPreparation'
 import {LinkedProductionFacts} from './ProductionEvents'
 import {editorialTasks,taskLabels} from './editorial-tasks'
 import {EditorialRepeats} from './EditorialRepeats'
 import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
+import VisualProject,{VideoStoryboard} from './VisualProject'
 import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
 import {ImageReferences} from './ImageReferences'
@@ -244,13 +245,17 @@ function PreviewAttachment({file,platform,common}) {
   const path='/api/assets/'+encodeURIComponent(file.id)+(file.variantOf?'/photo-preview':'/download')
   return <figure className="m-0">
     {photo && !failed ? <img src={path} alt={file.caption || file.name || 'Изображение публикации'} onError={()=>setFailed(true)}/> :
-      <p className="px-3 py-2">{file.name || 'Изображение публикации'}{photo && <> · Изображение недоступно. <button type="button" className="underline" onClick={()=>setFailed(false)}>Повторить просмотр</button></>}</p>}
+      /\.(?:mp4|webm|mov)$/i.test(file.name||'') && !failed ? <video playsInline controls preload="metadata" style={{maxWidth:'100%'}} src={path} onError={()=>setFailed(true)}/> :
+      /\.(?:mp3|wav|ogg|m4a)$/i.test(file.name||'') && !failed ? <audio controls preload="metadata" src={path} onError={()=>setFailed(true)}/> :
+      <p className="px-3 py-2"><a href={path} target="_blank" rel="noreferrer">Скачать вложение</a> · {file.name || 'Изображение публикации'}{photo && <> · Изображение недоступно. <button type="button" className="underline" onClick={()=>setFailed(false)}>Повторить просмотр</button></>}</p>}
     {showCaption && <figcaption className="px-3 pb-2 whitespace-pre-wrap">{file.caption}</figcaption>}
   </figure>
 }
 
 function FormattedText({text}) {
-  return formattedParts(text).map(({tag:Tag,text:value},index)=>Tag?<Tag key={index}>{value}</Tag>:value)
+  const links=value=>value.split(/(https?:\/\/[^\s<>"«»]+)/g).map((part,i)=>/^https?:\/\//.test(part)?
+    <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a>:part)
+  return formattedParts(text).map(({tag:Tag,text:value},index)=>Tag?<Tag key={index}>{links(value)}</Tag>:<span key={index}>{links(value)}</span>)
 }
 
 async function copyFormatted(text) {
@@ -761,11 +766,12 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
             <label className="wide">Заголовок<input {...field('title')} autoFocus required maxLength={180} placeholder="Тема публикации" /></label>
             {!draft.date && <details><summary>Развитие идеи</summary><FieldList kind="idea" value={draft.ideaDetails||{}} onChange={v=>update('ideaDetails',v)}/></details>}
-            <StructureFields key={draft.organization} data={catalog} draft={draft} current={current} updateBody={v=>update('body',v)}/>
+            <StructureFields key={draft.organization} data={catalog} draft={draft} current={current} updateBody={(body,strictStructure)=>setDraft(prev=>({...prev,body,strictStructure}))}/>
             <label>Рубрика<select value={draft.tag} onChange={event=>{const tag=event.target.value; setDraft(previous=>({...previous,tag,rubricSignature:orgRubrics.find(row=>row.name===tag)?.signature || ''}))}}><option value="">Выбрать рубрику</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}</select></label>
             <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
               <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
             </select></label>
+            <MaterialPreparation draft={draft} update={update}/>
             <label>Статус<select {...field('status')}>{Object.entries(statuses).filter(([key])=>['draft','review',draft.status].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
             <label className="wide">Учреждение<select value={draft.organization} onChange={event=>{
               const organization=event.target.value

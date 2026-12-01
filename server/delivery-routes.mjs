@@ -10,14 +10,22 @@ export function registerDeliveryRoutes(app,db,user,fail) {
   }
   app.get('/api/organizations/:id/delivery-connections',async req=>{
     const actor=await user(req),org=z.string().parse(req.params.id)
-    return (await db.execute(sql`WITH live AS (
+    const rows=(await db.execute(sql`WITH live AS (
       SELECT connections FROM delivery_worker_presence WHERE seen_at>now()-interval '90 seconds'
-    ) SELECT c.id,CASE WHEN c.platform NOT IN ('telegram','vk','max') THEN 'manual'
+    ) SELECT c.id,c.external_id,c.org_id,c.platform,m.role,CASE WHEN c.platform NOT IN ('telegram','vk','max') THEN 'manual'
       WHEN NOT EXISTS(SELECT 1 FROM live) THEN 'unknown'
       WHEN c.external_id IS NOT NULL AND EXISTS(SELECT 1 FROM live
         WHERE connections @> jsonb_build_array(jsonb_build_object('channel',c.id,'target',c.external_id))) THEN 'configured'
       ELSE 'manual' END AS state FROM channels c JOIN memberships m ON m.org_id=c.org_id
       WHERE c.org_id=${org} AND m.user_id=${actor.id} ORDER BY c.id`)).rows
+    return rows.map(({id,external_id,org_id,platform,role,state})=>{
+      const p=platform.toUpperCase(),s=org_id.toUpperCase()
+      const linked=Boolean(external_id && process.env[p+'_TOKEN_'+s] && process.env[p+'_TARGET_'+s]===external_id)
+      const allowed=k=>linked && process.env[k+'_'+p+'_ENABLED_'+s]==='true'
+      return {id,state,policyEditable:role==='admin',operations:{delivery:state==='configured',edit:allowed('EDIT'),withdraw:allowed('WITHDRAW'),
+        compare:platform!=='telegram' && allowed('SYNC'),archive:platform!=='telegram' && allowed('ARCHIVE'),statistics:platform==='telegram'?Boolean(process.env['TELEGRAM_OBSERVATION_SECRET_'+s] && process.env['TELEGRAM_TARGET_'+s]===external_id):allowed('STATISTICS'),
+        audience:allowed('AUDIENCE')}}
+    })
   })
   app.put('/api/organizations/:id/delivery-policy',async req=>{
     const actor=await user(req),org=req.params.id
@@ -69,7 +77,7 @@ export function registerDeliveryRoutes(app,db,user,fail) {
         fail(422,'Для этой площадки доступна ручная выдача')
       if(after){
         const previous=await tx.execute(sql`SELECT 1 FROM channels WHERE org_id=${post.org_id} AND id=${after}
-          AND platform=ANY(${sql`ARRAY[${sql.join(post.content.platforms.map(p=>sql`${p}`),sql`,`)}]::text[]`})`)
+          AND ${JSON.stringify(post.content.platforms)}::jsonb ? platform`)
         if(!previous.rowCount)fail(422,'Предыдущий канал отсутствует в согласованной версии.')
         const cycle=await tx.execute(sql`WITH RECURSIVE links(ch) AS (
           SELECT ${after}::text UNION SELECT d.after_channel FROM channel_deliveries d JOIN links ON links.ch=d.channel_id

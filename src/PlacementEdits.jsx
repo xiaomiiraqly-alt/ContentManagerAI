@@ -1,3 +1,4 @@
+import {PlacementOperations} from './PlacementOperations'
 import {plainText} from './editor-data'
 import {useState} from 'react'
 import {api} from './Access'
@@ -39,6 +40,7 @@ function Edition({row,path,reload,canApprove}){
         <button type="button" className="secondary" disabled={busy || captionLength>1024 || !draft.trim() || draft.trim()===current.trim()} onClick={()=>save('')}>{row.canSend?'Сохранить правку':'Создать ручное задание'}</button>
         <button type="button" disabled={busy} onClick={()=>setDraft(null)}>Отмена</button>
       </>)}
+    <PlacementOperations row={row} path={path.replace('/placement-edits','/placement-operations')} canApprove={canApprove}/>
     {error && <small role="alert">{error}</small>}
   </section>
 }

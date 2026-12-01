@@ -1,0 +1,46 @@
+import {randomUUID} from 'node:crypto'
+import {sql} from 'drizzle-orm'
+import {z} from 'zod'
+import {planIdeas} from './idea-plan.mjs'
+
+const choice=z.object({id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive()})
+const window=z.object({from:z.iso.date(),to:z.iso.date(),organizations:z.array(z.string().min(1).max(64)).min(1).max(12)
+ .refine(ids=>new Set(ids).size===ids.length),selected:z.array(choice.extend({org:z.string()})).min(1).max(500).optional()})
+ .refine(v=>v.from<=v.to && Date.parse(v.to)-Date.parse(v.from)<=366*86400000)
+
+export async function scheduleIdeas(tx,actor,org,from,to,options,selected,access,fail){
+    await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org} FOR UPDATE`)
+    await access(tx,actor,org,true)
+    const current=await planIdeas(tx,org,from,to,options)
+    const batch=randomUUID(),days=selected.map(r=>r.date).sort()
+    await tx.execute(sql`INSERT INTO planning_batches(id,org_id,author,first_day,last_day,created_count) VALUES(${batch},${org},${actor.id},${days[0]},${days.at(-1)},${selected.length})`)
+    for(const row of selected) {
+      const proposal=current.find(r=>r.id===row.id && r.date===row.date && r.revision===row.revision)
+      if(!proposal) fail(409,'План изменился. Обновите предложения.')
+      const result=await tx.execute(sql`UPDATE materials SET planned_on=${row.date},content=jsonb_set(content,'{date}',to_jsonb(${row.date}::text)),revision=revision+1
+        WHERE id=${row.id} AND org_id=${org} AND revision=${row.revision} AND planned_on IS NOT DISTINCT FROM ${proposal.previousDay}::date RETURNING revision`)
+      if(!result.rowCount) fail(409,'Идея изменилась. Обновите предложения.')
+      await tx.execute(sql`INSERT INTO planned_idea_moves(batch_id,material_id,applied_revision,previous_day) VALUES(${batch},${row.id},${result.rows[0].revision},${proposal.previousDay})`)
+    }
+    return {scheduled:selected.length}
+}
+export function registerJointPlan(app,db,user,access,fail){
+  app.post('/api/joint-plan/:operation',async req=>{
+    const op=z.enum(['preview','apply']).parse(req.params.operation)
+    const actor=await user(req),v=window.parse(req.body)
+    if(op==='apply' && (!v.selected?.length || v.selected.some(r=>!v.organizations.includes(r.org))))fail(422,'Выберите строки доступных организаций.')
+    return db.transaction(async tx=>{
+      const rows=[]
+      let scheduled=0
+      for(const org of v.organizations.toSorted()){
+        await access(tx,actor,org,op==='apply')
+        if(op==='preview')rows.push(...(await planIdeas(tx,org,v.from,v.to)).map(r=>({...r,org})))
+        else {
+          const selected=v.selected.filter(r=>r.org===org)
+          if(selected.length)scheduled+=(await scheduleIdeas(tx,actor,org,v.from,v.to,{},selected,access,fail)).scheduled
+        }
+      }
+      return op==='preview'?rows:{scheduled}
+    })
+  })
+}

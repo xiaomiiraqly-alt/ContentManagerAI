@@ -1,0 +1,55 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {telegramArchive} from '../src/telegram-archive.js'
+import {archivePage} from '../server/social-archive.mjs'
+import {subscriberCount} from '../server/channel-observations.mjs'
+import {inspectPlacement,withdrawPlacement} from '../server/placement-operations.mjs'
+import {replacePlacementMedia} from '../server/replace-placement-media.mjs'
+import {topicReport} from '../server/editorial-performance.mjs'
+import {vkText} from '../server/vk-delivery.mjs'
+import {telegramText} from '../server/telegram-delivery.mjs'
+const reply=b=>async()=>Response.json(b)
+test('archive readers match channel identity, rich text and source time',async()=>{
+  const data={type:'private_channel',id:543,messages:[{id:2,type:'message',date_unixtime:'1770000000',text:['раз ',{text:'два'}]}]}
+  assert.equal(telegramArchive(data,{platform:'telegram',external_id:'-100543'})[0].text,'раз два')
+  assert.throws(()=>telegramArchive(data,{platform:'telegram',external_id:'-100987'}))
+  const vk=await archivePage('vk','-7','local',0,reply({response:{items:[{owner_id:-9,id:1,text:'other',date:1770000000},{owner_id:-7,id:8,text:'test',date:1770000000}]}}))
+  assert.equal(vk.items[0].externalId,'-7_8');assert.equal(vk.items.length,1)
+  const max=await archivePage('max','-7','local',0,reply({messages:[{recipient:{chat_id:-7,chat_type:'channel'},body:{mid:'a',text:'test'},url:'https://max.ru/c/a',timestamp:1770000000000}]}))
+  assert.equal(max.items[0].externalId,'a')
+})
+test('subscription observations distinguish zero, missing and incorrect identities',async()=>{
+  assert.equal(await subscriberCount('telegram','-1007','local',reply({ok:true,result:0})),0)
+  assert.equal(await subscriberCount('max','-7','local',reply({chat_id:-8,type:'channel',participants_count:55})),null)
+  assert.equal(await subscriberCount('vk','-7','local',reply({response:{groups:[{id:7,members_count:53}]}})),53)
+})
+test('late read-back and withdrawal fail closed on inaccessible or changed posts',async()=>{
+  const row={platform:'vk',target:'-7',receipt:'-7_2',latest:'original',snapshot:{}}
+  const changed=reply({response:{items:[{owner_id:-7,id:2,text:'edited'}]}})
+  assert.equal(await inspectPlacement(row,'local',changed),'different')
+  const calls=[]
+  assert.equal(await withdrawPlacement(row,'local',async url=>{calls.push(url);return changed()}),'manual')
+  assert.equal(calls.length,1)
+  assert.equal(await withdrawPlacement(row,'local',async url=>url.endsWith('wall.delete')?Response.json({response:1}):Response.json({response:{items:[{owner_id:-7,id:2,text:'original'}]}})),'confirmed')
+})
+test('approved VK video checks upload identity and verified published attachment',async()=>{
+  const file={kind:'video',name:'clip.mp4',blob:new Blob(['mock'])}
+  async function request(url,{body}){
+    if(url.endsWith('video.save'))return Response.json({response:{owner_id:-7,video_id:11,upload_url:'https://upload.vk.com/video'}})
+    if(url.endsWith('/video')){assert.equal(body.get('video_file').name,'clip.mp4');return Response.json({owner_id:-7,video_id:11})}
+    if(url.endsWith('wall.post')){assert.equal(body.get('attachments'),'video-7_11');return Response.json({response:{post_id:20}})}
+    return Response.json({response:{items:[{owner_id:-7,id:20,date:1770000000,attachments:[{type:'video',video:{owner_id:-7,id:11}}]}]}})
+  }
+  assert.equal((await vkText('-7','local','test',request,'mock',[file])).state,'sent')
+})
+test('Telegram retries only an explicit rate refusal and routes album changes to manual',async()=>{
+  const refusal=await telegramText('-1001','local','test',async()=>Response.json({ok:false,error_code:429,parameters:{retry_after:70}},{status:429}))
+  assert.equal(refusal.retryAfter,70)
+  const unknown=await telegramText('-1001','local','test',async()=>{throw new Error('dropped')})
+  assert.equal(unknown.state,'unknown');assert.equal(unknown.retryAfter,undefined)
+  const row={platform:'telegram',latest:'old',ids:['1','2']}
+  assert.equal((await replacePlacementMedia(row,[{}],'local',()=>assert.fail(),()=>assert.fail())).state,'manual')
+})
+test('topic counts deduplicate simultaneous placements of the same article',()=>{
+  assert.deepEqual(topicReport([{id:'1',title:'Ручьи!'}, {id:'1',title:'Ручьи'}, {id:'2',title:'ручьи'}]).map(r=>r[1]),[1,'2 материалов'])
+})

@@ -38,7 +38,7 @@ export function PostDeliveries({post,channels,disabled}){
     async function refresh(){
       try{
         const rows=await api('/organizations/'+encodeURIComponent(post.organization)+'/delivery-connections')
-        if(current)setConnections(Object.fromEntries(rows.map(row=>[row.id,row.state])))
+        if(current)setConnections(Object.fromEntries(rows.map(row=>[row.id,row])))
       }catch{if(current)setConnections({})}
       if(current)timer=setTimeout(refresh,30000)
     }
@@ -86,8 +86,11 @@ export function PostDeliveries({post,channels,disabled}){
   if(!['ready','published'].includes(post.status) && !jobs?.length && !error)return null
   return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>Очередь доставки</summary>
     {connections && <ul aria-label="Подключения каналов">{targets.map(c=>
-      <li key={c.id}>{channelLabel(c)} · {connections[c.id]==='configured'?'Обработчик настроен':
-        connections[c.id]==='manual'?'Ручное размещение':'Нет актуальных сведений об обработчике'} · {currentState(c)}</li>)}</ul>}
+      <li key={c.id}>{channelLabel(c)} · {connections[c.id]?.state==='configured'?'Обработчик настроен':
+        connections[c.id]?.state==='manual'?'Ручное размещение':'Нет актуальных сведений об обработчике'} · {currentState(c)}
+        {connections[c.id]?.operations && <details><summary>Разрешения на сервере</summary>
+          <p>Права токена у площадки выясняются при выполнении операции.</p><ul>{Object.entries(connections[c.id].operations).map(([op,enabled])=><li key={op}>{{delivery:'Доставка',edit:'Правка',withdraw:'Отзыв',compare:'Сверка',archive:'Архив',statistics:'Статистика',audience:'Аудитория'}[op]} · {enabled?'Настроено':'Ручной маршрут'}</li>)}</ul>
+        </details>}</li>)}</ul>}
     <p>Ожидающие задания можно отменить до начала отправки.</p>
     {jobs && post.status==='ready' && targets.filter(c=>
       ['vk','max','telegram'].includes(c.platform) && !post.placed?.includes(c.id)).map(c=>{
@@ -97,7 +100,7 @@ export function PostDeliveries({post,channels,disabled}){
           {job?'Отменить доставку':'Поставить в очередь'} · {channelLabel(c)}
         </button></div>
       })}
-    {post.status==='ready' && <RubricPolicy organization={post.organization} rubric={post.tag}/>}
+    {post.status==='ready' && Object.values(connections??{}).some(c=>c.policyEditable) && <RubricPolicy organization={post.organization} rubric={post.tag}/>}
     <button type="button" className="secondary" disabled={busy} onClick={()=>{
       setError('');setRefreshKey(n=>n+1)
     }}>Обновить состояние доставки</button>

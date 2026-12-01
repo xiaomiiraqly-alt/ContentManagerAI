@@ -90,7 +90,6 @@ export function registerIntakeProduction(app,db,user,access,fail){
       const selected=await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} AND platform IN
         (SELECT value FROM jsonb_array_elements_text(${JSON.stringify(v.platforms)}::jsonb))`)
       if(selected.rowCount!==v.platforms.length)fail(422,'Проверьте выбранные площадки.')
-      const facts=(await tx.execute(sql`SELECT *,source_date::text AS cited FROM production_event_facts WHERE event_id=${id} ORDER BY ordinal`)).rows
       const media=(await tx.execute(sql`SELECT DISTINCT a.id FROM production_intake_links l JOIN materials m ON m.id=l.intake_id
         CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(m.content->'intakeAssetIds',jsonb_build_array(m.content->>'intakeAssetId'))) f(id)
         JOIN assets a ON a.id::text=f.id AND a.org_id=${org} WHERE l.event_id=${id} ORDER BY a.id LIMIT 10`)).rows.map(a=>a.id)

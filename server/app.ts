@@ -1,13 +1,20 @@
-import {registerVideoLibrary} from './video-library.mjs'
+import {reviseSeriesDrafts} from './series-planning.mjs'
+import {createEcologyDraft} from './ecology-planning.mjs'
 import {frameInput} from './visual-layout.mjs'
+import {registerVideoLibrary} from './video-library.mjs'
 import {registerMediaAcquisition} from './media-acquisition.mjs'
+import {registerSecurityLog} from './security-log.mjs'
+import {registerHttpContract} from './http-contract.mjs'
+import {registerAccounts} from './account-management.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
 import {registerEditorialRepeats} from './editorial-repeats.mjs'
 import {criticalReview} from '../src/editorial-evidence.js'
 import {archiveEntry,archiveBatch,insertArchiveItems,registerArchiveImports} from './archive-imports.mjs'
+import {registerEditorialCatalog,rubricSchema,checkRubricRelease} from './editorial-catalog.mjs'
 import {registerJobOverview} from './job-overview.mjs'
 import {registerMaterialNotifications} from './material-notifications.mjs'
+import {checkPreparation,validatePreparation} from './preparation.mjs'
 import {registerProductionEvents} from './production-events.mjs'
 import {registerMediaLibrary} from './media-library.mjs'
 import {registerEditorPrompts} from './editor-prompts.mjs'
@@ -39,6 +46,7 @@ import {registerPlacementEdits} from './placement-edits.mjs'
 import {registerDeliveryRoutes} from './delivery-routes.mjs'
 import {eligibleAssignee,seriesTemplates,previewSeries,applySeries} from './series-planning.mjs'
 
+import {scheduleIdeas} from './joint-plan.mjs'
 import {planIdeas} from './idea-plan.mjs'
 import {initialMatrix} from './content-matrix.mjs'
 import {withMediaInput} from './media-input.mjs'
@@ -329,7 +337,7 @@ await db.transaction(async tx=>{
 })
 const vault=resolve(process.env.FILE_ROOT || './var/private')
 await mkdir(vault,{recursive:true})
-const app=Fastify({bodyLimit:12*1024*1024})
+const app=Fastify({bodyLimit:12*1024*1024,genReqId:()=>randomUUID()})
 await app.register(cookie)
 await app.register(rateLimit,{
   max:100,timeWindow:'1 minute',
@@ -337,21 +345,24 @@ await app.register(rateLimit,{
   keyGenerator:req=>[req.ip,req.method,req.routeOptions.url].join('|')
 })
 function fail(statusCode:number,message:string):never {throw Object.assign(new Error(message),{statusCode})}
-app.setErrorHandler((error,req,res)=>{const status=error instanceof z.ZodError?422:Number(error.statusCode)||500
-  res.code(status).send({error:status>=500 && status!==507?'Ошибка сервера':error instanceof z.ZodError?'Проверьте введённые данные':error.message})})
+registerHttpContract(app,fail)
 app.addHook('onRequest',async req=>{
-  if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.routeOptions.config?.telegramObservation!==true && req.headers['x-editor-request']!=='1') fail(403,'Запрос отклонён')
+  if(!['GET','HEAD','OPTIONS'].includes(req.method) && req.routeOptions.config?.telegramObservation!==true && req.routeOptions.config?.intakeBot!==true && req.headers['x-editor-request']!=='1') fail(403,'Запрос отклонён')
 })
 async function user(req){const token=req.cookies.session
   if(!token)fail(401,'Войдите в систему')
   const r=await db.execute(sql`SELECT u.id,u.login FROM sessions s JOIN users u ON u.id=s.user_id WHERE digest=${digest(token)} AND expires_at>now() AND NOT disabled`)
   if(!r.rows[0])fail(401,'Сессия завершена')
+  req.auditActor=r.rows[0].id
   return r.rows[0]}
+registerSecurityLog(app,db,user,fail)
+registerAccounts(app,db,user,fail)
 registerDeliveryRoutes(app,db,user,fail)
 registerPlacementEdits(app,db,user,fail)
 registerMediaLibrary(app,db,user,fail)
 registerProductionEvents(app,db,user,fail)
 registerMaterialNotifications(app,db,user,fail)
+registerEditorialCatalog(app,db,user,fail)
 registerJobOverview(app,db,user,fail)
 registerArchiveImports(app,db,user,requireMaterialEditor,fail)
 registerOperationsOverview(app,db,user,fail)
@@ -635,10 +646,10 @@ app.put('/api/shared-events/:id/fact',async req=>{
   })
 })
 const credentials=z.object({login:z.string().trim().min(1).max(120),password:z.string().min(12).max(256)})
-const supportedPlatform=z.enum(['telegram','vk','max','youtube','instagram','tiktok'])
+const supportedPlatform=z.enum(['telegram','vk','max','youtube','instagram','tiktok','rutube','ok'])
 app.post('/api/organizations',async req=>{
   const actor=await user(req)
-  const input=z.object({id:z.uuid(),name:z.string().trim().min(1).max(180),platforms:z.array(supportedPlatform).min(1).max(6)}).parse(req.body)
+  const input=z.object({id:z.uuid(),name:z.string().trim().min(1).max(180),platforms:z.array(supportedPlatform).min(1).max(8)}).parse(req.body)
   return db.transaction(async tx=>{
     const permission=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND role='admin' LIMIT 1 FOR SHARE`)
     if(!permission.rowCount)fail(403,'Недостаточно прав для добавления организации')
@@ -699,7 +710,7 @@ app.post('/api/organizations/:id/members/assign',async req=>{
 })
 app.get('/api/organizations/:id/members',async req=>{
   const actor=await user(req), org=z.string().parse(req.params.id)
-  return (await db.execute(sql`SELECT u.id,u.login,m.role FROM memberships m JOIN users u ON u.id=m.user_id
+  return (await db.execute(sql`SELECT u.id,u.login,u.disabled,m.role FROM memberships m JOIN users u ON u.id=m.user_id
     JOIN memberships admin ON admin.org_id=m.org_id AND admin.user_id=${actor.id} AND admin.role='admin'
     WHERE m.org_id=${org} ORDER BY u.login`)).rows
 })
@@ -726,23 +737,23 @@ app.get('/api/analytics/placements',async req=>{
       (extract(isodow from local_time)::int-1) AS day,extract(hour from local_time)::int AS hour
     FROM confirmed_channel_placements p JOIN channels c ON c.id=p.channel_id
     JOIN memberships m ON m.org_id=c.org_id AND m.user_id=${actor.id}
+    JOIN material_approvals a ON a.material_id=p.material_id AND a.revision=p.revision
     CROSS JOIN LATERAL (SELECT p.confirmed_at AT TIME ZONE 'Europe/Moscow' AS local_time) t
     WHERE local_time::date BETWEEN ${query.start}::date AND ${query.end}::date
     AND (${query.organization}='all' OR c.org_id=${query.organization})
     AND (${query.platform}='all' OR c.platform=${query.platform})
+    AND (${query.channel}='' OR c.id=${query.channel}) AND (${query.rubric}='' OR btrim(a.snapshot->>'tag')=${query.rubric})
+    AND (${query.format}='' OR btrim(a.snapshot->>'format')=${query.format})
   ) SELECT platform,day,hour,count(*)::int AS count,
     CASE WHEN grouping(platform)=1 THEN count(DISTINCT material_id)::int END AS materials,
     CASE WHEN grouping(platform)=1 THEN count(DISTINCT (material_id,revision))::int END AS revisions
     FROM visible GROUP BY GROUPING SETS ((platform,day,hour),())`)).rows
   const cells=rows.filter(row=>row.platform!==null).map(({platform,day,hour,count})=>({platform,day,hour,count}))
   if(query.view==='cells')return cells
-    JOIN material_approvals a ON a.material_id=p.material_id AND a.revision=p.revision
   const totals=rows.find(row=>row.platform===null)
   return {cells,materials:totals.materials,revisions:totals.revisions,placements:totals.count}
 })
 app.get('/api/health',async()=>{await db.execute(sql`select 1`);return {ready:true}})
-    AND (${query.channel}='' OR c.id=${query.channel}) AND (${query.rubric}='' OR btrim(a.snapshot->>'tag')=${query.rubric})
-    AND (${query.format}='' OR btrim(a.snapshot->>'format')=${query.format})
 app.get('/api/setup',async()=>({required:!(await db.execute(sql`SELECT 1 FROM users LIMIT 1`)).rowCount}))
 app.post('/api/setup',{config:{rateLimit:{max:5}}},async req=>{
   const input=credentials.extend({key:z.string()}).parse(req.body)
@@ -758,12 +769,15 @@ app.post('/api/session',{config:{rateLimit:{max:10}}},async(req,res)=>{
   const u=(await db.execute(sql`SELECT id,hash FROM users WHERE login=${input.login} AND NOT disabled`)).rows[0]
   const match=await verifyPassword(input.password,String(u?.hash || unknownUserHash))
   if(!u||!match)fail(401,'Неверный логин или пароль')
-  if(!String(u.hash).startsWith('$argon2id$')) {
-    const upgraded=await hashPassword(input.password)
-    await db.execute(sql`UPDATE users SET hash=${upgraded} WHERE id=${u.id} AND hash=${u.hash}`)
-  }
   const token=randomBytes(32).toString('hex')
-  await db.execute(sql`INSERT INTO sessions VALUES(${digest(token)},${u.id},now()+interval '12 hours')`)
+  await db.transaction(async tx=>{
+    const current=await tx.execute(sql`SELECT id FROM users WHERE id=${u.id} AND hash=${u.hash} AND NOT disabled FOR UPDATE`)
+    if(!current.rowCount)fail(401,'Данные аккаунта изменились. Войдите заново.')
+    if(!String(u.hash).startsWith('$argon2id$')){
+      await tx.execute(sql`UPDATE users SET hash=${await hashPassword(input.password)} WHERE id=${u.id}`)
+    }
+    await tx.execute(sql`INSERT INTO sessions VALUES(${digest(token)},${u.id},now()+interval '12 hours')`)
+  })
   res.setCookie('session',token,{httpOnly:true,path:'/',sameSite:'strict',secure:process.env.COOKIE_SECURE!=='false',maxAge:43200})
   return {login:input.login}})
 app.delete('/api/session',async(req,res)=>{await db.execute(sql`DELETE FROM sessions WHERE digest=${digest(req.cookies.session||'')}`);res.clearCookie('session',{path:'/'});return {closed:true}})
@@ -822,11 +836,11 @@ app.put('/api/organizations/:id/template',async req=>{
 app.patch('/api/rubrics/:id',async req=>{
   const actor=await user(req), id=z.uuid().parse(req.params.id)
   const input=z.object({name:z.string().trim().min(1).max(120).optional(),signature:z.string().trim().max(500).optional(),
-    state:z.enum(['active','disabled','archived']).optional(),revision:z.number().int().positive()})
-    .refine(data=>data.name!==undefined || data.signature!==undefined || data.state!==undefined).parse(req.body)
+    details:rubricSchema.optional(),state:z.enum(['active','disabled','archived']).optional(),revision:z.number().int().positive()})
+    .refine(data=>data.name!==undefined || data.signature!==undefined || data.state!==undefined || data.details!==undefined).parse(req.body)
   try{
     const result=await db.execute(sql`UPDATE editorial_rubrics r SET name=coalesce(${input.name??null},r.name),
-      signature=coalesce(${input.signature??null},r.signature),state=coalesce(${input.state??null},r.state),revision=r.revision+1
+      details=coalesce(${input.details?JSON.stringify(input.details):null}::jsonb,r.details),signature=coalesce(${input.signature??null},r.signature),state=coalesce(${input.state??null},r.state),revision=r.revision+1
       FROM memberships m WHERE m.org_id=r.org_id AND m.user_id=${actor.id} AND m.role='admin'
       AND r.id=${id} AND r.revision=${input.revision} RETURNING r.*`)
     if(!result.rowCount)fail(409,'Рубрика изменилась или недоступна. Обновите страницу.')
@@ -839,8 +853,8 @@ app.patch('/api/rubrics/:id',async req=>{
 app.post('/api/organizations/:id/rubrics',async req=>{
   const actor=await user(req), org=z.string().parse(req.params.id)
   const input=z.object({source:z.string().trim().min(1).max(120).optional(),name:z.string().trim().min(1).max(120),signature:z.string().trim().max(500)}).parse(req.body)
-  const result=await db.execute(sql`INSERT INTO editorial_rubrics(id,org_id,source_name,name,signature)
-    SELECT ${randomUUID()}::uuid,m.org_id,${input.source??input.name},${input.name},${input.signature} FROM memberships m
+  const result=await db.execute(sql`INSERT INTO editorial_rubrics(id,org_id,source_name,name,signature,details)
+    SELECT ${randomUUID()}::uuid,m.org_id,${input.source??input.name},${input.name},${input.signature},coalesce((SELECT r.details FROM editorial_rubrics r WHERE r.org_id=m.org_id AND r.name=${input.source??null}),'{}'::jsonb) FROM memberships m
     WHERE m.org_id=${org} AND m.user_id=${actor.id} AND m.role='admin' ON CONFLICT DO NOTHING RETURNING *`)
   if(!result.rowCount) fail(409,'Название занято или недостаточно прав')
   return result.rows[0]
@@ -925,7 +939,8 @@ app.put('/api/posts/:id',async req=>{
    styleExamples:z.array(z.object({platform:z.string().max(64),url:z.url({protocol:/^https?$/}).max(2048),
      excerpt:z.string().max(1200),rule:z.string().max(1000)})).max(6).optional(),
    promptRevision:z.number().int().nonnegative(),instruction:z.string().max(4000),rulesRevision:z.number().int().nonnegative(),rules:z.string().max(4000)})
- const p=z.object({visualFrames:z.array(frameInput).max(10).optional(),videoStoryboard:z.array(z.object({shot:z.string().max(500),speech:z.string().max(500),seconds:z.number().min(1).max(3600)})).max(30).optional(),repeatExceptions:z.record(z.uuid(),z.string().trim().min(1).max(200)).optional(),generatedCitations:z.array(z.object({quote:z.string().min(1).max(2000),sourceId:z.uuid().nullable()})).max(30).optional(),lastEditorialContext:aiContext.optional(),imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
+ const p=z.object({visualPurpose:z.enum(['','illustration','documentary']).optional(),visualFactId:z.union([z.uuid(),z.literal('')]).optional(),visualFrames:z.array(frameInput).max(10).optional(),videoStoryboard:z.array(z.object({shot:z.string().max(500),speech:z.string().max(500),seconds:z.number().min(1).max(3600)})).max(30).optional(),repeatExceptions:z.record(z.uuid(),z.string().trim().min(1).max(200)).optional(),generatedCitations:z.array(z.object({quote:z.string().min(1).max(2000),sourceId:z.uuid().nullable()})).max(30).optional(),strictStructure:z.strictObject({title:z.string().min(1).max(180),sections:z.array(z.string().max(180)).min(1).max(24)}).nullable().optional(),ideaDetails:z.strictObject({season:z.string().max(2000).optional(),priority:z.string().max(2000).optional(),origin:z.string().max(2000).optional(),stage:z.string().max(2000).optional()}).optional(),lastEditorialContext:aiContext.optional(),imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
+ validatePreparation(p)
  const writer=await organization(req,p.organization)
  if(p.facts?.some(fact=>(fact.sourceId && !p.sources?.some(item=>item.id===fact.sourceId)) ||
     (fact.verified && (!fact.sourceId || !fact.claim.trim())))) fail(422,'Проверьте связи фактов с источниками материала')
@@ -1090,10 +1105,12 @@ const recurrence=z.discriminatedUnion('kind',[
 ]).and(z.object({excluded_dates:z.array(z.iso.date()).max(366).optional(),months:z.array(z.number().int().min(1).max(12)).min(1).max(12).optional()}))
 app.put('/api/organizations/:id/weekly-series/:series',async req=>{
   const actor=await user(req),org=z.string().parse(req.params.id),id=z.uuid().parse(req.params.series)
-  const p=z.object({title:z.string().trim().min(1).max(180),tag:z.string().trim().min(1).max(120),platform:z.string(),platforms:z.array(z.string()).min(1).max(64).optional(),
+  const p=z.object({sequence_titles:z.array(z.string().trim().min(1).max(100)).max(32).optional(),scope:z.enum(['rule','future','all']).default('rule'),title:z.string().trim().min(1).max(180),tag:z.string().trim().min(1).max(120),platform:z.string(),platforms:z.array(z.string()).min(1).max(64).optional(),
     automatic:z.boolean().optional(),use_bank:z.boolean().optional(),body_template:z.string().trim().min(1).max(12000).nullish(),recurrence:recurrence.nullish(),template_scopes:z.record(z.string(),z.string().max(120)).optional(),horizon_days:z.number().int().min(0).max(366).nullish(),assignee_id:z.uuid().nullish(),starts_on:z.iso.date().nullish(),ends_on:z.iso.date().nullish(),post_time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullish(),
     weekday:z.number().int().min(1).max(7),month_day:z.number().int().min(1).max(31).nullable().optional(),enabled:z.boolean(),revision:z.number().int().nonnegative()}).parse(req.body)
   if(p.starts_on && p.ends_on && p.starts_on>p.ends_on) fail(422,'Окончание серии раньше начала')
+  if(p.sequence_titles?.length && (!p.starts_on || !p.ends_on || Date.parse(p.ends_on)-Date.parse(p.starts_on)>3660*86400000))
+    fail(422,'Для цикла задайте начало и конец в пределах десяти лет.')
   return db.transaction(async tx=>{
     const selected=p.platforms ?? [p.platform]
     if(selected[0]!==p.platform || new Set(selected).size!==selected.length) fail(422,'Выберите разные каналы учреждения')
@@ -1122,7 +1139,10 @@ app.put('/api/organizations/:id/weekly-series/:series',async req=>{
         post_time=CASE WHEN ${p.post_time!==undefined} THEN ${p.post_time ?? null}::text ELSE post_time END,enabled=${p.enabled},revision=revision+1
         WHERE id=${id} AND org_id=${org} AND revision=${p.revision} RETURNING *`)
     if(!result.rowCount) fail(409,'Правило изменилось. Откройте его заново.')
-    return result.rows[0]
+    let saved=result.rows[0]
+    if(p.sequence_titles!==undefined)saved=(await tx.execute(sql`UPDATE weekly_series SET sequence_titles=${JSON.stringify(p.sequence_titles)}::jsonb WHERE id=${id} RETURNING *`)).rows[0]
+    await reviseSeriesDrafts(tx,org,saved,p.scope)
+    return saved
   })
 })
 app.get('/api/organizations/:id/planning-reserves',async req=>{
@@ -1167,7 +1187,7 @@ app.post('/api/organizations/:id/weekly-series/apply',async req=>{
   const rows=z.array(z.object({id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive(),idea_id:z.uuid().optional(),idea_revision:z.number().int().positive().optional()})).min(1).max(500).parse(req.body)
   return applySeries(db,actor,org,rows)
 })
-const ideaPeriod=z.object({mode:z.enum(['ideas','reschedule']).default('ideas'),from:z.iso.date(),to:z.iso.date(),dailyLimit:z.coerce.number().int().min(1).max(50).default(1),platform:z.string().max(64).optional(),tag:z.string().trim().max(120).optional()}).refine(p=>p.from<=p.to && Date.parse(p.to)-Date.parse(p.from)<=366*86400000)
+const ideaPeriod=z.object({prefer:z.string().max(4500).refine(raw=>!raw || raw.split(',').every(id=>z.uuid().safeParse(id).success)).default(''),exclude:z.string().max(18500).refine(raw=>!raw || raw.split(',').every(id=>z.uuid().safeParse(id).success)).default(''),mode:z.enum(['ideas','reschedule']).default('ideas'),from:z.iso.date(),to:z.iso.date(),dailyLimit:z.coerce.number().int().min(1).max(50).default(1),platform:z.string().max(64).optional(),tag:z.string().trim().max(120).optional()}).refine(p=>p.from<=p.to && Date.parse(p.to)-Date.parse(p.from)<=366*86400000)
 app.get('/api/organizations/:id/idea-plan',async req=>{
   const org=z.string().parse(req.params.id)
   await organization(req,org)
@@ -1179,20 +1199,7 @@ app.post('/api/organizations/:id/idea-plan',async req=>{
   const {from,to,...options}=ideaPeriod.parse(req.body)
   const {selected}=z.object({selected:z.array(z.object({id:z.uuid(),date:z.iso.date(),revision:z.number().int().positive()})).min(1).max(500)}).parse(req.body)
   return db.transaction(async tx=>{
-    await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org} FOR UPDATE`)
-    await requireMaterialEditor(tx,actor,org)
-    const current=await planIdeas(tx,org,from,to,options)
-    const batch=randomUUID(),days=selected.map(r=>r.date).sort()
-    await tx.execute(sql`INSERT INTO planning_batches(id,org_id,author,first_day,last_day,created_count) VALUES(${batch},${org},${actor.id},${days[0]},${days.at(-1)},${selected.length})`)
-    for(const row of selected) {
-      const proposal=current.find(r=>r.id===row.id && r.date===row.date && r.revision===row.revision)
-      if(!proposal) fail(409,'План изменился. Обновите предложения.')
-      const result=await tx.execute(sql`UPDATE materials SET planned_on=${row.date},content=jsonb_set(content,'{date}',to_jsonb(${row.date}::text)),revision=revision+1
-        WHERE id=${row.id} AND org_id=${org} AND revision=${row.revision} AND planned_on IS NOT DISTINCT FROM ${proposal.previousDay}::date RETURNING revision`)
-      if(!result.rowCount) fail(409,'Идея изменилась. Обновите предложения.')
-      await tx.execute(sql`INSERT INTO planned_idea_moves(batch_id,material_id,applied_revision,previous_day) VALUES(${batch},${row.id},${result.rows[0].revision},${proposal.previousDay})`)
-    }
-    return {scheduled:selected.length}
+    return scheduleIdeas(tx,actor,org,from,to,options,selected,requireMaterialEditor,fail)
   })
 })
 app.get('/api/organizations/:id/planning-batches',async req=>{
@@ -1230,7 +1237,7 @@ app.post('/api/organizations/:id/planning-batches/:batch/undo',async req=>{
 })
 app.get('/api/ecology-dates',async req=>{
   const actor=await user(req)
-  return (await db.execute(sql`SELECT e.id,e.org_id,e.title,e.event_date::text,e.lead_days,(e.event_date-e.lead_days)::text AS suggest_on,
+  return (await db.execute(sql`SELECT e.id,e.org_id,e.title,e.event_date::text,e.lead_days,e.end_on::text AS end_on,e.region,e.rubric,e.event_kind,(e.automation_owner IS NOT NULL) AS automatic,(e.event_date-e.lead_days)::text AS suggest_on,
     e.source_url,e.source_excerpt,e.source_date::text,e.material_id FROM ecology_dates e JOIN memberships m ON m.org_id=e.org_id
     WHERE m.user_id=${actor.id} ORDER BY e.event_date,e.title,e.id`)).rows
 })
@@ -1256,14 +1263,7 @@ app.post('/api/ecology-dates/:id/draft',async req=>{
       JOIN memberships m ON m.org_id=e.org_id AND m.user_id=${actor.id} WHERE e.id=${id} FOR UPDATE OF e FOR SHARE OF m`)).rows[0]
     if(!row) fail(404,'Дата недоступна')
     await requireMaterialEditor(tx,actor,row.org_id)
-    if(row.material_id) return {id:row.material_id}
-    const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${row.org_id} ORDER BY (platform='telegram') DESC,id LIMIT 1`)).rows[0]
-    if(!channel) fail(422,'У учреждения нет доступного канала')
-    const material=randomUUID(),post={organization:row.org_id,title:row.title,body:'',tag:'Экологический календарь',date:'',time:'',
-      eventDate:row.day,status:'draft',placed:[],platforms:[channel.platform],sources:[{id:randomUUID(),url:row.source_url,date:row.cited,excerpt:row.source_excerpt}]}
-    await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,content) VALUES(${material},${row.org_id},${row.title},'',${JSON.stringify(post)}::jsonb)`)
-    await tx.execute(sql`UPDATE ecology_dates SET material_id=${material} WHERE id=${id}`)
-    return {id:material}
+    return createEcologyDraft(tx,row)
   })
 })
 app.get('/api/revision-tasks',async req=>{
@@ -1330,6 +1330,8 @@ app.post('/api/posts/:id/workflow', async req => {
       await tx.execute(sql`UPDATE materials SET revision=revision+1,content=${JSON.stringify(post)}::jsonb WHERE id=${id}`)
       return {status:post.status,revision:action.revision+1,placed:[]}
     } else if (action.kind === 'approve' || action.kind === 'mark_ready') {
+      checkPreparation(record.content,fail)
+      await checkRubricRelease(tx,record.org_id,record.content,action.kind,fail)
       const transfer=(await tx.execute(sql`SELECT platforms FROM interagency_release_windows WHERE target_material_id=${id}`)).rows[0]
       if(transfer && post.platforms.some(platform=>!transfer.platforms.includes(platform)))fail(409,'В версии получателя выбрана площадка вне условий передачи')
       if(criticalReview({...post,organization:record.org_id,body:record.body}))fail(409,'Исправьте критические замечания рецензента к текущей редакции.')
@@ -1348,6 +1350,9 @@ app.post('/api/posts/:id/workflow', async req => {
       for(const file of media){
         if(file.state!=='clean')fail(409,'Дождитесь проверки вложения «'+file.name+'».')
         if(file.origin!=='generated')continue
+        if(record.content.visualPurpose!=='illustration')fail(409,'Выберите художественное назначение ИИ-изображения в визуальном проекте или замените его документальным оригиналом.')
+        if(record.content.visualFactId && !record.content.facts?.some(f=>f.id===record.content.visualFactId))
+          fail(409,'Выберите актуальный тематический факт для иллюстрации.')
         if(/репортаж|фотодоказательство|документальн/iu.test(String(record.content.format??'')))
           fail(409,'Для документального формата замените ИИ-иллюстрацию проверенным оригиналом.')
         for(const platform of post.platforms){

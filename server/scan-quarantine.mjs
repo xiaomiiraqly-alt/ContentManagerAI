@@ -1,15 +1,19 @@
+import {registerRetentionWorker} from './security-log.mjs'
 import {registerRecognitionWorker} from './asset-recognition.mjs'
 import {registerArchiveImportWorker} from './archive-imports.mjs'
 import {registerKnowledgeIndexWorker} from './knowledge-index-worker.mjs'
 import {registerDeferredAiWorker} from './deferred-editor-ai.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {processModelExecutor} from './editorial-ai.mjs'
+import {registerJobRetention} from './job-commands.mjs'
+import {registerProcessTriggers} from './process-triggers.mjs'
 import {registerFeedPollWorker} from './feed-poll-worker.mjs'
 import {registerAutonomousWorker} from './autonomous-plans.mjs'
 import {registerProcessWorker} from './process-worker.mjs'
+import {registerSyncWorker} from './placement-operations.mjs'
+import {registerAudienceWorker} from './channel-observations.mjs'
 import {registerMaxStatisticsWorker} from './max-statistics.mjs'
 import {registerVkStatisticsWorker} from './vk-statistics.mjs'
-import {registerAudienceWorker} from './channel-observations.mjs'
 import {registerDeliveryWorkers} from './text-delivery.mjs'
 import {registerSeriesWorker} from './series-worker.mjs'
 import {registerPhotoWorker} from './photo-export-worker.mjs'
@@ -69,6 +73,9 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   const pool=new pg.Pool({connectionString:process.env.DATABASE_URL})
   const boss=await openQueue(process.env.DATABASE_URL)
   await registerScanWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
+  await registerRetentionWorker(boss,pool)
+  await registerJobRetention(boss,pool)
+  await registerProcessTriggers(boss,pool)
   await registerFeedPollWorker(boss,pool)
   await registerAutonomousWorker(boss,pool)
   await registerDeferredAiWorker(boss,pool)
@@ -78,11 +85,12 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await registerSeriesWorker(boss,pool)
   const configured=await registerDeliveryWorkers(boss,pool)
   await registerVkStatisticsWorker(boss,pool)
+  await registerSyncWorker(boss,pool)
+  await registerAudienceWorker(boss,pool)
   await registerMaxStatisticsWorker(boss,pool)
   await registerPhotoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerRecognitionWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await registerImageWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
-  await registerAudienceWorker(boss,pool)
   await registerVideoWorker(boss,pool,resolve(process.env.FILE_ROOT || './var/private'))
   await boss.schedule(quarantineQueue,'* * * * *')
   await boss.send(quarantineQueue,{}, {singletonKey:'startup',singletonSeconds:60})

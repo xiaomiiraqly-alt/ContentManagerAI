@@ -1,3 +1,4 @@
+import {registerPlacementOperations} from './placement-operations.mjs'
 import {editReceipt,canSendEdit,sendPlacementEdit} from './send-placement-edit.mjs'
 import {originalPlacementText,telegramEditMode} from './telegram-edits.mjs'
 import {sql} from 'drizzle-orm'
@@ -5,6 +6,7 @@ import {z} from 'zod'
 import {plainText} from '../src/editor-data.js'
 
 export function registerPlacementEdits(app,db,user,fail,env=process.env,request=fetch){
+  registerPlacementOperations(app,db,user,fail,env,request)
   const base='/api/posts/:id/placement-edits'
   const placement=z.object({revision:z.number().int().positive(),channel:z.string().min(1),edition:z.number().int().nonnegative()})
   async function access(tx,id,actor,write){

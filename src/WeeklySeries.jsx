@@ -1,3 +1,4 @@
+import {JointPlan} from './JointPlan'
 import {seriesBody} from './series-body'
 import RecurrenceFields,{scheduleLabel} from './RecurrenceFields'
 import {useEffect,useState} from 'react'
@@ -26,10 +27,18 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
   }
   const [ideas,setIdeas]=useState(null)
   const [chosen,setChosen]=useState([])
-  async function findIdeas() {
+  const [preferred,setPreferred]=useState([])
+  async function rankIdeas(){
+    setBusy(true)
+    try{const r=await api(ideaPath.replace('/idea-plan','/idea-ranking'),'POST',{...options,from,to});setIdeas(r.rows);setPreferred(r.preferred);setChosen([]);setExcluded([]);setMessage(r.model?'Рейтинг модели · '+r.model:'Нет идей для рейтинга.')}
+    catch(e){setMessage(e.message)}finally{setBusy(false)}
+  }
+  const [excluded,setExcluded]=useState([])
+  async function findIdeas(omit=[]) {
+    setExcluded(omit);if(!omit.length)setPreferred([])
     setBusy(true)
     try {
-      setIdeas(await api(ideaPath+'?'+new URLSearchParams({from,to,...options})))
+      setIdeas(await api(ideaPath+'?'+new URLSearchParams({from,to,...options,prefer:omit.length?preferred.join(','):'',exclude:omit.join(',')})))
       setChosen([]);setMessage('')
     } catch(error){setMessage(error.message)}
     finally{setBusy(false)}
@@ -37,7 +46,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
   async function scheduleIdeas() {
     setBusy(true)
     try {
-      const result=await api(ideaPath,'POST',{from,to,...options,selected:ideas.filter(row=>chosen.includes(row.id))})
+      const result=await api(ideaPath,'POST',{from,to,...options,prefer:preferred.join(','),exclude:excluded.join(','),selected:ideas.filter(row=>chosen.includes(row.id))})
       setMessage('Запланировано идей: '+result.scheduled)
       setIdeas(null);setChosen([]);setRefresh(r=>r+1)
       await onApplied()
@@ -86,7 +95,8 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
     event.preventDefault()
     setBusy(true)
     try{
-      await api('/organizations/'+org+'/weekly-series/'+draft.id,'PUT',draft)
+      await api('/organizations/'+org+'/weekly-series/'+draft.id,'PUT',{...draft,sequence_titles:(draft.partsText ?? (draft.sequence_titles || []).join('\n')).split('\n').map(s=>s.trim()).filter(Boolean)})
+      await onApplied()
       setDraft(null);setRefresh(r=>r+1);setMessage('Правило сохранено')
     }catch(e){setMessage(e.message)}finally{setBusy(false)}
   }
@@ -111,6 +121,10 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
       {draft.body_template!=null && <label className="wide">Шаблон общего текста<textarea required maxLength={12000} value={draft.body_template} onChange={e=>field('body_template',e.target.value)}/>
         <small>{'Доступные подстановки: {название}, {рубрика}, {дата}, {время}.'}</small></label>}
       <RecurrenceFields draft={draft} setDraft={setDraft}/>
+      <label>Последовательность частей цикла<textarea placeholder={'Анонс\nМероприятие\nИтоги'} value={draft.partsText ?? (draft.sequence_titles || []).join('\n')} onChange={e=>field('partsText',e.target.value)}/></label>
+      {draft.revision>0 && <label>Применить изменения содержания<select value={draft.scope||'rule'} onChange={e=>field('scope',e.target.value)}>
+        <option value="rule">Только правило для новых выпусков</option><option value="future">Также будущие неизменённые черновики</option>
+        <option value="all">Также все неизменённые черновики</option></select></label>}
       <label>Горизонт планирования, дней<input type="number" min="0" max="366" placeholder="Весь выбранный период" value={draft.horizon_days ?? ''} onChange={e=>field('horizon_days',e.target.value===''?null:Number(e.target.value))}/></label>
       <label>Ответственный за серию<select value={draft.assignee_id || ''} onChange={e=>field('assignee_id',e.target.value || null)}>
         <option value="">Не назначен</option>{people.map(person=><option key={person.id} value={person.id}>{person.login}</option>)}
@@ -158,7 +172,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
       {selected.length===offers.length?'Снять выбор выпусков':'Выбрать все выпуски'}
     </button>}
     {loaded && offers.map(row=><label key={key(row)}><input type="checkbox" checked={selected.includes(key(row))} onChange={e=>setSelected(prev=>e.target.checked?[...prev,key(row)]:prev.filter(v=>v!==key(row)))}/>
-      {' '}{row.date} {row.post_time} · {row.title} · {row.platforms.map(p=>platforms[p]).join(', ')}
+      {' '}{row.date} {row.post_time} · {row.title}{row.part && ' · '+row.part} · {row.platforms.map(p=>platforms[p]).join(', ')}
       {row.idea_title && <strong className="block">Из банка идей · {row.idea_title}</strong>}
       {row.body_template && <span className="block whitespace-pre-wrap">{seriesBody(row,row.date)}</span>}</label>)}
     {loaded && offers.length>0 && <button type="button" className="primary" disabled={busy || !selected.length || selected.length>500} onClick={apply}>Добавить выбранные черновики ({selected.length})</button>}
@@ -175,7 +189,8 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
         </select></label>
         <label>Рубрика для подбора<input placeholder="Все рубрики" value={options.tag} maxLength={120} onChange={e=>changeOption('tag',e.target.value)}/></label>
       </fieldset>
-      <button type="button" className="secondary" disabled={busy || !Number.isInteger(Number(options.dailyLimit)) || options.dailyLimit<1 || options.dailyLimit>50} onClick={findIdeas}>{options.mode==='reschedule'?'Предложить новые даты':'Подобрать идеи по матрице'}</button>
+      <button type="button" className="secondary" disabled={busy} onClick={rankIdeas}>Подобрать с локальной моделью</button>
+      <button type="button" className="secondary" disabled={busy || !Number.isInteger(Number(options.dailyLimit)) || options.dailyLimit<1 || options.dailyLimit>50} onClick={()=>findIdeas()}>{options.mode==='reschedule'?'Предложить новые даты':'Подобрать идеи по матрице'}</button>
       {ideas?.length===0 && <p>На свободные даты нет подходящих черновиков с проверенными фактами и рубрикой из матрицы.</p>}
       {ideas?.length>1 && <button className="secondary" type="button" disabled={busy}
       onClick={()=>setChosen(chosen.length===ideas.length?[]:ideas.map(row=>row.id))}>
@@ -186,6 +201,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
         {' '+(row.previousDay?row.previousDay+' → ':'')+row.date+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
         {[['eventDate','Событие'],['preparationDue','Срок подготовки'],['approvalDue','Срок согласования'],['taskDue','Срок задачи по замечанию']].map(([field,label])=>
           row[field] && <small className="block" key={field}>{label} · <time dateTime={row[field]}>{row[field]}</time></small>)}
+        <button type="button" className="secondary" disabled={busy || excluded.length>=499} onClick={e=>{e.preventDefault();findIdeas([...excluded,row.id])}}>Предложить вместо этой темы другую</button>
         {row.reasons.map(r=><small className="block" key={r.platform}>{platforms[r.platform]} · {r.group}: в плане {r.count} из {r.total}, цель {r.target}%</small>)}
       </label>)}
       {ideas?.length>0 && <button type="button" className="primary" disabled={!chosen.length || busy || chosen.length>500} onClick={scheduleIdeas}>Запланировать выбранные идеи ({chosen.length})</button>}
@@ -240,6 +256,7 @@ export default function WeeklySeries({workspace,organization,from,to,onApplied})
         <button className="secondary">Показать период</button>
         {rangeError && <small role="alert">{rangeError}</small>}
       </form>}
+      {workspace.organizations.length>1 && <JointPlan key={start+end} organizations={workspace.organizations.filter(o=>['admin','editor','approver'].includes(o.role))} from={start} to={end} onApplied={onApplied}/>}
       <SeriesPeriod key={[org,start,end].join('/')} org={org} admin={workspace.organizations.find(o=>o.id===org)?.role==='admin'}
         templates={workspace.templates.filter(t=>t.org_id===org)} channels={workspace.channels.filter(c=>c.org_id===org)} from={start} to={end} onApplied={onApplied}/>
     </>}

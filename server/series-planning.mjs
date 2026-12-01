@@ -24,7 +24,7 @@ function protectedPlanningSlot(org,platform,day) {
     AND coalesce(protected_post.content->'platforms',jsonb_build_array(protected_post.content->>'platform')) ? ${platform})`
 }
 export async function previewSeries(db,actor,org,from,to,onlyRule=null){
-  const slots=(await db.execute(sql`SELECT s.id,s.title,s.tag,s.use_bank,s.body_template,s.platform,s.platforms,s.revision,s.post_time,(d.day::date)::text AS date FROM weekly_series s
+  const slots=(await db.execute(sql`SELECT s.id,s.title,series_part(s,d.day::date) AS part,s.tag,s.use_bank,s.body_template,s.platform,s.platforms,s.revision,s.post_time,(d.day::date)::text AS date FROM weekly_series s
     JOIN memberships m ON m.org_id=s.org_id CROSS JOIN generate_series(${from}::timestamp,${to}::timestamp,'1 day') d(day)
     WHERE m.user_id=${actor.id} AND s.org_id=${org} AND s.enabled AND (${onlyRule}::uuid IS NULL OR (s.id=${onlyRule}::uuid AND NOT EXISTS(SELECT 1 FROM series_automatic_runs run WHERE run.series_id=s.id AND run.day=d.day::date))) AND (s.starts_on IS NULL OR d.day::date>=s.starts_on) AND (s.ends_on IS NULL OR d.day::date<=s.ends_on) AND within_series_horizon(d.day::date,s.horizon_days) AND series_scheduled(s,d.day::date)
       AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(s.platforms) ch(platform) WHERE ${protectedPlanningSlot(sql`s.org_id`,sql`ch.platform`,sql`d.day`)})
@@ -53,7 +53,7 @@ export async function applySeries(db,actor,org,rows,automatic=false){
     await tx.execute(sql`INSERT INTO planning_batches(id,org_id,author,first_day,last_day) VALUES(${batch},${org},${actor.id},${days[0]},${days.at(-1)})`)
     let created=0
     for(const row of rows.sort((a,b)=>a.id.localeCompare(b.id)||a.date.localeCompare(b.date))) {
-      const rule=(await tx.execute(sql`SELECT * FROM weekly_series WHERE id=${row.id} AND org_id=${org} AND enabled AND revision=${row.revision}
+      const rule=(await tx.execute(sql`SELECT *,series_part(weekly_series,${row.date}::date) AS part FROM weekly_series WHERE id=${row.id} AND org_id=${org} AND enabled AND revision=${row.revision}
         AND (starts_on IS NULL OR starts_on<=${row.date}::date) AND (ends_on IS NULL OR ends_on>=${row.date}::date) AND within_series_horizon(${row.date}::date,horizon_days) AND series_scheduled(weekly_series,${row.date}::date) FOR SHARE`)).rows[0]
       if(automatic && rule) {
         if(rule.automation_owner!==actor.id)fail(409,'Фоновое создание отключено')
@@ -65,6 +65,8 @@ export async function applySeries(db,actor,org,rows,automatic=false){
       if(reserved.rowCount) fail(409,'Дата зарезервирована для оперативной публикации. Обновите предложения.')
       const protectedSlot=await tx.execute(sql`SELECT 1 FROM jsonb_array_elements_text(${JSON.stringify(rule.platforms)}::jsonb) ch(platform) WHERE ${protectedPlanningSlot(org,sql`ch.platform`,row.date)}`)
       if(protectedSlot.rowCount) fail(409,'Слот занят закреплённой или согласованной публикацией. Обновите предложения.')
+      const title=rule.part?(rule.title+' · '+rule.part).slice(0,180):rule.title
+      const seriesInfo={seriesTitle:rule.title,sequencePart:rule.part ?? ''}
       const assignment=rule.assignee_id?{seriesAssigneeId:rule.assignee_id,seriesAssigneeLogin:await eligibleAssignee(tx,org,rule.assignee_id)}:{}
       const seriesLayouts=await seriesTemplates(tx,org,rule.template_scopes)
       if(rule.use_bank) {
@@ -72,7 +74,7 @@ export async function applySeries(db,actor,org,rows,automatic=false){
         if(existing.rowCount)continue
         const idea=(await bankCandidates(tx,org)).find(i=>i.id===row.idea_id && i.revision===row.idea_revision && fitsSeries(i,rule,row.date))
         if(!idea)fail(409,'Идея изменилась или недоступна. Обновите предложения.')
-        const content={...idea.content,...assignment,seriesLayouts:{...idea.content.seriesLayouts,...seriesLayouts},date:row.date,time:rule.post_time || idea.content.time || ''}
+        const content={...idea.content,...assignment,...seriesInfo,seriesLayouts:{...idea.content.seriesLayouts,...seriesLayouts},date:row.date,time:rule.post_time || idea.content.time || ''}
         const changed=await tx.execute(sql`UPDATE materials SET planned_on=${row.date},weekly_series_id=${rule.id},series_date=${row.date},
           content=${JSON.stringify(content)}::jsonb,revision=revision+1 WHERE id=${idea.id} AND revision=${idea.revision} AND planned_on IS NULL RETURNING revision`)
         if(!changed.rowCount)fail(409,'Идея уже изменена')
@@ -81,9 +83,9 @@ export async function applySeries(db,actor,org,rows,automatic=false){
         created++
         continue
       }
-      const post={...assignment,seriesLayouts,organization:org,title:rule.title,tag:rule.tag,date:row.date,time:rule.post_time || '',body:seriesBody(rule,row.date),status:'draft',placed:[],platforms:rule.platforms}
+      const post={...assignment,...seriesInfo,seriesLayouts,organization:org,title,tag:rule.tag,date:row.date,time:rule.post_time || '',body:seriesBody({...rule,title},row.date),status:'draft',placed:[],platforms:rule.platforms}
       const result=await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,planned_on,weekly_series_id,series_date,planning_batch_id,content)
-        VALUES(${randomUUID()},${org},${rule.title},${post.body},${row.date},${row.id},${row.date},${batch},${JSON.stringify(post)}::jsonb)
+        VALUES(${randomUUID()},${org},${title},${post.body},${row.date},${row.id},${row.date},${batch},${JSON.stringify(post)}::jsonb)
         ON CONFLICT(weekly_series_id,series_date) DO NOTHING`)
       created+=Number(result.rowCount)
     }
@@ -91,4 +93,26 @@ export async function applySeries(db,actor,org,rows,automatic=false){
     else await tx.execute(sql`DELETE FROM planning_batches WHERE id=${batch}`)
     return {created}
   })
+}
+
+export async function reviseSeriesDrafts(tx,org,rule,scope){
+  if(scope==='rule')return 0
+  const rows=(await tx.execute(sql`SELECT p.id,p.revision,p.content,p.series_date::text AS day,
+    series_part(s,p.series_date) AS part FROM materials p JOIN weekly_series s ON s.id=p.weekly_series_id
+    WHERE p.org_id=${org} AND s.id=${rule.id} AND p.planning_batch_id IS NOT NULL
+    AND p.content->>'status'='draft' AND p.content->>'planningLocked' IS DISTINCT FROM 'true'
+    AND p.revision::text=coalesce(p.content->>'seriesManagedRevision','1')
+    AND (${scope}='all' OR p.series_date>=(now() AT TIME ZONE 'Europe/Moscow')::date)
+    AND NOT EXISTS(SELECT 1 FROM material_approvals a WHERE a.material_id=p.id) ORDER BY p.id FOR UPDATE OF p`)).rows
+  const layouts=await seriesTemplates(tx,org,rule.template_scopes)
+  const assignee=rule.assignee_id?await eligibleAssignee(tx,org,rule.assignee_id):null
+  for(const p of rows){
+    const title=p.part?(rule.title+' · '+p.part).slice(0,180):rule.title
+    const body=seriesBody({...rule,title},p.day)
+    const content={...p.content,title,body,tag:rule.tag,time:rule.post_time||'',platforms:rule.platforms,
+      seriesTitle:rule.title,sequencePart:p.part??'',seriesLayouts:layouts,seriesAssigneeLogin:assignee,
+      seriesAssigneeId:rule.assignee_id,seriesManagedRevision:p.revision+1}
+    await tx.execute(sql`UPDATE materials SET title=${title},body=${body},content=${JSON.stringify(content)}::jsonb,revision=revision+1 WHERE id=${p.id}`)
+  }
+  return rows.length
 }

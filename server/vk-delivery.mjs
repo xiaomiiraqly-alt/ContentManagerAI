@@ -6,7 +6,7 @@ function attachmentId(value){
   return value.owner_id+'_'+value.id
 }
 
-async function uploadMedia(file,group,call,request){
+export async function uploadVkMedia(file,group,call,request){
   const photo=file.kind==='photo'
   const video=file.kind==='video'
   const type=video?'video':photo?'photo':'doc'
@@ -53,7 +53,7 @@ export async function vkText(target,token,source,request=fetch,jobId,files=[],ca
   const call=(method,params)=>vkCall(request,token,method,params)
   const attachments=[]
   try{
-    for(const file of files)attachments.push(await uploadMedia(file,group,call,request))
+    for(const file of files)attachments.push(await uploadVkMedia(file,group,call,request))
     if(files.length && !await canPost())return {state:'cancelled',detail:'Разрешение на публикацию изменилось во время загрузки'}
   }catch{return {state:'failed',detail:'Не удалось подготовить вложения VK. Запись на стене не создана'}}
   let externalId
@@ -75,7 +75,7 @@ export async function vkText(target,token,source,request=fetch,jobId,files=[],ca
         return item.type===type && attachmentId(item[type])===id
       }))
       if(checked.ok && post && matched && !post.is_deleted && Number.isSafeInteger(post.date) && post.date>0 && post.date<1e11)
-        return {state:'sent',id:externalId,at:new Date(post.date*1000).toISOString()}
+        return {state:'sent',...(attachments.length?{media:attachments.map(a=>[a.type,a.id])}:{}),id:externalId,at:new Date(post.date*1000).toISOString()}
     }
   }catch{}
   return {state:'unknown',id:externalId,detail:externalId?'VK вернул ID записи. Сверьте размещение, вложения и время в сообществе':'Проверьте стену сообщества перед повторной отправкой'}

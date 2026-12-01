@@ -1,3 +1,4 @@
+import {generateDueEcology} from './ecology-planning.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {sql} from 'drizzle-orm'
 import {previewSeries,applySeries} from './series-planning.mjs'
@@ -27,6 +28,9 @@ export async function registerSeriesWorker(boss,pool) {
   const queue='series-drafts',db=drizzle(pool)
   await boss.createQueue(queue)
   await boss.work(queue,{batchSize:1},()=>runSeriesPass(db))
+  await boss.createQueue('ecology-drafts')
+  await boss.work('ecology-drafts',{batchSize:1},()=>generateDueEcology(db))
+  await boss.schedule('ecology-drafts','*/10 * * * *')
   await boss.schedule(queue,'*/5 * * * *')
   await boss.send(queue,{},{singletonKey:'startup',singletonSeconds:60})
 }

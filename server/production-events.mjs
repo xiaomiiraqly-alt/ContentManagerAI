@@ -1,3 +1,10 @@
+import {registerIdeaRanking} from './idea-ranking.mjs'
+import {registerIntakeBots} from './intake-bots.mjs'
+import {registerJointPlan} from './joint-plan.mjs'
+import {registerCalendarChanges} from './calendar-changes.mjs'
+import {registerEcologyPlanning} from './ecology-planning.mjs'
+import {randomUUID} from 'node:crypto'
+import {registerProductionTasks} from './production-tasks.mjs'
 import {registerIntakeProduction} from './intake-production.mjs'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
@@ -19,7 +26,7 @@ const fact = z.strictObject({
 }).refine(f=>f.state!=='confirmed' || Boolean(f.sourceUrl && f.sourceDate && f.excerpt))
 const event = z.strictObject({
   revision:z.number().int().nonnegative(),mutation:z.uuid(),title:z.string().trim().min(1).max(240),
-  description:z.string().trim().max(8000),eventDate:date,validUntil:date,materialIds:ids,facts:z.array(fact).max(80),
+  ownerId:z.uuid().nullable().optional(),description:z.string().trim().max(8000),eventDate:date,validUntil:date,materialIds:ids,facts:z.array(fact).max(80),
 }).refine(e=>(!e.eventDate || !e.validUntil || e.validUntil>=e.eventDate) &&
   new Set(e.facts.map(f=>f.id)).size===e.facts.length && e.facts.every(f=>f.materialIds.every(id=>e.materialIds.includes(id))))
 const tracking = z.strictObject({
@@ -37,6 +44,12 @@ export function registerProductionEvents(app,db,user,fail){
       WHERE org_id=${org} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
     if(!row || (write && !['editor','approver','admin'].includes(row.role)))fail(403,'Недостаточно прав в организации.')
   }
+  registerIntakeBots(app,db,fail)
+  registerIdeaRanking(app,db,user,access,fail)
+  registerJointPlan(app,db,user,access,fail)
+  registerEcologyPlanning(app,db,user,access,fail)
+  registerCalendarChanges(app,db,user,access,fail)
+  registerProductionTasks(app,db,user,access,fail)
   registerIntakeProduction(app,db,user,access,fail)
   app.get(events,async req=>{
     const actor=await user(req),org=req.params.org,{q,offset}=list.parse(req.query)
@@ -90,7 +103,7 @@ export function registerProductionEvents(app,db,user,fail){
     return db.transaction(async tx=>{
       await access(tx,actor,org)
       const header=(await tx.execute(sql`SELECT id,title,description,coalesce(event_date::text,'') AS "eventDate",
-        coalesce(valid_until::text,'') AS "validUntil",revision FROM production_events WHERE id=${id} AND org_id=${org} FOR SHARE`)).rows[0]
+        coalesce(valid_until::text,'') AS "validUntil",owner_id AS "ownerId",revision FROM production_events WHERE id=${id} AND org_id=${org} FOR SHARE`)).rows[0]
       if(!header)fail(404,'Информационный повод недоступен.')
       const materials=(await tx.execute(sql`SELECT m.id,m.title FROM production_event_materials l JOIN materials m ON m.id=l.material_id
         WHERE l.event_id=${id} AND m.org_id=${org} ORDER BY m.title,m.id`)).rows
@@ -99,7 +112,10 @@ export function registerProductionEvents(app,db,user,fail){
         ARRAY(SELECT l.material_id FROM production_fact_materials l JOIN materials m ON m.id=l.material_id WHERE l.event_id=f.event_id
           AND l.fact_id=f.id AND m.org_id=${org} ORDER BY l.material_id) AS "materialIds"
         FROM production_event_facts f LEFT JOIN users u ON u.id=f.checked_by WHERE f.event_id=${id} ORDER BY f.ordinal,f.id`)).rows
-      return {...header,materials,facts}
+      const assets=(await tx.execute(sql`SELECT DISTINCT a.id,a.name,a.state FROM production_intake_links l JOIN materials m ON m.id=l.intake_id
+        CROSS JOIN LATERAL jsonb_array_elements_text(coalesce(m.content->'intakeAssetIds',jsonb_build_array(m.content->>'intakeAssetId'))) f(id)
+        JOIN assets a ON a.id::text=f.id AND a.org_id=${org} WHERE l.event_id=${id} ORDER BY a.name,a.id`)).rows
+      return {...header,materials,facts,assets}
     })
   })
   app.put(events+'/:id',{bodyLimit:1024*1024},async req=>{
@@ -116,12 +132,14 @@ export function registerProductionEvents(app,db,user,fail){
       const materialIds=sql`SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(data.materialIds)}::jsonb)`
       const found=await tx.execute(sql`SELECT id FROM materials WHERE org_id=${org} AND id IN (${materialIds}) ORDER BY id FOR SHARE`)
       if(found.rowCount!==data.materialIds.length)fail(422,'Выберите материалы этой организации.')
-      await tx.execute(sql`INSERT INTO production_events(id,org_id,title,description,event_date,valid_until,updated_by,last_mutation,mutation_hash)
-        VALUES(${id},${org},${data.title},${data.description},nullif(${data.eventDate},'')::date,nullif(${data.validUntil},'')::date,${actor.id},${data.mutation},${hash})
+      if(data.ownerId && !(await tx.execute(sql`SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
+        WHERE org_id=${org} AND u.id=${data.ownerId} AND m.role IN ('editor','admin','approver') AND NOT u.disabled FOR SHARE`)).rowCount)
+        fail(422,'Ответственный недоступен.')
+      await tx.execute(sql`INSERT INTO production_events(id,org_id,title,description,event_date,valid_until,updated_by,last_mutation,mutation_hash,owner_id)
+        VALUES(${id},${org},${data.title},${data.description},nullif(${data.eventDate},'')::date,nullif(${data.validUntil},'')::date,${actor.id},${data.mutation},${hash},${data.ownerId===undefined?actor.id:data.ownerId})
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,event_date=excluded.event_date,
-          valid_until=excluded.valid_until,updated_by=excluded.updated_by,updated_at=now(),revision=production_events.revision+1,
+          owner_id=CASE WHEN ${data.ownerId===undefined} THEN production_events.owner_id ELSE excluded.owner_id END,valid_until=excluded.valid_until,updated_by=excluded.updated_by,updated_at=now(),revision=production_events.revision+1,
           last_mutation=excluded.last_mutation,mutation_hash=excluded.mutation_hash`)
-      await tx.execute(sql`DELETE FROM production_event_materials WHERE event_id=${id} AND material_id NOT IN (${materialIds})`)
       await tx.execute(sql`INSERT INTO production_event_materials SELECT ${id},value::uuid FROM jsonb_array_elements_text(${JSON.stringify(data.materialIds)}::jsonb)
         ON CONFLICT DO NOTHING`)
       const rows=data.facts.map((f,ordinal)=>({...f,ordinal}))
@@ -137,6 +155,7 @@ export function registerProductionEvents(app,db,user,fail){
           source_date=excluded.source_date,excerpt=excluded.excerpt,valid_until=excluded.valid_until,state=excluded.state,
           checked_by=CASE WHEN ${sameEvidence} THEN f.checked_by ELSE excluded.checked_by END,
           checked_at=CASE WHEN ${sameEvidence} THEN f.checked_at ELSE excluded.checked_at END`)
+      await tx.execute(sql`DELETE FROM production_event_materials WHERE event_id=${id} AND material_id NOT IN (${materialIds})`)
       await tx.execute(sql`DELETE FROM production_fact_materials WHERE event_id=${id}`)
       await tx.execute(sql`INSERT INTO production_fact_materials SELECT ${id},x.id,m.value::uuid FROM ${records}
         CROSS JOIN LATERAL jsonb_array_elements_text(x."materialIds") m(value)`)
@@ -151,7 +170,7 @@ export function registerProductionEvents(app,db,user,fail){
     }).parse(req.query)
     return db.transaction(async tx=>{
       await access(tx,actor,org)
-      const rows=await tx.execute(sql`SELECT m.id,m.title,m.body,coalesce(t.status,'new') AS status,t.assignee,
+      const rows=await tx.execute(sql`SELECT m.id,m.title,m.body,m.content->'intakeOrigin' AS origin,coalesce(t.status,'new') AS status,t.assignee,
         coalesce(t.requested_details,'') AS "requestedDetails",coalesce(t.revision,0) AS revision
         FROM materials m LEFT JOIN intake_tracking t ON t.material_id=m.id WHERE m.org_id=${org} AND m.content->>'intake'='true'
         AND ${status==='all'?sql`true`:sql`coalesce(t.status,'new')=${status}`}
@@ -177,6 +196,12 @@ export function registerProductionEvents(app,db,user,fail){
         VALUES(${id},${data.status},${data.requestedDetails},${data.assignee},${actor.id}) ON CONFLICT(material_id)
         DO UPDATE SET status=excluded.status,requested_details=excluded.requested_details,assignee=excluded.assignee,
           updated_by=excluded.updated_by,updated_at=now(),revision=intake_tracking.revision+1`)
+      if(data.status==='waiting' && data.assignee){
+        await tx.execute(sql`INSERT INTO production_tasks(id,org_id,material_id,title,assignee,due_on,state,created_by,intake_request)
+          VALUES(${randomUUID()},${org},${id},${data.requestedDetails.slice(0,400)},${data.assignee},(now() AT TIME ZONE 'Europe/Moscow')::date,'open',${actor.id},true)
+          ON CONFLICT(material_id) WHERE intake_request DO UPDATE SET title=excluded.title,assignee=excluded.assignee,
+          state='open',revision=production_tasks.revision+1`)
+      }else await tx.execute(sql`UPDATE production_tasks SET state='done',revision=revision+1 WHERE material_id=${id} AND intake_request AND state<>'done'`)
       return {revision:data.revision+1}
     })
   })

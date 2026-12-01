@@ -32,6 +32,7 @@ test('семантический поиск постепенно индекси�
     CREATE TABLE assets(id uuid primary key,org_id text,state text,sha256 text,name text DEFAULT 'fixture.pdf');
   `)
   await pool.query(await readFile(new URL('../server/071.sql',import.meta.url),'utf8'))
+  await pool.query(await readFile(new URL('../server/095.sql',import.meta.url),'utf8'))
   await editorialMigration(pool,['knowledge_documents','free_ai_providers','free_ai_reservations'])
   const actor=randomUUID(),other=randomUUID(),provider=randomUUID()
   for(const [id,org] of [[actor,'parks'],[other,'ministry']]){

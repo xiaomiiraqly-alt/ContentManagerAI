@@ -1,3 +1,4 @@
+import {mediaDigest} from './delivery-receipt.mjs'
 import {channelConnections} from './channel-connections.mjs'
 import {prepareDeliveryMedia} from './delivery-media.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
@@ -28,7 +29,7 @@ export async function deliverText(db,platform,config,request=fetch) {
       JOIN channels c ON c.id=d.channel_id AND c.org_id=p.org_id AND c.external_id=d.target
       JOIN material_approvals a ON a.material_id=p.id AND a.revision=d.revision
       JOIN memberships m ON m.user_id=d.requested_by AND m.org_id=p.org_id JOIN users u ON u.id=m.user_id
-      WHERE automation_allowed('delivery',p.org_id,c.id) AND d.state='queued' AND c.platform=${platform} AND c.id=${config.channel} AND d.target=${config.target}
+      WHERE automation_allowed('delivery',p.org_id,c.id) AND NOT d.on_hold AND d.state='queued' AND c.platform=${platform} AND c.id=${config.channel} AND d.target=${config.target}
       AND NOT u.disabled AND m.role IN ('approver','admin') AND p.content->>'status'='ready'
       AND NOT coalesce((p.content->'placed') ? c.id,false)
       AND NOT EXISTS(SELECT 1 FROM interagency_release_windows w WHERE w.target_material_id=p.id
@@ -38,7 +39,7 @@ export async function deliverText(db,platform,config,request=fetch) {
       AND (d.after_channel IS NULL OR EXISTS(SELECT 1 FROM confirmed_channel_placements prev WHERE
         prev.material_id=p.id AND prev.revision=p.revision AND prev.channel_id=d.after_channel))
       AND NOT EXISTS(SELECT 1 FROM channel_deliveries x WHERE x.material_id=p.id AND x.channel_id=c.id AND x.state IN ('sending','unknown'))
-      ORDER BY d.requested_at,d.id LIMIT 1 FOR UPDATE OF p,d SKIP LOCKED`)).rows[0]
+      ORDER BY d.priority DESC,d.requested_at,d.id LIMIT 1 FOR UPDATE OF p,d SKIP LOCKED`)).rows[0]
     if(!row)return
     if(row.expires_at && new Date(row.expires_at)<=new Date() && row.overdue_action!=='send'){
       await tx.execute(sql`UPDATE channel_deliveries SET state=${row.overdue_action==='skip'?'cancelled':'manual'},
@@ -81,7 +82,7 @@ export async function deliverText(db,platform,config,request=fetch) {
     const material=(await tx.execute(sql`SELECT revision,content FROM materials WHERE id=${job.material_id} FOR UPDATE`)).rows[0]
     const retry=result.state==='failed' && result.retryAfter && job.attempt_count<2
     const link=result.state==='sent' && (platform==='vk'?'https://vk.com/wall'+result.id:platform==='telegram'?'https://t.me/c/'+job.target.slice(4)+'/'+result.id:result.url)
-    const recorded=await tx.execute(sql`UPDATE channel_deliveries SET state=${retry?'queued':result.state},publication_url=${link||null},
+    const recorded=await tx.execute(sql`UPDATE channel_deliveries SET state=${retry?'queued':result.state},publication_url=${link||null},media_digest=${result.media?mediaDigest(result.media):null},
       next_attempt_at=CASE WHEN ${Boolean(retry)} THEN now()+(${Math.min(86400,Math.max(60*(job.attempt_count+1),Number(result.retryAfter)||0))}::int * interval '1 second') END,
       attempts=attempts || ${JSON.stringify([{at:new Date().toISOString(),state:result.state,id:result.id??null,detail:result.detail??null}])}::jsonb,detail=${result.detail ?? null},
       message_ids=${JSON.stringify(result.ids ?? [])}::jsonb,external_id=${result.id ?? null},posted_at=${result.at ?? null} WHERE id=${job.id} AND state='sending' RETURNING id`)

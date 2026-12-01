@@ -16,11 +16,12 @@ export async function editorialPerformance(tx,q,actor){
       WHERE (a.approved_at AT TIME ZONE 'Europe/Moscow')::date BETWEEN ${q.start} AND ${q.end}
     UNION ALL SELECT r.reviewer,'returned' FROM visible v JOIN review_returns r ON r.material_id=v.id
       WHERE (r.occurred AT TIME ZONE 'Europe/Moscow')::date BETWEEN ${q.start} AND ${q.end}
+    UNION ALL SELECT t.assignee,'production' FROM visible v JOIN production_tasks t ON t.material_id=v.id AND t.org_id=v.org_id WHERE t.state<>'done' AND t.due_on BETWEEN ${q.start} AND ${q.end}
     UNION ALL SELECT t.assignee,'assigned' FROM visible v JOIN revision_tasks t ON t.material_id=v.id WHERE NOT t.closed AND t.due_on BETWEEN ${q.start} AND ${q.end})
-    SELECT u.login, count(*) FILTER(WHERE kind='assigned')::int AS assigned,count(*) FILTER(WHERE kind='returned')::int AS returned,
+    SELECT u.login, count(*) FILTER(WHERE kind='production')::int AS production,count(*) FILTER(WHERE kind='assigned')::int AS assigned,count(*) FILTER(WHERE kind='returned')::int AS returned,
     count(*) FILTER(WHERE kind='approved')::int AS approved FROM activity JOIN users u ON u.id=actor GROUP BY u.id ORDER BY u.login`)).rows
   return [...['draft','review'].map(p=>{const r=phase.find(row=>row.prior===p);return [p==='draft'?'Средняя подготовка до передачи, минуты':'Среднее согласование до решения, минуты',r?r.minutes+' (измерено: '+r.samples+')':'Нет пар дат перехода']}),
-    ...work.map(r=>['Сотрудник · '+r.login,'Открытые доработки со сроком в периоде: '+r.assigned+'; возвраты: '+r.returned+'; согласования: '+r.approved])]
+    ...work.map(r=>['Сотрудник · '+r.login,'Активные поручения со сроком в периоде: '+r.production+'; открытые доработки: '+r.assigned+'; возвраты: '+r.returned+'; согласования: '+r.approved])]
 }
 
 export function topicReport(rows){

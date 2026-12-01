@@ -31,6 +31,7 @@ function Pages({list,count}){
 function EventForm({path,initial,onClose,onSaved}){
   const [draft,setDraft]=useState(initial),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const materials=useQuery(path+'/materials')
+  const people=useList(path.replace(/production-events$/,'production-tasks'))
   const mutation=useRef(crypto.randomUUID())
   function edit(fields){
     mutation.current=crypto.randomUUID()
@@ -55,7 +56,7 @@ function EventForm({path,initial,onClose,onSaved}){
     setBusy(true);setError('')
     try{
       const {revision,title,description,eventDate,validUntil}=draft
-      await api(path+'/'+draft.id,'PUT',{revision,title,description,eventDate,validUntil,mutation:mutation.current,
+      await api(path+'/'+draft.id,'PUT',{revision,title,description,eventDate,validUntil,mutation:mutation.current,...(draft.ownerId!==undefined?{ownerId:draft.ownerId}:{}),
         materialIds:draft.materials.map(m=>m.id),facts:draft.facts.map(({checkedBy,checkedAt,...fields})=>fields)})
       onSaved()
     }catch(e){setError(e.message)}finally{setBusy(false)}
@@ -64,6 +65,9 @@ function EventForm({path,initial,onClose,onSaved}){
     <legend>{initial.revision?'Информационный повод':'Новый информационный повод'}</legend>
     <label>Название повода<input required maxLength={240} value={draft.title} onChange={e=>edit({title:e.target.value})}/></label>
     <label>Описание<textarea rows={3} maxLength={8000} value={draft.description} onChange={e=>edit({description:e.target.value})}/></label>
+    <label>Ответственный за повод<select value={draft.ownerId??''} onChange={e=>edit({ownerId:e.target.value||null})}>
+      <option value="">Не назначен</option>{people.value?.people.map(p=><option key={p.id} value={p.id}>{p.login}</option>)}</select></label>
+    {draft.assets?.length>0 && <div>Исходные вложения{draft.assets.map(a=><div key={a.id}>{a.state==='clean'?<a href={'/api/assets/'+a.id+'/download'}>{a.name}</a>:a.name+' · проверяется'}</div>)}</div>}
     <label>Дата события<input type="date" value={draft.eventDate} onChange={e=>edit({eventDate:e.target.value})}/></label>
     <label>Актуален до<input type="date" min={draft.eventDate || undefined} value={draft.validUntil} onChange={e=>edit({validUntil:e.target.value})}/></label>
     <details><summary>Связанные материалы · {draft.materials.length}</summary>
@@ -168,6 +172,7 @@ function IntakeRow({row,people,path,onSaved,onClose}){
   const dirty=status!==row.status || assignee!==(row.assignee ?? '') || note!==row.requestedDetails
   return <section><h3>{row.title}</h3>
     {row.body && <p className="whitespace-pre-wrap">{row.body}</p>}
+    {row.origin && <p>Получено из {row.origin.provider==='telegram'?'Telegram':'MAX'} · чат {row.origin.chat}. {row.origin.attachments?.map((a,i)=><small key={i} className="block">{a.name||a.type} · ссылка на оригинальное сообщение</small>)}</p>}
     <IntakeProposal path={path} row={row} onNeed={value=>{setStatus('waiting');setNote(value)}}/>
     <form onSubmit={save}><fieldset disabled={busy} className="grid gap-2">
       <label>Статус обработки<select value={status} onChange={e=>setStatus(e.target.value)}>{Object.entries(intakeStates).map(([v,s])=><option value={v} key={v}>{s}</option>)}</select></label>

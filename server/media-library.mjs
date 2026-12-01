@@ -41,6 +41,19 @@ export function registerMediaLibrary(app,db,user,fail){
       return {editable,rows:result.rows.slice(0,pageSize),hasMore:result.rows.length>pageSize}
     })
   })
+  app.post(base+'/:asset/generated',async req=>{
+    const actor=await user(req),org=req.params.id,id=z.uuid().parse(req.params.asset)
+    return db.transaction(async tx=>{
+      await member(tx,org,actor,true)
+      const row=(await tx.execute(sql`UPDATE assets SET origin='generated',origin_confirmed_by=${actor.id},catalog_revision=catalog_revision+1
+        WHERE id=${id} AND org_id=${org} AND state='clean' AND NOT visual_composite AND source_asset_id IS NULL
+          AND origin IN ('unspecified','external','generated')
+          AND NOT EXISTS(SELECT 1 FROM assets derived WHERE derived.source_asset_id=${id})
+          AND NOT EXISTS(SELECT 1 FROM visual_asset_sources used WHERE used.source_id=${id}) RETURNING id,origin`)).rows[0]
+      if(!row)fail(409,'Происхождение доступно для первичного оригинала до создания производных.')
+      return row
+    })
+  })
   app.post(base+'/:asset/documentary',async req=>{
     const actor=await user(req),org=req.params.id,id=z.uuid().parse(req.params.asset)
     return db.transaction(async tx=>{

@@ -18,7 +18,7 @@ export async function editVkWall(job,request){
     const post=result.body.response?.items?.find(p=>String(p.owner_id)===owner && p.id===Number(id))
     if(!result.ok || !post || post.is_deleted || post.copy_history?.length || post.geo)throw new Error('Unsupported post')
     const attachments=(post.attachments ?? []).map(item=>{
-      if(!['photo','doc'].includes(item.type))throw new Error('Unsupported attachment')
+      if(!['photo','video','doc'].includes(item.type))throw new Error('Unsupported attachment')
       return attachmentReference(item.type,item[item.type])
     })
     return {text:post.text,attachments}

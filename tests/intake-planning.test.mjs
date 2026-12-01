@@ -23,7 +23,7 @@ test('группа входящих доступна для плана посл�
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
-  for(const name of ['001','024','026','027','028','032','033','034','035','037','039']){
+  for(const name of ['001','006','024','026','027','028','032','033','034','035','037','039','076']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
   await pool.query('CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text)')

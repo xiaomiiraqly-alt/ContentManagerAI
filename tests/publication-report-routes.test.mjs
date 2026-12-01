@@ -1,3 +1,4 @@
+import {restoredDeliveryCommand} from '../server/prepare-restored-db.mjs'
 import {linkArchiveOriginals} from '../server/archive-originals.mjs'
 import {registerTelegramUpdates} from '../server/telegram-updates.mjs'
 import test from 'node:test'
@@ -143,4 +144,16 @@ test('editor schedules a confirmed version, resolves a withdrawal and exports a 
   assert.ok(report.plan.length);assert.ok(report.engagement.length>=1)
   assert.match((await send('GET',path+'summary-csv')).body,/Для министерства/)
   assert.equal((await send('GET','/api/organizations/parks/delivery-connections')).json().length>=3,true)
+  const recovery=await pool.connect()
+  try{
+    const prepared=await restoredDeliveryCommand(recovery,'prepare'),rid=prepared.recoveryId
+    const before=await restoredDeliveryCommand(recovery,'status')
+    assert.equal(before.queueReviews.length,1)
+    await assert.rejects(restoredDeliveryCommand(recovery,'reconcile',{id:rid,fingerprint:before.fingerprint,note:'Проверено'}),/неподтверждённым/)
+    await restoredDeliveryCommand(recovery,'resolve-queue',{id:rid,delivery:before.queueReviews[0].id,outcome:'withhold',note:'Площадка не подтвердила отсутствие.'})
+    const after=await restoredDeliveryCommand(recovery,'status');assert.equal(after.queueReviews.length,0);assert.notEqual(before.fingerprint,after.fingerprint)
+    await restoredDeliveryCommand(recovery,'reconcile',{id:rid,fingerprint:after.fingerprint,note:'Очередь и внешние квитанции проверены.'})
+    const released=await restoredDeliveryCommand(recovery,'release',{id:rid});assert.equal(released.paused,true)
+  }finally{recovery.release()}
+
 })

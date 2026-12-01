@@ -4,6 +4,7 @@ import {editorialTasks,taskLabels} from './editorial-tasks'
 import {EditorialRepeats} from './EditorialRepeats'
 import {editorialInputs,reviewLevels} from './editorial-evidence'
 import {EditorialContext} from './EditorPrompts'
+import {IntakeScenario} from './IntakeScenario'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import VisualProject,{VideoStoryboard} from './VisualProject'
 import {PhotoVariant} from './PhotoVariant'
@@ -876,6 +877,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 tell('Версия для '+platforms[current]+' обновлена.')
               }}>Пересобрать для {platforms[current]}</button>}
             </div>
+            <IntakeScenario draft={draft} id={storage.current.id} revision={()=>storage.current.revision} save={()=>persist(draft,true)}/>
             <LinkedProductionFacts organization={draft.organization} materialId={post.id} sources={draft.sources ?? []}
               onAttach={source=>setDraft(previous=>({...previous,sources:[...(previous.sources ?? []),source]}))}/>
             <details className="wide"><summary>Редакционные операции</summary>

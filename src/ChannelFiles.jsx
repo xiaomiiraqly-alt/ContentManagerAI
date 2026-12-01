@@ -68,8 +68,8 @@ export async function makePackage(post,platform,{approved=false}={}) {
 
 export function PackageOriginals({files,platform}){
   if(!files)return null
-  return <section aria-label={'Оригиналы комплекта для '+platforms[platform]}>
-    <p>Текст и список файлов собраны в ZIP. Скачайте оригиналы в порядке размещения.</p>
+  return <section aria-label={'Файлы комплекта для '+platforms[platform]}>
+    <p>Текст и список файлов собраны в ZIP. Скачайте файлы в порядке размещения. Фотографии подготовлены без метаданных исходника.</p>
     <ol>{files.map((file,index)=><li key={file.name}>
       <a href={file.download} download>{index+1}. {file.originalName} · {(file.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:1})} МБ</a>
     </li>)}</ol>

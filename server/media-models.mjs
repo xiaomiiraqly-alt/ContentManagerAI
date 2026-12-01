@@ -1,5 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto'
-import {readFile} from 'node:fs/promises'
+import {readFile,stat} from 'node:fs/promises'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute} from './free-ai-providers.mjs'
@@ -21,8 +21,16 @@ export async function mediaRoutes(db,org,actor,operation){
 }
 export async function selectedRecognitionKey(db,org,kind,key){
   const op=kind==='ocr'?'ocr':'asr'
-  const {rows}=await db.execute(sql`SELECT p.id,p.revision,p.enabled,r.model,r.priority FROM free_ai_routes r JOIN free_ai_providers p ON p.id=r.provider_id WHERE p.org_id=${org} AND r.operation=${op} ORDER BY p.id,r.model`)
-  return createHash('sha256').update(JSON.stringify([key,rows])).digest('hex')
+  const {rows}=await db.execute(sql`SELECT p.id,p.revision,p.enabled,p.kind,r.model,r.priority FROM free_ai_routes r JOIN free_ai_providers p ON p.id=r.provider_id WHERE p.org_id=${org} AND r.operation=${op} ORDER BY p.id,r.model`)
+  const fingerprints=await Promise.all(rows.filter(r=>r.kind==='local-cli').map(async r=>{
+    try{
+      const p=await mediaProfile({operation:op,model:r.model})
+      if(!p.modelPath)return [r.model,p.language]
+      const f=await stat(p.modelPath,{bigint:true})
+      return [r.model,p.language,p.modelPath,String(f.size),String(f.mtimeNs),String(f.ctimeNs)]
+    }catch{return [r.model,'unavailable']}
+  }))
+  return createHash('sha256').update(JSON.stringify([key,rows,fingerprints])).digest('hex')
 }
 export async function withMediaRoute(db,org,actor,operation,execute){
   const routes=await mediaRoutes(db,org,actor,operation)
@@ -66,7 +74,7 @@ export async function comfyGenerate(route,prompt){
   const offlineNodes=new Set(['CheckpointLoaderSimple','UNETLoader','CLIPLoader','VAELoader','CLIPTextEncode','EmptyHunyuanLatentVideo','EmptyLatentImage','ModelSamplingSD3','KSampler','VAEDecode','CreateVideo','SaveVideo','SaveImage'])
   if(!graph || Object.values(graph).some(node=>!offlineNodes.has(node.class_type)))throw problem(422,'В локальном графе разрешены только узлы загрузки локальных весов, выборки и сохранения.')
   const inputs=graph?.[p.promptNode]?.inputs
-  if(!inputs||typeof inputs[p.promptField]!=='string'||!graph[p.outputNode])throw problem(503,'Проверьте вход текста и узел результата графа ComfyUI.')
+  if(graph[p.promptNode]?.class_type!=='CLIPTextEncode' || p.promptField!=='text' || typeof inputs?.text!=='string' || graph[p.outputNode]?.class_type!==(route.operation==='video-generation'?'SaveVideo':'SaveImage'))throw problem(503,'Проверьте вход текста и узел результата графа ComfyUI.')
   inputs[p.promptField]=prompt
   const signal=AbortSignal.timeout(540000),queued=JSON.parse(await request(route,'/prompt',{prompt:graph,client_id:randomUUID()},signal))
   const id=z.uuid().parse(queued.prompt_id)

@@ -113,7 +113,7 @@ export async function verifyMobileUploads(page,url,png,{databaseUrl,videoMiB=21}
     assert.match(strFromU8(textZip['post.txt']),/Материалы выезда/)
     const [entry]=JSON.parse(strFromU8(textZip['originals.json'])).files
     assert.deepEqual([entry.originalName,entry.bytes,entry.sha256],['пример.mp4',asset.bytes,asset.sha256])
-    const link=dialog.getByRole('region',{name:'Оригиналы комплекта для Telegram'}).getByRole('link')
+    const link=dialog.getByRole('region',{name:'Файлы комплекта для Telegram'}).getByRole('link')
     assert.equal(await link.getAttribute('href'),entry.download)
     assert.equal((await page.request.get(url+downloadPath+'?sha256='+'0'.repeat(64))).status(),409)
     const download=page.waitForEvent('download')

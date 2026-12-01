@@ -12,14 +12,16 @@ function imageType(b,name){
   if(hex.startsWith('89504e470d0a1a0a'))return 'png'
   if(hex.startsWith('ffd8ff'))return 'jpeg'
   if(text.startsWith('GIF8')||text.slice(8,12)==='WEBP'||/^(49492a00|4d4d002a|424d)/.test(hex)||/^....ftyp(avif|avis|heic|heix|mif1)/s.test(text))return 'raster'
-  if(/\.(png|jpe?g|jfif|gif|webp|avif|heic|heif|tiff?|bmp|svgz?|ico|dng|cr2|nef)$/i.test(name)||text.includes('<svg'))return 'unsupported'
+  if(hex.startsWith('0000000c6a5020200d0a870a') || hex.startsWith('0000000c4a584c20') || hex.startsWith('ff4fff51') || hex.startsWith('ff0a') || text.startsWith('8BPS'))return 'raster'
+  if(/\.(png|jpe?g|jfif|gif|webp|avif|heic|heif|tiff?|bmp|svgz?|ico|dng|cr[23]|nef|arw|raf|orf|rw2|jxl|jp2|j2k|psd|psb|hdr|exr|ppm|pgm|pbm|pnm|jpe)$/i.test(name)||text.includes('<svg'))return 'unsupported'
   return ''
 }
 function plainPng(b){
   let at=8,header=false,data=false
   while(at+12<=b.length){
     const len=b.readUInt32BE(at),type=b.toString('ascii',at+4,at+8)
-    if(at+12+len>b.length||!['IHDR','PLTE','tRNS','IDAT','IEND'].includes(type))return false
+    if(at+12+len>b.length||!['IHDR','PLTE','tRNS','sRGB','gAMA','pHYs','IDAT','IEND'].includes(type))return false
+    if((type==='sRGB' && len!==1)||(type==='gAMA' && len!==4)||(type==='pHYs' && len!==9))return false
     if(!header && type!=='IHDR')return false
     if(type==='IHDR'){if(header||len!==13)return false;header=true}
     if(type==='IDAT')data=true

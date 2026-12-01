@@ -92,6 +92,7 @@ export function registerEditorialProcesses(app,db,user,fail){
       const role=await access(tx,req,actor,true)
       const run=(await tx.execute(sql`SELECT * FROM editorial_process_runs WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
       if(!run)fail(404,'Запуск недоступен')
+      if(run.cancelled)fail(409,'Сценарий отменён. Для повтора откройте очередь работ')
       if(run.batch_id){
         const batch=(await tx.execute(sql`SELECT cancelled,paused FROM editorial_process_batches WHERE id=${run.batch_id}`)).rows[0]
         if(!batch || batch.cancelled)fail(409,'Пакет отменён')

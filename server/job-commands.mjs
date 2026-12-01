@@ -1,3 +1,4 @@
+import {controlFeed,controlProcess} from './managed-process-jobs.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
@@ -6,14 +7,17 @@ const sources={archive:'archive_import_jobs',ai:'deferred_editor_ai',recognition
 
 export function registerJobCommands(app,db,user,fail,member,path){
   app.put(path+'/:kind/:job/control',async req=>{
-    const actor=await user(req),org=req.params.id,kind=z.enum(Object.keys(sources)).parse(req.params.kind),id=z.uuid().parse(req.params.job)
+    const actor=await user(req),org=req.params.id,kind=z.enum([...Object.keys(sources),'process','monitor']).parse(req.params.kind),id=z.uuid().parse(req.params.job)
     const {action,priority}=z.object({action:z.enum(['pause','resume','priority','cancel','retry']),priority:z.number().int().min(-1).max(1).optional()}).parse(req.body)
-    const table=sql.identifier(sources[kind]),pk=sql.identifier(kind==='index'?'actor_id':'id')
+    const table=sql.identifier(sources[kind]||'unused'),pk=sql.identifier(kind==='index'?'actor_id':'id')
     const guard=['recognition','photo','video'].includes(kind)?sql`j.asset_id IN (SELECT id FROM assets WHERE org_id=${org})`:
       kind==='delivery'?sql`j.channel_id IN (SELECT id FROM channels WHERE org_id=${org})`:
       sql`j.org_id=${org} AND j.actor_id=${actor.id}`
     return db.transaction(async tx=>{
       const role=await member(tx,actor,org,true)
+      if(action==='priority' && priority==null)fail(422,'Укажите приоритет')
+      if(kind==='process')return controlProcess(tx,{org,id,action,priority},fail)
+      if(kind==='monitor')return controlFeed(tx,{org,id,actor,action,priority},fail)
       if(kind==='delivery' && !['approver','admin'].includes(role))fail(403,'Требуются права согласования')
       const row=(await tx.execute(sql`SELECT state,on_hold FROM ${table} j WHERE j.${pk}=${id} AND ${guard} FOR UPDATE OF j`)).rows[0]
       if(!row)fail(404,'Задание недоступно')

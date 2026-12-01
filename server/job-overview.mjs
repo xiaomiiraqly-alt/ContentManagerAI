@@ -57,19 +57,19 @@ export function registerJobOverview(app,db,user,fail){
         SELECT 'image',j.id,CASE WHEN j.on_hold THEN 'paused' ELSE j.state END,left(j.prompt,120),j.created_at,NULL,NULL,NULL,j.asset_id,NULL,NULL,NULL,NULL,j.error,j.priority,j.on_hold
         FROM local_image_jobs j WHERE ${canEdit} AND j.org_id=${org} AND j.actor_id=${actor.id}
         UNION ALL
-        SELECT 'monitor',s.id,CASE WHEN s.enabled THEN 'waiting' ELSE 'paused' END,s.title,s.poll_checked_at,s.next_poll_at,NULL,NULL,NULL,NULL,NULL,NULL,NULL,s.poll_result,0,false
-        FROM feed_sources s WHERE s.org_id=${org} AND s.poll_minutes>0
+        SELECT 'monitor',s.id,CASE WHEN s.on_hold AND s.poll_state<>'cancelled' THEN 'paused' WHEN s.poll_minutes>0 AND s.enabled AND s.poll_state='done' THEN 'waiting' ELSE s.poll_state END,s.title,s.poll_checked_at,s.next_poll_at,NULL,NULL,NULL,NULL,NULL,NULL,NULL,s.poll_result,s.priority,s.on_hold
+        FROM feed_sources s WHERE s.org_id=${org} AND (s.poll_minutes>0 OR s.poll_requested OR s.poll_state<>'waiting')
         UNION ALL
-        SELECT 'process',r.id,CASE WHEN r.paused THEN 'paused' WHEN summary.failed THEN 'failed' WHEN summary.waiting THEN 'waiting'
-          WHEN summary.active THEN 'running' ELSE 'done' END,r.blueprint->>'name',r.created_at,NULL,NULL,r.source_material_id,NULL,NULL,NULL,NULL,NULL,
-          CASE WHEN summary.waiting THEN 'Ожидает согласования' ELSE '' END,0,false
-        FROM editorial_process_runs r CROSS JOIN LATERAL (SELECT bool_or(value->>'status'='failed') AS failed,
+        SELECT 'process',r.id,CASE WHEN r.cancelled THEN 'cancelled' WHEN r.paused THEN 'paused' WHEN summary.failed THEN 'failed' WHEN summary.waiting THEN 'waiting'
+          WHEN summary.active THEN 'running' WHEN summary.warnings THEN 'continued' ELSE 'done' END,r.blueprint->>'name',r.created_at,NULL,NULL,r.source_material_id,NULL,NULL,NULL,NULL,NULL,
+          CASE WHEN summary.waiting THEN 'Ожидает согласования' ELSE '' END,r.priority,r.paused
+        FROM editorial_process_runs r CROSS JOIN LATERAL (SELECT bool_or(value->>'status'='failed') AS failed,bool_or(value->>'status' IN ('continued','stopped')) AS warnings,
           bool_or(value->>'status'='waiting') AS waiting,bool_or(value->>'status' IN ('running','queued','deferred','pending')) AS active FROM jsonb_each(r.state)) summary WHERE r.org_id=${org}
       ) SELECT jobs.*,CASE WHEN type='photo' AND state='ready' THEN
         (SELECT p.variant_id FROM photo_export_jobs p WHERE p.id=jobs.id) END AS variant FROM jobs WHERE (${q.type}='all' OR type=${q.type}) AND
         (${q.search}='' OR id::text=lower(${q.search}) OR strpos(lower(title),lower(${q.search}))>0) AND
         CASE ${q.group}::text WHEN 'active' THEN state IN ('queued','waiting','running','paused','sending','unknown')
-        WHEN 'attention' THEN state IN ('unknown','manual','failed')
+        WHEN 'attention' THEN state IN ('unknown','manual','failed','continued')
         WHEN 'complete' THEN state IN ('done','ready','sent','cancelled') ELSE true END
         ORDER BY coalesce(updated,scheduled) DESC NULLS LAST,type,id LIMIT ${pageSize+1} OFFSET ${q.page*pageSize}`)
       const overview=(await tx.execute(sql`SELECT (SELECT sum(tokens) FROM ai_operations WHERE org_id=${org})::text AS tokens,

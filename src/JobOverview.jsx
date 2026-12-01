@@ -4,7 +4,7 @@ import {platforms} from './calendar'
 
 const types={image:'Генерация изображений',process:'Производственный сценарий',monitor:'Опрос источников',all:'Все типы',archive:'Импорт архива',ai:'ИИ и поиск',delivery:'Доставка',index:'Индексация',video:'Экспорт видео',recognition:'Распознавание',photo:'Обработка фотографий'}
 const groups={all:'Все состояния',active:'Незавершённые',attention:'Требуют внимания',complete:'Завершённые'}
-const states={queued:'В очереди',waiting:'Ожидает',running:'Выполняется',paused:'На паузе',sending:'Отправляется',
+const states={continued:'Завершено с замечаниями',queued:'В очереди',waiting:'Ожидает',running:'Выполняется',paused:'На паузе',sending:'Отправляется',
   unknown:'Нужна сверка',failed:'Ошибка',ready:'Готово',done:'Завершено',sent:'Опубликовано',cancelled:'Отменено',manual:'Ручная выдача'}
 const actions={pause:'Приостановить',resume:'Продолжить',retry:'Повторить',cancel:'Отменить'}
 const parts={clip:'Фрагмент',cover:'Обложка',captions:'Субтитры',ocr:'Текст изображения',transcript:'Аудиозапись WAV'}
@@ -64,7 +64,7 @@ function Jobs({organization,onMaterial}){
     if(busy)return
     setBusy(true);setMessage('')
     try{
-      if(action==='priority' || (['pause','resume'].includes(action) && job.type!=='ai') || ['image','index','video'].includes(job.type))
+      if(['process','monitor'].includes(job.type) || action==='priority' || (['pause','resume'].includes(action) && job.type!=='ai') || ['image','index','video'].includes(job.type))
         await api(base+'/jobs/'+job.type+'/'+job.id+'/control','PUT',{action,priority})
       else if(job.type==='archive')await api(base+'/archive/import-jobs/'+job.id,'POST',{action})
       else if(job.type==='delivery')await api('/posts/'+job.material+'/deliveries/'+job.id+'/cancel','POST',{})
@@ -113,14 +113,17 @@ function Jobs({organization,onMaterial}){
           if(row.state==='queued')controls=['cancel']
           if(['failed','cancelled'].includes(row.state))controls=['retry']
         }
-        const controllable=editable && !['monitor','process'].includes(row.type) && (row.type!=='delivery'||['admin','approver'].includes(data.role))
+        const controllable=editable && (row.type!=='delivery'||['admin','approver'].includes(data.role))
         if(controllable && row.type!=='ai'){
           if(['image','index','video'].includes(row.type))controls=['failed','cancelled'].includes(row.state)?['retry']:['waiting','queued'].includes(row.state)?['cancel']:[]
           if(['waiting','queued'].includes(row.state))controls.push('pause')
           if(row.on_hold)controls=['resume']
         }
+        if(controllable && ['monitor','process'].includes(row.type)){
+          controls=['failed','cancelled'].includes(row.state)?['retry']:row.state==='paused'?['resume','cancel']:['waiting','running','queued'].includes(row.state)?['pause','cancel']:[]
+        }
         return <li key={row.type+'/'+row.id}><strong>{row.title}</strong>
-          {controllable && ['waiting','queued'].includes(row.state) && <label>Приоритет<select disabled={busy} value={row.priority||0}
+          {controllable && (['waiting','queued'].includes(row.state) || row.type==='process' && row.state==='running') && <label>Приоритет<select disabled={busy} value={row.priority||0}
             onChange={e=>change(row,'priority',Number(e.target.value))}><option value="-1">Низкий</option><option value="0">Обычный</option><option value="1">Высокий</option></select></label>}
           <small>ID задания · {row.id}</small>
           <p>{[types[row.type],platforms[row.channel],parts[row.kind],states[row.state]].filter(Boolean).join(' · ')}</p>

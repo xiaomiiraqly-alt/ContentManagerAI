@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -25,7 +26,7 @@ test('фоновый обработчик процессов',async t=>{
   await pg.start()
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   t.after(async()=>{await closePool();await pg.stop()})
-  for(const name of ['001','009','053','054','055','074'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  await migrateOpsDatabase(pool)
   const actor=randomUUID()
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'worker-owner','fixture')",[actor])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','editor')",[actor])

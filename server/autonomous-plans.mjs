@@ -26,7 +26,7 @@ async function applyRule(tx,org,trigger,actor=null){
   if(!reason){
     if(rule.action!=='observe') {
       // The reserve and weekly-series writers take this same organization lock.
-      await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
+      await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR NO KEY UPDATE`)
     }
     const schedule=await tx.execute(sql`SELECT day::text AS date,count(m.id)::int AS planned
       FROM (SELECT (now() AT TIME ZONE 'Europe/Moscow')::date+n AS day FROM generate_series(0,${rule.horizon_days}::int-1) n) span

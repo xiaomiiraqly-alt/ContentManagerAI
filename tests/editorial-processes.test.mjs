@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -24,9 +25,7 @@ test('запуск закрепляет версию шаблона, продо�
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
-  for(const name of ['001','053']){
-    await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
-  }
+  await migrateOpsDatabase(pool)
   const actors={}
   for(const role of ['editor','approver','viewer','outsider']){
     const id=randomUUID()

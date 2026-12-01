@@ -52,7 +52,7 @@ export function registerDeferredEditorAi(app,db,user,fail){
 export async function runDeferredEditorAi(db,execute=runEditorialAi){
   const token=randomUUID()
   const job=(await db.execute(sql`WITH next AS (
-    SELECT id FROM deferred_editor_ai WHERE NOT on_hold AND state IN ('waiting','running') AND next_at<=now() AND automation_allowed('generation',org_id)
+    SELECT id FROM deferred_editor_ai WHERE NOT on_hold AND state IN ('waiting','running') AND next_at<=now() AND automation_for_channels('generation',org_id,payload->'channels')
       AND EXISTS(SELECT 1 FROM process_worker_control WHERE singleton AND NOT paused)
       AND EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL)
     ORDER BY priority DESC,next_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)

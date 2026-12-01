@@ -28,7 +28,7 @@ export function monthlyAiLimit(org,env=process.env) {
 }
 
 export async function runEditorialAi(db,actor,input,{modelOverride='',processJob,previewPrompt,signal,env=process.env,transport=requestModel,providerTransport=requestFreeEditorial}={}){
-  if(!(await db.execute(sql`SELECT automation_allowed('generation',${input.organization}) AS allowed`)).rows[0]?.allowed)
+  if(!(await db.execute(sql`SELECT automation_for_channels('generation',${input.organization},${JSON.stringify(input.channels||[])}::jsonb) AS allowed`)).rows[0]?.allowed)
     return {status:409,error:'Генерация отключена в центре автоматизации'}
   const picked=!previewPrompt && !input.allowExternal && ['generate','review','factcheck','science','legal'].includes(input.action)
     ? await collectEditorialSources(db,input,Math.min(input.sourceCapacity??4,8-(input.evidence?.length??0))) : []

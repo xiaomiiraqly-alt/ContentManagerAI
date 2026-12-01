@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -22,9 +23,7 @@ test('правило учитывает реальные даты и пропу�
   await pg.start()
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'}),app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
-  for(const name of ['001','002','012','020','027','028','029','050','054','056']){
-    await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
-  }
+  await migrateOpsDatabase(pool)
   const actor=randomUUID(),other=randomUUID()
   await pool.query("INSERT INTO users (id,login,hash) VALUES ($1,'admin','fixture'),($2,'other','fixture')",[actor,other])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','admin'),($2,'ministry','admin')",[actor,other])

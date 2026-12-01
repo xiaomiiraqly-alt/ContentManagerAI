@@ -1,3 +1,4 @@
+import VideoExport from './VideoExport'
 import {MediaPicker} from './MediaLibrary'
 import {originalSizeHint} from './original-upload'
 import {PhotoVariant} from './PhotoVariant'
@@ -125,6 +126,7 @@ export default function ChannelFiles({draft,platform,onChange,onAttachVariant,up
         <MediaPicker key={draft.organization+'/'+platform} organization={draft.organization} files={files}
           onSelect={asset=>onChange([...files,{id:asset.id,name:asset.name,caption:''}])}/>
         {files.map((file,index)=><div key={file.id} className="grid gap-1">
+          {/\.(mp4|mov|m4v)$/i.test(file.name) && <VideoExport id={file.id} organization={draft.organization} onAttach={asset=>onAttachVariant(platform,asset)}/>}
           <strong>{index+1}. {file.name}</strong><AssetRights id={file.id} references={draft.imageReferences}/>
           {!file.variantOf && /\.(?:jpe?g|jfif|png|webp|avif|gif)$/i.test(file.name) &&
             <PhotoVariant sourceId={file.id} channel={platform} files={files} onAttach={onAttachVariant} disabled={disabled || uploading}/>}

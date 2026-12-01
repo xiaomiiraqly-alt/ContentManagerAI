@@ -1,3 +1,5 @@
+import {registerVideoLibrary} from './video-library.mjs'
+import {frameInput} from './visual-layout.mjs'
 import {registerMediaAcquisition} from './media-acquisition.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
@@ -923,7 +925,7 @@ app.put('/api/posts/:id',async req=>{
    styleExamples:z.array(z.object({platform:z.string().max(64),url:z.url({protocol:/^https?$/}).max(2048),
      excerpt:z.string().max(1200),rule:z.string().max(1000)})).max(6).optional(),
    promptRevision:z.number().int().nonnegative(),instruction:z.string().max(4000),rulesRevision:z.number().int().nonnegative(),rules:z.string().max(4000)})
- const p=z.object({repeatExceptions:z.record(z.uuid(),z.string().trim().min(1).max(200)).optional(),generatedCitations:z.array(z.object({quote:z.string().min(1).max(2000),sourceId:z.uuid().nullable()})).max(30).optional(),lastEditorialContext:aiContext.optional(),imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
+ const p=z.object({visualFrames:z.array(frameInput).max(10).optional(),videoStoryboard:z.array(z.object({shot:z.string().max(500),speech:z.string().max(500),seconds:z.number().min(1).max(3600)})).max(30).optional(),repeatExceptions:z.record(z.uuid(),z.string().trim().min(1).max(200)).optional(),generatedCitations:z.array(z.object({quote:z.string().min(1).max(2000),sourceId:z.uuid().nullable()})).max(30).optional(),lastEditorialContext:aiContext.optional(),imageReferences:z.array(imageReference).max(30).refine(items=>new Set(items.map(item=>item.id)).size===items.length).optional(),channelFiles:z.record(z.string().max(64),z.array(channelFile).max(10)).optional(),planningLocked:z.boolean().optional(),editorialBrief:z.string().max(4000).optional(),facts:z.array(fact).max(50).optional(),intakeAssetId:z.uuid().nullable().optional(),intakeAssetIds:z.array(z.uuid()).max(10).refine(ids=>new Set(ids).size===ids.length).optional(),aiReviews:z.partialRecord(z.enum(['base','telegram','vk','max','instagram','youtube','tiktok']),review).optional(),sources:z.array(source).max(30).optional(),sourceConflict:z.string().max(2000).optional(),organization:z.string(),imageAssetId:z.uuid().nullable().optional(),eventDate:calendarDate.optional(),preparationDue:calendarDate.optional(),approvalDue:calendarDate.optional(),format:z.string().trim().max(120).optional(),title:z.string().trim().min(1).max(180),body:z.string(),date:calendarDate,revision:z.number().int().positive().optional(),status:z.enum(['draft','review','ready','published']),platforms:z.array(z.string().min(1).max(64)).min(1).max(64)}).passthrough().parse(req.body)
  const writer=await organization(req,p.organization)
  if(p.facts?.some(fact=>(fact.sourceId && !p.sources?.some(item=>item.id===fact.sourceId)) ||
     (fact.verified && (!fact.sourceId || !fact.claim.trim())))) fail(422,'Проверьте связи фактов с источниками материала')
@@ -1338,12 +1340,24 @@ app.post('/api/posts/:id/workflow', async req => {
       const mediaIds=[...new Set([record.content.imageAssetId,...post.platforms.flatMap(
         platform=>(record.content.channelFiles?.[platform] ?? []).map(file=>file.id)
       )].filter(Boolean))]
-      const media=mediaIds.length?(await tx.execute(sql`SELECT id,name,sha256,(SELECT to_jsonb(rights) FROM
+      const media=mediaIds.length?(await tx.execute(sql`SELECT id,name,state,origin,sha256,(SELECT to_jsonb(rights) FROM
         (SELECT ${rightsFields} FROM asset_rights_versions WHERE asset_id=assets.id ORDER BY revision DESC LIMIT 1) rights) AS rights
         FROM assets WHERE org_id=${record.org_id}
         AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(mediaIds)}::jsonb)) FOR SHARE`)).rows:[]
       if(media.length!==mediaIds.length) fail(409,'Оригинал согласуемой версии недоступен')
-      const approvalSnapshot={...post,approvedFiles:Object.fromEntries(media.map(file=>[file.id,{name:file.name,sha256:file.sha256,...(file.rights?{rights:file.rights}:{})}]))}
+      for(const file of media){
+        if(file.state!=='clean')fail(409,'Дождитесь проверки вложения «'+file.name+'».')
+        if(file.origin!=='generated')continue
+        if(/репортаж|фотодоказательство|документальн/iu.test(String(record.content.format??'')))
+          fail(409,'Для документального формата замените ИИ-иллюстрацию проверенным оригиналом.')
+        for(const platform of post.platforms){
+          const attachment=record.content.channelFiles?.[platform]?.find(item=>item.id===file.id)
+          if((file.id===record.content.imageAssetId || attachment) && !/ИИ[- ]иллюстрация/iu.test(attachment?.caption??'')
+            && !/ИИ[- ]иллюстрация/iu.test(record.content.versions?.[platform]??record.body??''))
+            fail(409,'Укажите «ИИ-иллюстрация» в подписи или тексте версии '+platform+'.')
+        }
+      }
+      const approvalSnapshot={...post,approvedFiles:Object.fromEntries(media.map(file=>[file.id,{name:file.name,origin:file.origin,sha256:file.sha256,...(file.rights?{rights:file.rights}:{})}]))}
       await tx.execute(sql`INSERT INTO material_approvals(material_id,revision,snapshot,approved_by)
         VALUES(${id},${action.revision},${JSON.stringify(approvalSnapshot)}::jsonb,${actor.id})`)
       await tx.execute(sql`UPDATE revision_tasks SET closed=true,revision=revision+1 WHERE material_id=${id} AND NOT closed`)
@@ -1397,8 +1411,8 @@ async function visibleAsset(req) {
  return asset
 }
 app.get('/api/assets/:id',async req=>{
- const {id,name,state,bytes,sha256}=await visibleAsset(req)
- return {id,name,state,bytes,sha256}
+ const {id,name,state,bytes,sha256,org_id,origin}=await visibleAsset(req)
+ return {id,name,state,bytes,sha256,organization:org_id,origin}
 })
 registerMediaAcquisition(app,db,user,vault)
 registerAssetRecognition(app,db,user,fail,vault)
@@ -1407,18 +1421,10 @@ async function cleanVideoAsset(req) {
   if(asset.state!=='clean') fail(409,'Оригинал должен пройти проверку')
   return asset
 }
-app.post('/api/assets/:id/video-jobs',async(req,res)=>{
-  const asset=await cleanVideoAsset(req)
-  const {kind,start,end}=z.object({kind:z.enum(['clip','cover','captions']),start:z.number().min(0).max(1e9),end:z.number().min(0).max(1e9)}).parse(req.body)
-  const from=Math.round(start*1000),to=kind==='cover'?from:Math.round(end*1000)
-  if(kind!=='cover' && (to<=from || to-from>120000)) fail(422,'Выберите фрагмент длительностью до 120 секунд')
-  const result=await db.execute(sql`INSERT INTO video_exports(id,asset_id,kind,start_ms,end_ms) VALUES(${randomUUID()},${asset.id},${kind},${from},${to})
-    ON CONFLICT(asset_id,kind,start_ms,end_ms) DO UPDATE SET state=CASE WHEN video_exports.state='failed' THEN 'queued' ELSE video_exports.state END,error=NULL RETURNING id,state`)
-  return res.code(202).send(result.rows[0])
-})
+registerVideoLibrary(app,db,user,fail,vault)
 app.get('/api/assets/:id/video-jobs',async req=>{
   const asset=await cleanVideoAsset(req)
-  return (await db.execute(sql`SELECT id,kind,start_ms,end_ms,state,error FROM video_exports WHERE asset_id=${asset.id} ORDER BY created_at DESC,id`)).rows
+  return (await db.execute(sql`SELECT id,kind,start_ms,end_ms,state,error,options FROM video_exports WHERE asset_id=${asset.id} ORDER BY created_at DESC,id`)).rows
 })
 app.get('/api/assets/:id/video-jobs/:job/download',async(req,res)=>{
   const asset=await cleanVideoAsset(req),job=z.uuid().parse(req.params.job)
@@ -1431,6 +1437,7 @@ app.get('/api/assets/:id/video-jobs/:job/download',async(req,res)=>{
 let exportingVideo=false
 app.post('/api/assets/:id/video-export',async(req,res)=>{
   const asset=await visibleAsset(req)
+  await requireMaterialEditor(db,await user(req),asset.org_id)
   if(asset.state!=='clean') fail(409,'Оригинал должен пройти проверку')
   const input=z.object({kind:z.enum(['clip','cover','captions']),start:z.number().nonnegative(),end:z.number().nonnegative()}).parse(req.body)
   if(input.kind!=='cover' && (input.end<=input.start || input.end-input.start>120)) fail(422,'Выберите фрагмент длительностью до 120 секунд')

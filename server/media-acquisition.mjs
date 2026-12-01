@@ -37,7 +37,13 @@ export function registerMediaAcquisition(app,db,user,root){
     const {raw}=await readPublicHttps(ref.imageUrl,{accept:'image/png,image/jpeg,image/webp',maxBytes:10*1024*1024})
     try{return await db.transaction(async tx=>{
       await writer(tx,org,actor.id)
+      const fingerprint=createHash('sha256').update(JSON.stringify([ref.imageUrl,ref.url,ref.author,ref.terms])).update(raw).digest('hex')
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${org+fingerprint}))`)
+      const existing=(await tx.execute(sql`SELECT a.id,a.name,a.state,a.origin FROM imported_image_references r JOIN assets a ON a.id=r.asset_id
+        WHERE r.org_id=${org} AND r.reference_hash=${fingerprint}`)).rows[0]
+      if(existing)return existing
       const asset=await store(tx,root,org,raw,'external',ref.title,paths)
+      await tx.execute(sql`INSERT INTO imported_image_references(org_id,reference_hash,image_url,asset_id) VALUES(${org},${fingerprint},${ref.imageUrl},${asset.id})`)
       await tx.execute(sql`INSERT INTO asset_rights_versions(asset_id,revision,author,source,terms,verified,updated_by)
         VALUES(${asset.id},1,${ref.author},${ref.url},${ref.terms},true,${actor.id})`)
       return asset

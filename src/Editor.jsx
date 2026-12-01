@@ -1,3 +1,4 @@
+import VisualProject,{VideoStoryboard} from './VisualProject'
 import {LinkedProductionFacts} from './ProductionEvents'
 import {editorialTasks,taskLabels} from './editorial-tasks'
 import {EditorialRepeats} from './EditorialRepeats'
@@ -872,6 +873,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
+            <VisualProject key={draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
+            <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>
             <ImageReferences key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
               onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
             <div className="wide editor-media">

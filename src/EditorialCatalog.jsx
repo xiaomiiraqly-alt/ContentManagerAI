@@ -27,6 +27,8 @@ export function FieldList({kind,value,onChange,org,structures=[]}){
         catch(e){setMessage(e.message)}
       }}/>{value[key]&&<button type="button" onClick={()=>change('')}>Отвязать файл</button>}<small role="status">{message}</small></label>
     if(key==='structure')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}><option value="">Не задана</option>{structures.map(s=><option key={s.title}>{s.title}</option>)}</select></label>
+    if(key==='externalSearch'||key==='sourceRequired')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}>
+      <option value="">По умолчанию</option>{key==='externalSearch'?<><option value="deny">Только локальные источники</option><option value="allow">По явному запросу редактора</option></>:<option value="yes">Требовать выдержку с источником</option>}</select></label>
     if(key==='approval')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}><option value="">Обычный маршрут</option><option value="review">Обязательно передать на проверку</option></select></label>
     if(kind==='rubric' && key==='priority')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}>
       {['','Высокий','Обычный','Низкий',...(value[key]?[value[key]]:[])].filter((v,i,a)=>a.indexOf(v)===i).map(v=><option key={v} value={v}>{v||'Не задан'}</option>)}</select></label>
@@ -47,7 +49,12 @@ const setupLinks={
 
 function SettingsRecord({org,kind,scope,record,onSaved,structures}){
   const [value,setValue]=useState(record?.value||{}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
-  const [revision,setRevision]=useState(record?.revision||0)
+  const [revision,setRevision]=useState(record?.revision||0),[trials,setTrials]=useState({})
+  async function loadTrials(type){
+    try{const items=await api('/organizations/'+org+'/editorial-catalog/trials?type='+type)
+      setTrials(old=>({...old,[type]:items}));setMessage(items.length?'Выберите выполненную операцию.':'Успешных операций в этой организации пока нет.')
+    }catch(error){setMessage(error.message)}
+  }
   async function save(){
     setBusy(true);setMessage('')
     try{
@@ -57,7 +64,8 @@ function SettingsRecord({org,kind,scope,record,onSaved,structures}){
   }
   return <fieldset disabled={busy} className="fields">{kind==='setup'?Object.entries(setupSteps).map(([id,title])=>
     <div key={id}><label>{title}<select value={value[id]||''} onChange={e=>{const next={...value};if(e.target.value)next[id]=e.target.value;else delete next[id];setValue(next)}}>
-      <option value="">Предстоит</option><option value="done">Проверено владельцем</option><option value="later">Продолжить позднее</option></select></label> {setupLinks[id].map(([href,name])=><a key={href} className="secondary" href={href}>{name}</a>)}</div>):
+      <option value="">Предстоит</option><option value="done">Проверено владельцем</option><option value="later">Продолжить позднее</option></select></label> {['generation','placement'].includes(id)&&<><button type="button" className="secondary" onClick={()=>loadTrials(id)}>Выбрать результат пробы</button>
+      {value[id+'Proof']&&<small>Операция {value[id+'Proof']}</small>}{trials[id]&&<select aria-label={'Результат: '+title} value={value[id+'Proof']||''} onChange={e=>setValue({...value,[id]:'done',[id+'Proof']:e.target.value})}><option value="">Выберите операцию</option>{trials[id].map(r=><option key={r.id} value={r.id}>{r.label||r.id} · {new Date(r.at).toLocaleString('ru')}</option>)}</select>}</>} {setupLinks[id].map(([href,name])=><a key={href} className="secondary" href={href}>{name}</a>)}</div>):
     <FieldList kind={kind} value={value} onChange={setValue} org={org} structures={structures}/>}
     <button type="button" className="secondary" onClick={save}>Сохранить настройки</button><span role="status">{message}</span></fieldset>
 }
@@ -134,11 +142,21 @@ export function StructureFields({data,draft,current,updateBody}){
  {draft.strictStructure&&<button type="button" className="secondary" onClick={()=>updateBody(draft.body,null)}>Снять обязательную схему «{draft.strictStructure.title}»</button>}</details>
 }
 
-export function PreviewChecks({draft,platform,data,rubric}){
+export function PreviewChecks({draft,platform,data,rubric,post,dirty}){
+ const [result,setResult]=useState(null),[busy,setBusy]=useState(false)
+ const key=[post?.id,post?.revision,platform].join('/')
+ async function validate(){
+   setBusy(true)
+   try{const response=await api('/posts/'+post.id+'/preflight?'+new URLSearchParams({channel:platform,revision:post.revision}))
+     setResult({key,text:response.reasons.join(' ')||'Содержимое проверено для этой версии. Вложений: '+response.checked+'.'})
+   }catch(e){setResult({key,text:e.message})}finally{setBusy(false)}
+ }
  const channel=data?.settings.find(s=>s.kind==='channel'&&s.scope===platform)?.value
  const files=effectivePlatformFiles(draft,platform)
  if(draft.image&&!draft.imageAssetId)files.unshift({name:'image.jpg'})
- return versionWarnings(draft,platform,publicationText(draft,platform),files,channel,rubric).map((w,i)=><p role="status" key={i}>{w}</p>)
+ return <>{versionWarnings(draft,platform,publicationText(draft,platform),files,channel,rubric).map((w,i)=><p role="status" key={i}>{w}</p>)}
+ {post?.id&&<button type="button" className="secondary" disabled={busy||dirty} onClick={validate}>Проверить текст и файлы сохранённой версии</button>}
+ {!dirty&&result?.key===key&&<p role="status">{result.text}</p>}</>
 }
 
 export function LayoutHistory({org,platform,scope,onSelect}){

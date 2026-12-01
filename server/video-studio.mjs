@@ -8,7 +8,7 @@ import {clipCaptions,exportVideo} from './video-export.mjs'
 const run=promisify(execFile),sec=z.number().finite().min(0).max(86400)
 const interval=z.strictObject({start:sec,end:sec,assetId:z.uuid().optional()}).refine(v=>v.end>v.start)
 const cue=z.strictObject({start:z.number().int().nonnegative().max(86400000),end:z.number().int().positive().max(86400000),text:z.string().trim().min(1).max(500)}).refine(v=>v.end>v.start)
-export const videoOptions=z.strictObject({aspect:z.enum(['original','vertical','square']).optional(),segments:z.array(interval).max(12).optional(),
+export const videoOptions=z.strictObject({background:z.string().regex(/^#[0-9a-f]{6}$/i).optional(),textColor:z.string().regex(/^#[0-9a-f]{6}$/i).optional(),aspect:z.enum(['original','vertical','square']).optional(),segments:z.array(interval).max(12).optional(),
   cues:z.array(cue).max(500).optional(),title:z.string().trim().max(120).optional(),intro:z.string().trim().max(120).optional(),logo:z.uuid().optional(),voice:z.uuid().optional()})
   .refine(v=>(v.segments||[]).reduce((n,r)=>n+r.end-r.start,0)<=120,'Общая длительность до 120 секунд.')
 const time=ms=>new Date(ms).toISOString().slice(11,23)
@@ -51,8 +51,8 @@ export async function renderStudio(path,params,options,resolveAsset){
     if(options.intro){
       const {w,h}=list[0]
       await writeFile(join(dir,'intro.txt'),options.intro)
-      await invoke(['-f','lavfi','-i','color=c=0x20352d:s='+w+'x'+h+':r=25','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','2',
-        '-vf','drawtext=textfile=intro.txt:expansion=none:fontsize=32:fontcolor=white:x=(w-tw)/2:y=(h-th)/2','-c:v','libx264','-preset','veryfast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','intro.mp4'])
+      await invoke(['-f','lavfi','-i','color=c=0x'+(options.background||'#20352d').slice(1)+':s='+w+'x'+h+':r=25','-f','lavfi','-i','anullsrc=r=48000:cl=stereo','-t','2',
+        '-vf','drawtext=textfile=intro.txt:expansion=none:fontsize=32:fontcolor=0x'+(options.textColor||'#ffffff').slice(1)+':x=(w-tw)/2:y=(h-th)/2','-c:v','libx264','-preset','veryfast','-threads','2','-pix_fmt','yuv420p','-c:a','aac','intro.mp4'])
       list.splice(1,0,'intro.mp4')
     }
     await writeFile(join(dir,'list.txt'),list.slice(1).map(p=>"file '"+p+"'").join('\n'))

@@ -35,7 +35,7 @@ test('монтаж с заставкой, размерами и встроенн
   const migrate=async version=>pool.query(await readFile(new URL('../server/'+version+'.sql',import.meta.url),'utf8'))
   await migrate('001')
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
-  for(const name of ['004','019','023','091','102'])await migrate(name)
+  for(const name of ['004','006','007','008','019','023','082','088','091','102'])await migrate(name)
   await pool.query('ALTER TABLE video_exports ADD COLUMN on_hold boolean DEFAULT false, ADD COLUMN priority integer DEFAULT 0')
   const actor=randomUUID(),other=randomUUID(),id=randomUUID(),still=randomUUID()
   await pool.query("INSERT INTO users VALUES ($1,'editor','fixture',false),($2,'viewer','fixture',false)",[actor,other])

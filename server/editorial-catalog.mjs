@@ -1,3 +1,5 @@
+import {trialEvidence} from './editorial-policy.mjs'
+import {publicationText,plainText} from '../src/editor-data.js'
 import {registerIdeaRegister} from './idea-register.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -9,13 +11,15 @@ const kindSchema=(kind)=>z.strictObject(Object.fromEntries(Object.keys(editorial
   let field=text
   if(['maxLength','maxFiles','facts','media','interval'].includes(key))field=number(key==='maxLength'?100000:365)
   if(['logo','brandbook'].includes(key))field=z.union([z.literal(''),z.uuid()])
-  if(['palette','color'].includes(key))field=z.string().regex(/^$|^#[\da-f]{6}$/i)
+  if(['palette','paletteText','paletteAccent','color'].includes(key))field=z.string().regex(/^$|^#[\da-f]{6}$/i)
+  if(key==='externalSearch')field=z.enum(['','deny','allow'])
+  if(key==='sourceRequired')field=z.enum(['','yes'])
   if(key==='approval')field=z.enum(['','review'])
   return [key,field.optional()]
 })))
 export const rubricSchema=kindSchema('rubric')
 const schemas={profile:kindSchema('profile'),channel:kindSchema('channel'),layer:kindSchema('layer'),
-  setup:z.strictObject(Object.fromEntries(Object.keys(setupSteps).map(k=>[k,z.enum(['done','later']).optional()])))}
+  setup:z.strictObject({...Object.fromEntries(Object.keys(setupSteps).map(k=>[k,z.enum(['done','later']).optional()])),generationProof:z.uuid().optional(),placementProof:z.uuid().optional()})}
 const locator=z.object({kind:z.enum(['profile','channel','layer','setup']),scope:z.string().max(200).default('')})
 const write=z.object({revision:z.number().int().nonnegative(),value:z.unknown()})
 async function latest(db,org){
@@ -55,6 +59,7 @@ export function registerEditorialCatalog(app,db,user,fail,runModel=editorialMode
     const {org}=await access(db,req)
     return {settings:await latest(db,org),structures:(await db.execute(sql`SELECT title,sections FROM editorial_structures ORDER BY title`)).rows}
   })
+  app.get(base+'/trials',async req=>{const {org}=await access(db,req,true);const type=z.enum(['generation','placement']).parse(req.query.type);return trialEvidence(db,org,type)})
   app.post(base+'/structure-fill',async(req,res)=>{
     const {org,actor}=await access(db,req)
     const input=z.strictObject({title:z.string().min(1).max(180),structure:z.string().max(180),
@@ -77,6 +82,11 @@ export function registerEditorialCatalog(app,db,user,fail,runModel=editorialMode
     const {org,actor}=await access(tx,req,true)
     const {kind,scope}=locator.parse(req.query),{revision,value:raw}=write.parse(req.body)
     const value=schemas[kind].parse(raw)
+    if(kind==='setup')for(const type of ['generation','placement']){
+      const proof=type+'Proof'
+      if(value[type]!=='done'){delete value[proof];continue}
+      if(!value[proof]||!(await trialEvidence(tx,org,type,value[proof])).length)fail(422,'Выберите подтверждённый результат пробной операции этой организации.')
+    }
     const global=kind==='layer' && scope==='workspace'
     if(global){
       const other=await tx.execute(sql`SELECT 1 FROM organizations o WHERE NOT EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin') LIMIT 1`)
@@ -114,6 +124,13 @@ export function registerEditorialCatalog(app,db,user,fail,runModel=editorialMode
 }
 
 export async function checkRubricRelease(tx,org,post,action,fail){
+  const settings=await latest(tx,org)
+  for(const key of post.platforms){
+    const rules=catalogContext(settings,post.tag,key).values
+    if(rules.sourceRequired==='yes' && !(post.sources||[]).some(s=>s.excerpt?.trim() && (s.url||s.knowledgeRef||s.snapshotId)))fail(422,'Правила выпуска требуют источника с выдержкой и ссылкой.')
+    const content=plainText(publicationText(post,key))
+    if(Number(rules.maxLength)>0&&Array.from(content).length>Number(rules.maxLength))fail(422,'Версия превышает установленный шаблоном предел '+rules.maxLength+' символов.')
+  }
   if(post.strictStructure){
     const structure=(await tx.execute(sql`SELECT sections FROM editorial_structures WHERE title=${post.strictStructure.title}`)).rows[0]
     if(!structure)fail(422,'Выберите существующую обязательную схему.')

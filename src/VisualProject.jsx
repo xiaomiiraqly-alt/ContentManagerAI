@@ -2,6 +2,7 @@ import {useState} from 'react'
 import {api} from './Access'
 import {channelCanvases,visualFrame,textLayer,filled,layouts} from './visual-layout'
 import {MediaPicker} from './MediaLibrary'
+import {channelNetwork} from './channel-address'
 import {platforms} from './calendar'
 
 function ScenePreview({frame,channel}){
@@ -13,10 +14,10 @@ function ScenePreview({frame,channel}){
         filled(l.text,frame.fields).split('\n').map((line,n)=><text key={n} x="0" y={l.size*w*(1+n*1.16)} fontSize={l.size*w} fill={l.color} fontFamily={l.font}>{line}</text>)}</svg>)}</svg>
 }
 function move(items,index,offset){const values=[...items];values.splice(index+offset,0,values.splice(index,1)[0]);return values}
-export default function VisualProject({draft,update,onAttach}){
+export default function VisualProject({draft,update,onAttach,brand={}}){
   const frames=draft.visualFrames || [],[index,setIndex]=useState(0),[template,setTemplate]=useState('Анонс'),[channel,setChannel]=useState('telegram')
   const [busy,setBusy]=useState(false),[message,setMessage]=useState(''),[results,setResults]=useState([])
-  const frame=frames[index],channels=draft.platforms.filter(k=>channelCanvases[k])
+  const frame=frames[index],channels=draft.platforms.filter(k=>channelCanvases[channelNetwork(k)])
   const write=next=>{update('visualFrames',next);setResults([])},edit=patch=>write(frames.map((s,i)=>i===index?{...s,...patch}:s))
   function layer(i,patch){edit({layers:frame.layers.map((l,n)=>n===i?{...l,...patch}:l)})}
   async function render(){setBusy(true);setMessage('');setResults([])
@@ -36,7 +37,7 @@ export default function VisualProject({draft,update,onAttach}){
     {draft.visualPurpose==='illustration' && <label>Тематический факт для иллюстрации<select value={draft.visualFactId || ''} onChange={e=>update('visualFactId',e.target.value)}>
       <option value="">Общая тема публикации</option>{(draft.facts||[]).map(f=><option key={f.id} value={f.id}>{f.claim}</option>)}</select></label>}
     <label>Предметный макет<select value={template} onChange={e=>setTemplate(e.target.value)}>{Object.keys(layouts).map(k=><option key={k}>{k}</option>)}</select></label>
-    <button type="button" disabled={frames.length>=10} onClick={()=>{write([...frames,visualFrame(template)]);setIndex(frames.length)}}>Добавить кадр</button>
+    <button type="button" disabled={frames.length>=10} onClick={()=>{write([...frames,visualFrame(template,brand)]);setIndex(frames.length)}}>Добавить кадр</button>
     {frame && <>
       <label>Кадр<select value={index} onChange={e=>setIndex(Number(e.target.value))}>{frames.map((s,i)=><option value={i} key={i}>{i+1} · {s.template}</option>)}</select></label>
       <button type="button" disabled={!index} onClick={()=>{write(move(frames,index,-1));setIndex(index-1)}}>Переместить раньше</button>
@@ -57,7 +58,7 @@ export default function VisualProject({draft,update,onAttach}){
         <button type="button" disabled={frame.layers.length<=1} onClick={()=>edit({layers:frame.layers.filter((_,n)=>n!==i)})}>Убрать слой</button>
       </details>)}
       {['Надпись','Фото','Водяной знак'].map(type=><button type="button" key={type} disabled={frame.layers.length>=16} onClick={()=>edit({layers:[...frame.layers,type==='Фото'?visualFrame().layers[0]:
-        type==='Водяной знак'?{...textLayer('© '+draft.organization),size:.03,opacity:.6}:textLayer()]})}>Добавить · {type}</button>)}
+        type==='Водяной знак'?{...textLayer('© '+draft.organization),size:.03,opacity:.6}:{...textLayer(),color:brand.paletteAccent||brand.paletteText||'#ffffff'}]})}>Добавить · {type}</button>)}
       <button type="button" disabled={!channels.length} onClick={render}>Подготовить кадры для {channels.map(k=>platforms[k]).join(', ')}</button>
       {results.length>0 && <button type="button" onClick={attach}>Приложить проверенные кадры</button>}
     </>}</fieldset>{message && <small role="status">{message}</small>}</details>

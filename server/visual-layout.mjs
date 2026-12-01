@@ -5,6 +5,7 @@ import sharp from 'sharp'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {renderPhotoVariant} from './render-photo-variant.mjs'
+import {channelNetwork} from '../src/channel-address.js'
 import {channelCanvases,filled} from '../src/visual-layout.js'
 const unit=z.number().finite().min(0).max(1),color=z.string().regex(/^#[0-9a-f]{6}$/i)
 const area={x:unit,y:unit,w:unit.min(.01),h:unit.min(.01),opacity:unit}
@@ -37,13 +38,14 @@ export function registerVisualLayouts(app,db,user,fail,root){
   let active=0
   app.post('/api/organizations/:id/visual-export',async req=>{
     const actor=await user(req),org=req.params.id
-    const {frame,channel}=z.strictObject({frame:frameInput,channel:z.enum(['telegram','vk','max'])}).parse(req.body)
+    const {frame,channel}=z.strictObject({frame:frameInput,channel:z.string().regex(/^(?:telegram|vk|max)(?:~[0-9a-f-]{36})?$/)}).parse(req.body)
     if(active>=2)fail(429,'Оба обработчика изображений заняты.')
     let temp;active++
     try{return await db.transaction(async tx=>{
       const writer=(await tx.execute(sql`SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.org_id=${org} AND u.id=${actor.id} AND NOT u.disabled AND m.role IN ('editor','admin','approver') FOR SHARE OF m,u`)).rowCount
       if(!writer)fail(403,'Нет прав редактора.')
-      const result=await renderFrame(frame,channel,async id=>{
+      if(channel.includes('~') && !(await tx.execute(sql`SELECT 1 FROM channels WHERE org_id=${org} AND platform=${channel}`)).rowCount)fail(422,'Канал недоступен.')
+      const result=await renderFrame(frame,channelNetwork(channel),async id=>{
         const row=(await tx.execute(sql`SELECT bytes,origin,sha256 FROM assets WHERE id=${id} AND org_id=${org} AND state='clean' FOR SHARE`)).rows[0]
         if(!row || row.bytes>20*1024*1024)fail(409,'Источник отсутствует, находится в карантине или превышает 20 МБ.')
         const bytes=await readFile(join(root,id))

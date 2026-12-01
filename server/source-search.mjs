@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto'
 import {searchDomain} from '../src/search-site.js'
+import {externalMaterialAllowed,detectSensitivity} from './data-policy.mjs'
 import {sql} from 'drizzle-orm'
+import {organizationProfile} from './editorial-policy.mjs'
 import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestFreeSearch,requestFreeImageSearch} from './free-search-transport.mjs'
 
@@ -36,9 +38,12 @@ export async function runSourceSearch(db,actor,input,{env=process.env,transport,
   if(site===null)return {status:422,error:'Введите публичное доменное имя сайта без адреса страницы'}
   const searchPhrase=site?query+' site:'+site:query
   if(searchPhrase.length>500)return {status:422,error:'Длина запроса вместе с доменом не должна превышать 500 символов'}
+  if(detectSensitivity(query).length || input.materialId && !(await externalMaterialAllowed(db,org,input.materialId)))return {status:403,error:'Передача запроса ограничена политикой данных.'}
   if(input.allowExternal!==true)return {status:403,error:'Подтвердите передачу поискового запроса внешним поисковым системам'}
   const context={org,actor:actor.id,operation,env}
   try{
+    const profile=await organizationProfile(db,org)
+    if(profile.value.externalSearch==='deny')return {status:403,error:'Редакционный профиль организации запрещает внешний поиск.'}
     const registry=await listFreeAiRoutes(db,context)
     const choices=registry.routes.filter(route=>engines.has(route.kind)&&route.allowExternal).map(route=>({route,key:cacheKey(namespace,org,actor.id,route,query,site)}))
     if(!choices.length)return {status:503,error:'Для учреждения не подключён разрешённый бесплатный поиск'}
@@ -71,6 +76,7 @@ export async function runSourceSearch(db,actor,input,{env=process.env,transport,
           JOIN users u ON u.id=m.user_id WHERE p.id=${route.id} AND p.org_id=${org} AND p.revision=${route.revision}
           AND p.enabled AND u.id=${actor.id} AND NOT u.disabled AND m.role IN ('editor','approver','admin') FOR SHARE OF p,m,u`)
         if(!current.rowCount)return {status:403,error:'Доступ или настройки поиска изменились.'}
+        if(input.materialId && !(await externalMaterialAllowed(tx,org,input.materialId)))return {status:403,error:'Класс материала изменился.'}
         return execute(searchPhrase,reservation.route,{env,signal})
       }).finally(()=>finishFreeAiRoute(db,reservation))
       if(response===recoveryStop)return response

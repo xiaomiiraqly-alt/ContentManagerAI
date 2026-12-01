@@ -23,7 +23,7 @@ test('поиск источников соблюдает разрешения, �
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
-  for(const name of ['001','016','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  for(const name of ['001','006','007','008','016','064','082','088'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   await editorialMigration(pool,['free_ai_reservations','free_ai_providers'])
   await pool.query('CREATE TABLE restore_delivery_guard(singleton boolean primary key,recovery_id uuid); INSERT INTO restore_delivery_guard VALUES(true,NULL)')
   const first={id:randomUUID()},second={id:randomUUID()}

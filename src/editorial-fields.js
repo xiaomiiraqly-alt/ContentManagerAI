@@ -1,3 +1,4 @@
+import {channelNetwork} from './channel-address.js'
 export const editorialFields = {
   profile: {
     shortName:'Сокращённое название', powers:'Полномочия', description:'Деятельность',
@@ -5,7 +6,7 @@ export const editorialFields = {
     formatting:'Оформление текста', emoji:'Правила эмодзи', required:'Обязательные формулировки',
     forbidden:'Запрещённые формулировки', hashtags:'Фирменные хештеги', mentions:'Упоминания',
     examples:'Ссылки на утверждённые примеры', signature:'Подпись', contacts:'Контакты',
-    palette:'Фирменный цвет', logo:'Логотип', brandbook:'Брендбук'
+    palette:'Основной фирменный цвет',paletteText:'Фирменный цвет текста',paletteAccent:'Акцент палитры',externalSearch:'Разрешение внешнего поиска',videoIntro:'Вступление для видео', logo:'Логотип', brandbook:'Брендбук'
   },
   channel:{
     formatting:'Правила оформления', hashtags:'Обязательные хештеги', formats:'Допустимые расширения через пробел',
@@ -16,7 +17,7 @@ export const editorialFields = {
     policy:'Неизменяемые редакционные требования', formatting:'Оформление', structure:'Текстовая схема',
     required:'Обязательные блоки', optional:'Необязательные поля', heading:'Заголовок', paragraphs:'Абзацы',
     emoji:'Эмодзи', hashtags:'Хештеги', signature:'Подпись', contacts:'Контакты',
-    sources:'Требования к источникам', media:'Визуальное сопровождение', examples:'Примеры',
+    sourceRequired:'Обязательный источник',sources:'Требования к источникам', media:'Визуальное сопровождение', examples:'Примеры',
     instructions:'Инструкция ИИ', maxLength:'Максимум символов'
   },
   rubric:{
@@ -54,8 +55,8 @@ export function inheritedRules(layers) {
 
 export function versionWarnings(post,platform,text,files,channel={},rubric={}){
   const messages=[]
-  const limits={telegram:[files.length?1024:4096,10],max:[4000,12],vk:[16384,10]}
-  const [characters,attachments]=limits[platform]||[Infinity,Infinity]
+  const limits={telegram:[files.length?1024:4096,10],max:[4000,12],vk:[15895,10]}
+  const [characters,attachments]=limits[channelNetwork(platform)]||[Infinity,Infinity]
   const max=Math.min(Number(channel.maxLength)||Infinity,characters)
   if(Array.from(text).length>max)messages.push('Превышен допустимый объём: '+max+' символов.')
   if(files.length>Math.min(channel.maxFiles===''?Infinity:Number(channel.maxFiles ?? Infinity),attachments))messages.push('Слишком много вложений.')
@@ -84,8 +85,9 @@ export function versionWarnings(post,platform,text,files,channel={},rubric={}){
 
 export function adaptationChanges(source,versions,facts=[]){
   const numbers=text=>[...String(text).matchAll(/(?<![\p{L}\p{N}])\d+(?:[.,:/-]\d+)*(?![\p{L}\p{N}])/gu)].map(m=>m[0])
-  const fixed=[...new Set([...numbers(source),...(source.match(/«[^»]+»/g)||[]),
-    ...facts.filter(f=>f.verified&&f.claim?.trim()).flatMap(f=>[...numbers(f.claim),...(f.claim.match(/«[^»]+»/g)||[])])])]
+  const names=text=>[...String(text).matchAll(/(?<![\p{L}])(?:[А-ЯЁA-Z][а-яёa-z]+(?:[ -][А-ЯЁA-Z][а-яёa-z]+)+|[А-ЯЁA-Z]{2,})(?![\p{L}])/gu)].map(m=>m[0])
+  const fixed=[...new Set([...names(source),...numbers(source),...(source.match(/«[^»]+»/g)||[]),
+    ...facts.filter(f=>f.verified&&f.claim?.trim()).flatMap(f=>[...names(f.claim),...numbers(f.claim),...(f.claim.match(/«[^»]+»/g)||[])])])]
   const validNumbers=new Set(fixed.filter(v=>/^\d/.test(v)))
   return Object.entries(versions).flatMap(([channel,text])=>{
     const present=new Set(numbers(text))

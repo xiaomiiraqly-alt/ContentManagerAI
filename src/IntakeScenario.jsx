@@ -21,7 +21,7 @@ export function suggestedScenario(post,definitions,assetNames=[]){
 export function IntakeScenario({draft,save,revision,id}){
   const [defs,setDefs]=useState([]),[status,setStatus]=useState(''),[busy,setBusy]=useState(false),[open,setOpen]=useState(false)
   const [assetNames,setAssetNames]=useState([]),[loaded,setLoaded]=useState(false)
-  const fallback=useRef(crypto.randomUUID()),ids=(draft.intakeAssetIds||[]).join(',')
+  const fallback=useRef(new Map()),ids=(draft.intakeAssetIds||[]).join(',')
   const attempt=useRef(null),base='/organizations/'+encodeURIComponent(draft.organization)
   useEffect(()=>{if(!open)return;let active=true
     setLoaded(false)
@@ -36,7 +36,9 @@ export function IntakeScenario({draft,save,revision,id}){
       await save()
       let def=recommended
       if(!def.revision){
-        def={...def,id:fallback.current}
+        const kind=base+'/'+def.blueprint.name
+        if(!fallback.current.has(kind))fallback.current.set(kind,crypto.randomUUID())
+        def={...def,id:fallback.current.get(kind)}
         const saved=await api(base+'/processes','POST',def);def={...def,revision:saved.revision}
         setDefs(old=>[def,...old.filter(d=>d.id!==def.id)])
       }

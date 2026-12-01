@@ -1,7 +1,7 @@
 const tokens=value=>new Set(value.toLowerCase().replaceAll('ё','е').match(/[а-яa-z]{4,}/gu)??[])
 function statements(row,index){
-  const text=(row.excerpt??row.text??'').slice(0,4000)
-  return (text.match(/[^.!?\n]+(?:[.!?]|$)/gu)??[]).slice(0,24).map(line=>{
+  const text=(row.excerpt??row.text??'').slice(0,16000)
+  return text.split(/(?<=[.!?])(?=\s)|[\r\n]+/u).map(line=>line.trim()).filter(Boolean).slice(0,40).map(line=>{
     const numbers=[...line.matchAll(/(\d+(?:[.,]\d+)?)\s*(га(?![а-я])|км(?![а-я])|%|руб|гектар[а-я]*|особ[а-я]*|человек[а-я]*|тонн[а-я]*|километр[а-я]*|год[а-я]*)/giu)]
       .map(m=>({value:m[1].replace(',','.'),unit:m[2].toLowerCase().slice(0,3)}))
     return {index,line:line.trim(),words:tokens(line),numbers,negative:/(?:^|\s)(?:не|запрещено|отсутствует)(?:\s|$)/iu.test(line)}

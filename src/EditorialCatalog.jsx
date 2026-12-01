@@ -28,9 +28,11 @@ export function FieldList({kind,value,onChange,org,structures=[]}){
       }}/>{value[key]&&<button type="button" onClick={()=>change('')}>Отвязать файл</button>}<small role="status">{message}</small></label>
     if(key==='structure')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}><option value="">Не задана</option>{structures.map(s=><option key={s.title}>{s.title}</option>)}</select></label>
     if(key==='approval')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}><option value="">Обычный маршрут</option><option value="review">Обязательно передать на проверку</option></select></label>
+    if(kind==='rubric' && key==='priority')return <label key={key}>{label}<select value={value[key]||''} onChange={e=>change(e.target.value)}>
+      {['','Высокий','Обычный','Низкий',...(value[key]?[value[key]]:[])].filter((v,i,a)=>a.indexOf(v)===i).map(v=><option key={v} value={v}>{v||'Не задан'}</option>)}</select></label>
     const numeric=['maxLength','maxFiles','interval','facts','media'].includes(key)
     return <label key={key}>{label}<input type={numeric?'number':'text'} min={numeric?0:undefined} maxLength={2000}
-      placeholder={['color','palette'].includes(key)?'#176648':undefined} value={value[key]||''} onChange={e=>change(e.target.value)}/></label>
+      placeholder={['color','palette'].includes(key)?'#176648':kind==='rubric'?{season:'Номера месяцев, например 3 4 5',schedule:'Дни недели 1–7, например 1 4',frequency:'Публикаций за 7 дней',channels:'telegram vk max'}[key]:undefined} value={value[key]||''} onChange={e=>change(e.target.value)}/></label>
   })
 }
 

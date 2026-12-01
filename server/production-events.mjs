@@ -1,3 +1,5 @@
+import {registerCalendarContext} from './calendar-context.mjs'
+import {registerApprovalPaths} from './approval-paths.mjs'
 import {registerEvidence} from './intake-evidence.mjs'
 import {registerFactNotices} from './fact-notices.mjs'
 import {registerBotSettings} from './intake-bot-settings.mjs'
@@ -48,6 +50,8 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
       WHERE org_id=${org} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
     if(!row || (write && !['editor','approver','admin'].includes(row.role)))fail(403,'Недостаточно прав в организации.')
   }
+  registerCalendarContext(app,db,user)
+  registerApprovalPaths(app,db,user,access,fail)
   registerEvidence(app,db,user,access,fail,env)
   registerFactNotices(app,db,user,access,fail)
   registerBotSettings(app,db,user,access,fail,env)

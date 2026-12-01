@@ -32,12 +32,25 @@ function Library({organization}){
     finally{setUploading(false)}
   }
   useEffect(()=>{
-    if(!uploadedId)return
-    let active=true
-    api('/assets/'+encodeURIComponent(uploadedId)).then(data=>{if(active)setUploadState(data.state)})
-      .catch(error=>{if(active)setUploadError(error.message)})
-    return ()=>{active=false}
-  },[uploadedId,refresh])
+    if(!uploadedId || uploadState!=='quarantine')return
+    let active=true,timer,interval=2000
+    async function readState(){
+      try{
+        const data=await api('/assets/'+encodeURIComponent(uploadedId))
+        if(!active)return
+        setUploadError('')
+        if(data.state==='quarantine'){
+          timer=setTimeout(readState,interval)
+          interval=Math.min(interval*2,30000)
+        }else{
+          setUploadState(data.state)
+          setRefresh(n=>n+1)
+        }
+      }catch(error){if(active)setUploadError(error.message)}
+    }
+    readState()
+    return ()=>{active=false;clearTimeout(timer)}
+  },[uploadedId,uploadState,refresh])
   const [notice,setNotice]=useState('')
   const [indexError,setIndexError]=useState('')
   const [q,setQ]=useState('')
@@ -94,6 +107,11 @@ function Library({organization}){
           {uploading && <p role="status">Загрузка файла…</p>}
           {uploaded && <p role="status">{uploaded.name} · {catalog.assets.some(row=>row.id===uploaded.id)?'Доступен для индексации':
             uploadState==='quarantine'?'На проверке':uploadState==='clean'?'Проверен, обновите список файлов':'Файл недоступен для индексации'}</p>}
+          {uploaded && asset!==uploaded.id && catalog.assets.some(row=>row.id===uploaded.id) &&
+            <button type="button" className="secondary" disabled={indexing} onClick={()=>{
+              setAsset(uploaded.id)
+              if(!title.trim())setTitle(uploaded.name.replace(/\.[^.]+$/,'').slice(0,200))
+            }}>Выбрать загруженный файл</button>}
           {uploadError && <p role="alert">{uploadError}</p>}
         </div>
         <form className="fields" onSubmit={indexDocument}><fieldset disabled={indexing}>

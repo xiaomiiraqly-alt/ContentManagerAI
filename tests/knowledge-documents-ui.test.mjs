@@ -52,9 +52,11 @@ test('База знаний загружает проверенный файл, 
     await expect(page.getByText('наблюдения.xlsx · На проверке')).toBeVisible()
     await expect(page.getByRole('button',{name:'Индексировать документ'})).toBeDisabled()
     clean=true
-    await page.getByRole('button',{name:'Обновить список документов'}).click()
+
     await expect(page.getByText('наблюдения.xlsx · Доступен для индексации')).toBeVisible()
-    await page.getByLabel('Проверенный файл').selectOption(assetId)
+    await page.getByRole('button',{name:'Выбрать загруженный файл'}).click()
+    await expect(page.getByLabel('Проверенный файл')).toHaveValue(assetId)
+    await expect(page.getByLabel('Название документа')).toHaveValue('наблюдения')
     await page.getByLabel('Название документа').fill('Отчёт')
     await page.getByRole('button',{name:'Индексировать документ'}).click()
     await expect(page.getByText('Документ проиндексирован.')).toBeVisible()

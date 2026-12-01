@@ -29,6 +29,7 @@ test('Редактор сохраняет точную цитату из баз�
     await page.clock.setFixedTime(new Date('2026-03-08T22:30:00Z'))
     const origin='http://127.0.0.1:39101',requests=[],unexpected=[]
     const row={documentId:'dcf322f4-4d19-4bb1-bd27-1fa53b68c943',title:'Справочник',revision:4,page:2,format:'pdf',snippet:'Повторный учёт проводился в мае.'}
+    let current=true
     await page.route('**/*',async route=>{
       const req=route.request(),url=new URL(req.url()),path=url.pathname
       if(url.origin!==origin){unexpected.push(req.url());return route.abort()}
@@ -38,6 +39,8 @@ test('Редактор сохраняет точную цитату из баз�
       if(path==='/api/organizations/parks/knowledge-search'){
         requests.push(req.postDataJSON());return route.fulfill({json:{rows:[row]}})
       }
+      if(req.method()==='HEAD' && path==='/api/organizations/parks/knowledge-documents/'+row.documentId+'/revisions/4/pages/2')
+        return route.fulfill({status:current?200:404})
       if(path==='/api/editor-ai'){
         requests.push(req.postDataJSON());return route.fulfill({json:{findings:[]}})
       }
@@ -54,6 +57,13 @@ test('Редактор сохраняет точную цитату из баз�
     await dialog.getByRole('button',{name:'Прикрепить цитату'}).click()
     await expect(dialog.getByRole('button',{name:'Цитата прикреплена'})).toBeDisabled()
     await expect(dialog.getByRole('link',{name:/Открыть документ базы знаний/})).toHaveAttribute('href','/api/organizations/parks/knowledge-documents/'+row.documentId+'/revisions/4/pages/2')
+    const check=dialog.getByRole('button',{name:'Проверить редакцию документа'})
+    await check.click()
+    await expect(dialog.getByText('Цитата относится к действующей редакции.')).toBeVisible()
+    current=false
+    await check.click()
+    await expect(dialog.getByText(/Эта редакция недоступна/)).toBeVisible()
+    current=true
     const evidence={date:'2026-03-09',excerpt:row.snippet,knowledgeRef:{documentId:row.documentId,revision:4,page:2}}
     await expect.poll(()=>page.evaluate(()=>window.saved?.sources?.length)).toBe(2)
     const sources=await page.evaluate(()=>window.saved.sources)

@@ -1,4 +1,4 @@
-import {KnowledgeSourcePicker} from './KnowledgeSourcePicker'
+import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
 import {ImageReferences} from './ImageReferences'
@@ -290,6 +290,7 @@ function MaterialSources({organization,items,note,onItems,onNote}) {
   }
   return <details className="wide"><summary>Источники и расхождения · {items.length}</summary>
     {items.map(item=><div key={item.id}><SourceCitation item={item}/>
+      {item.knowledgeRef && <KnowledgeRevisionCheck key={item.url} organization={organization} reference={item.knowledgeRef}/>}
       {item.snapshotId && <SourcePage organization={organization} snapshotId={item.snapshotId} excerpt={item.excerpt}/>}
       <button type="button" className="secondary" onClick={()=>onItems(items.filter(row=>row.id!==item.id))}>Убрать источник</button>
     </div>)}

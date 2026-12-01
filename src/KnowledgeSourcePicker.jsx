@@ -7,6 +7,25 @@ function pageUrl(organization,row){
     '/revisions/'+encodeURIComponent(row.revision)+'/pages/'+encodeURIComponent(row.page)
 }
 
+export function KnowledgeRevisionCheck({organization,reference}){
+  const [busy,setBusy]=useState(false)
+  const [message,setMessage]=useState('')
+  async function check(){
+    setBusy(true);setMessage('')
+    try{
+      const response=await fetch(pageUrl(organization,reference),{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error'})
+      if(response.ok)setMessage('Цитата относится к действующей редакции.')
+      else if(response.status===404)setMessage('Эта редакция недоступна. Выберите выдержку из действующего документа.')
+      else if(response.status===401 || response.status===403)setMessage('Проверьте вход и доступ к документам организации.')
+      else setMessage('Сервер не подтвердил редакцию. Повторите проверку позже.')
+    }catch{setMessage('Нет связи с сервером. Проверьте редакцию позже.')}
+    finally{setBusy(false)}
+  }
+  return <div><button type="button" className="secondary" disabled={busy} onClick={check}>
+    {busy?'Проверяем редакцию…':'Проверить редакцию документа'}</button>
+    {message && <p role="status">{message}</p>}</div>
+}
+
 export function KnowledgeSourcePicker({organization,items,onAttach}){
   const [query,setQuery]=useState('')
   const [rows,setRows]=useState(null)

@@ -81,6 +81,7 @@ test('база знаний через меню индексирует файл�
     const pageLink=page.getByRole('link',{name:new RegExp(title+' · часть 2')})
     await pageLink.waitFor()
     const oldHref=await pageLink.getAttribute('href')
+    assert.equal((await page.request.head(url+oldHref)).status(),200)
     const doc=oldHref.split('/knowledge-documents/')[1].split('/')[0]
     const endpoint=url+'/api/posts/'+randomUUID()
     const source={id:randomUUID(),date:'2026-12-01',url:oldHref,excerpt:previous,knowledgeRef:{documentId:doc,revision:1,page:2}}
@@ -98,6 +99,7 @@ test('база знаний через меню индексирует файл�
     await search(previous)
     await page.getByText('Совпадений не найдено.',{exact:true}).waitFor()
     assert.equal((await page.request.get(url+oldHref)).status(),404)
+    assert.equal((await page.request.head(url+oldHref)).status(),404)
     const changed={...post,revision,body:'Обновлённый текст материала'}
     assert.equal((await save({...changed,sources:[{...source,id:randomUUID()}]})).status(),422)
     assert.equal((await save(changed)).status(),200)

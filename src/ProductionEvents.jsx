@@ -1,3 +1,4 @@
+import {IntakeBots,BotQuestions} from './IntakeBots'
 import {EventMaterial,IntakeProposal} from './IntakeProduction'
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
@@ -173,6 +174,7 @@ function IntakeRow({row,people,path,onSaved,onClose}){
   return <section><h3>{row.title}</h3>
     {row.body && <p className="whitespace-pre-wrap">{row.body}</p>}
     {row.origin && <p>Получено из {row.origin.provider==='telegram'?'Telegram':'MAX'} · чат {row.origin.chat}. {row.origin.attachments?.map((a,i)=><small key={i} className="block">{a.name||a.type} · ссылка на оригинальное сообщение</small>)}</p>}
+    {row.origin && <BotQuestions path={path+'/'+row.id+'/questions'} note={note}/>}
     <IntakeProposal path={path} row={row} onNeed={value=>{setStatus('waiting');setNote(value)}}/>
     <form onSubmit={save}><fieldset disabled={busy} className="grid gap-2">
       <label>Статус обработки<select value={status} onChange={e=>setStatus(e.target.value)}>{Object.entries(intakeStates).map(([v,s])=><option value={v} key={v}>{s}</option>)}</select></label>
@@ -193,7 +195,7 @@ function Inbox({path,onMaterial}){
   const list=useQuery(path,version,{status,owner})
   if(selection)return <IntakeRow row={selection.row} people={selection.people} path={path} onClose={()=>setSelection(null)}
     onSaved={()=>{setSelection(null);setVersion(n=>n+1);setNotice('Изменения сохранены.')}}/>
-  return <section aria-label="Обработка входящих"><h2>Обработка входящих</h2>
+  return <section aria-label="Обработка входящих"><h2>Обработка входящих</h2><IntakeBots path={path}/>
     <label>Статус входящих<select value={status} onChange={e=>{setStatus(e.target.value);list.setOffset(0)}}>
       <option value="all">Все статусы</option>{Object.entries(intakeStates).map(([v,s])=><option key={v} value={v}>{s}</option>)}</select></label>
     <label>Назначение<select value={owner} onChange={e=>{setOwner(e.target.value);list.setOffset(0)}}>

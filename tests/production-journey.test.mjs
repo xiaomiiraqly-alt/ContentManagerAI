@@ -25,33 +25,44 @@ test('из входящей заявки в повод, версия, запро
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
 
-  for(const name of ['001','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101']){
+  for(const name of ['001','006','024','025','026','027','028','032','033','034','035','037','039','054','076','090','101','114']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
-  await pool.query('CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text, name text, sha256 text)')
+  await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text DEFAULT 'quarantine', name text, sha256 text, bytes bigint)")
   for(const name of ['018','019'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   const actor=randomUUID(),intake=randomUUID(),event=randomUUID(),material=randomUUID()
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'owner','test')",[actor])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','admin')",[actor])
   await pool.query("INSERT INTO materials(id,org_id,title,body,content) VALUES($1,'parks','Учёт','Наблюдали 8 птиц.',$2)",[intake,{intake:true,status:'draft',intakeDetails:{place:'Лес'}}])
   const app=Fastify()
-  registerProductionEvents(app,db,()=>({id:actor}),(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})})
+  const secret=randomUUID(),env={FILE_ROOT:await mkdtemp(join(tmpdir(),'bot-')),INTAKE_BOT_ENDPOINTS_JSON:JSON.stringify(['telegram','max'].map(provider=>({provider,organization:'parks',chat:'55',secret,token:'fixture'})))}
+  const sent=[]
+  registerProductionEvents(app,db,()=>({id:actor}),(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})},{env,transport:{
+    download:async()=>Buffer.from('original'),send:async(provider,token,receipt,body)=>{sent.push({provider,body});return '17'}
+  }})
   t.after(()=>app.close())
   async function req(method,url,payload,code=200){
     const res=await app.inject({method,url:'/api/'+url,payload})
     assert.equal(res.statusCode,code,res.body)
     return res.json()
   }
-  const secret=randomUUID(),prior=process.env.INTAKE_BOT_ENDPOINTS_JSON
-  process.env.INTAKE_BOT_ENDPOINTS_JSON=JSON.stringify(['telegram','max'].map(provider=>({provider,organization:'parks',chat:'55',secret})))
-  t.after(()=>{if(prior===undefined)delete process.env.INTAKE_BOT_ENDPOINTS_JSON;else process.env.INTAKE_BOT_ENDPOINTS_JSON=prior})
-  for(const [provider,header,payload] of [['telegram','x-telegram-bot-api-secret-token',{message:{chat:{id:55},message_id:4,text:'Данные из бота'}}],
-    ['max','x-max-bot-api-secret',{update_type:'message_created',message:{recipient:{chat_id:55},body:{mid:'aa',text:'Отметка'}}}]]){
+  for(const [provider,header,payload] of [['telegram','x-telegram-bot-api-secret-token',{message:{chat:{id:55},message_id:4,text:'Данные из бота',document:{file_id:'original',file_name:'doc.txt'}}}],
+    ['max','x-max-bot-api-secret',{update_type:'message_created',message:{recipient:{chat_id:55},body:{mid:'aa',text:'Отметка',attachments:[{type:'file',filename:'doc.txt',payload:{url:'https://example.org/doc.txt'}}]}}}]]){
     const params={url:'/api/intake-bots/parks/'+provider,method:'POST',payload}
     assert.equal((await app.inject(params)).statusCode,403)
     params.headers={[header]:secret}
     const result=await app.inject(params);assert.equal(result.statusCode,200);assert(result.json().id)
     assert.equal((await app.inject(params)).json().id,result.json().id)
+    const source=(await pool.query('SELECT content FROM materials WHERE id=$1',[result.json().id])).rows[0].content
+    assert.equal(source.intakeAssetIds.length,1);assert.equal((await readFile(join(env.FILE_ROOT,source.intakeAssetId))).toString(),'original')
+    const question={id:randomUUID(),body:'Уточните дату.'},path='organizations/parks/intake-tracking/'+result.json().id+'/questions'
+    assert.equal((await req('POST',path,question)).state,'sent');await req('POST',path,question)
+    assert.equal(sent.filter(s=>s.provider===provider).length,1)
+    const reply=provider==='telegram'?{message:{chat:{id:55},message_id:6,reply_to_message:{message_id:17},text:'Сегодня'}}:
+      {update_type:'message_created',message:{recipient:{chat_id:55},link:{mid:'17'},body:{mid:'bb',text:'Сегодня'}}}
+    assert.equal((await app.inject({...params,payload:reply})).statusCode,200)
+    assert.equal((await req('GET',path))[0].reply,'Сегодня')
+
   }
   const route='organizations/parks/',inbox=route+'intake-tracking/'+intake,events=route+'production-events/'+event
   const p=await req('POST',inbox+'/proposal',{})

@@ -1,3 +1,5 @@
+import {registerBotSettings} from './intake-bot-settings.mjs'
+import {registerQuestions} from './intake-questions.mjs'
 import {registerIdeaRanking} from './idea-ranking.mjs'
 import {registerIntakeBots} from './intake-bots.mjs'
 import {registerJointPlan} from './joint-plan.mjs'
@@ -35,7 +37,7 @@ const tracking = z.strictObject({
 }).refine(row=>row.status!=='waiting' || Boolean(row.requestedDetails))
 const list = z.object({q:z.string().trim().max(180).default(''),offset:z.coerce.number().int().min(0).max(1000000).default(0)})
 
-export function registerProductionEvents(app,db,user,fail){
+export function registerProductionEvents(app,db,user,fail,{env=process.env,transport}={}){
   const orgBase='/api/organizations/:org'
   const events=orgBase+'/production-events'
   const intake=orgBase+'/intake-tracking'
@@ -44,7 +46,9 @@ export function registerProductionEvents(app,db,user,fail){
       WHERE org_id=${org} AND u.id=${actor.id} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
     if(!row || (write && !['editor','approver','admin'].includes(row.role)))fail(403,'Недостаточно прав в организации.')
   }
-  registerIntakeBots(app,db,fail)
+  registerBotSettings(app,db,user,access,fail,env)
+  registerQuestions(app,db,user,access,fail,env,transport)
+  registerIntakeBots(app,db,fail,env,transport)
   registerIdeaRanking(app,db,user,access,fail)
   registerJointPlan(app,db,user,access,fail)
   registerEcologyPlanning(app,db,user,access,fail)

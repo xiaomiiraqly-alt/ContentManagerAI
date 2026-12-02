@@ -113,31 +113,32 @@ function ProviderEditor({ initial, save, close, busy }) {
 function ProviderSettings({ organization }) {
   const [rows, setRows] = useState(null)
   const [initial, setInitial] = useState(null)
-  const [busy, setBusy] = useState(false)
+  const [activity, setActivity] = useState('')
+  const busy = Boolean(activity)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const base = '/organizations/' + organization.id + '/free-ai-providers'
   async function refresh() {
-    setBusy(true); setError('')
+    setActivity('Обновляем расход и список поставщиков…'); setError('')
     try { const data = await api(base); setRows(data.providers) }
     catch (failure) { setError(failure.message) }
-    finally { setBusy(false) }
+    finally { setActivity('') }
   }
   async function save(id, body) {
-    setBusy(true); setError(''); setNotice('')
+    setActivity('Сохраняем настройки поставщика…'); setError(''); setNotice('')
     try {
       await api(base + '/' + id, 'PUT', body)
       setInitial(null); setNotice('Настройки поставщика сохранены.')
       await refresh()
     } catch (failure) {
       setError(failure.status === 409 ? failure.message + ' Обновите список и откройте актуальную версию. Введённые данные пока остаются в форме.' : failure.message)
-    } finally { setBusy(false) }
+    } finally { setActivity('') }
   }
   return <details onToggle={event => { if (event.currentTarget.open && rows === null && !busy) refresh() }}>
     <summary>Поставщики ИИ и бесплатные квоты</summary>
-    <p>Режим Free Only. При исчерпании лимита шлюз выбирает разрешённый бесплатный резерв или откладывает задачу. Автоматический платный переход отключён.</p>
+    <p>{organization.name} · Free Only. При исчерпании лимита используется разрешённый бесплатный резерв или задача откладывается.</p>
     <button type="button" className="secondary" disabled={busy} onClick={refresh}>Обновить расход и список</button>
-    {busy && <p role="status">Обработка…</p>}
+    {busy && <p role="status">{activity}</p>}
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {rows?.length === 0 && <p>Поставщики пока не настроены.</p>}
     {rows?.map(row => <section key={row.id}><h4>{row.name}</h4>

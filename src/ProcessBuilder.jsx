@@ -50,7 +50,7 @@ function StepFields({step,index,steps,onChange,onRename,onRemove}){
       }}/> {other.label || other.id}</label>)}
     </fieldset>}
     {step.kind==='model' && <>
-      <label>Локальная модель<input value={step.model || ''} placeholder="Из настроек учреждения" onChange={e=>onChange({model:e.target.value})}/></label>
+      <label>Локальная модель<input value={step.model || ''} placeholder="Из настроек организации" onChange={e=>onChange({model:e.target.value})}/></label>
       <label>Версия промта<input required value={step.promptVersion || ''} onChange={e=>onChange({promptVersion:e.target.value})}/></label>
     </>}
     {step.kind!=='input' && <label className="wide">{step.kind==='model'?'Промт модели':'Шаблон результата'}<textarea rows={3} value={step.template} onChange={e=>onChange({template:e.target.value})}/>
@@ -96,7 +96,7 @@ function RunView({run,busy,editable,canApprove,act}){
       const value=edits[step.id] ?? state.result ?? ''
       return <li key={step.id} className="grid gap-1 my-3"><strong>{step.label} · {statuses[state.status] || state.status}</strong>
         {state.result!==undefined && <div className="whitespace-pre-wrap">{state.result}</div>}
-        {step.kind==='model' && <small>Модель · {state.model || step.model || 'из настроек учреждения'} · Версия промта {step.promptVersion}</small>}
+        {step.kind==='model' && <small>Модель · {state.model || step.model || 'из настроек организации'} · Версия промта {step.promptVersion}</small>}
         {state.status==='deferred' && <p role="status">{state.reason || state.error || 'Причина отсрочки пока не указана'}</p>}
         {state.status!=='deferred' && state.error && <p role="alert">{state.error}</p>}
         {canApprove && !run.paused && state.status==='waiting' && <label>Подтверждаемый результат<textarea value={value}
@@ -233,6 +233,7 @@ function Builder({organization,open}){
         <button className="secondary" disabled={busy} onClick={()=>select('','digest')}>Новый по образцу дайджеста</button>
         <button className="secondary" disabled={busy} onClick={()=>select('','batch')}>Новый по образцу пакетной подготовки</button></div>}
       {(editable || draft.revision>0) && <fieldset disabled={busy || !editable} className="grid gap-2">
+        <legend>Настройки сценария · {organization.name}</legend>
         <label>Название сценария<input value={draft.blueprint.name} onChange={e=>change({name:e.target.value})}/></label>
         {steps.map((row,i)=><StepFields key={draft.id+'/'+row.id} step={row} index={i} steps={steps} onRename={id=>rename(i,id)}
           onChange={patch=>change({steps:steps.map((step,j)=>i===j?{...step,...patch}:step)})}
@@ -247,6 +248,7 @@ function Builder({organization,open}){
         <button className="primary" disabled={busy || Boolean(problem)} onClick={()=>perform(save)}>Сохранить сценарий</button></>}
       </fieldset>}
       {editable && draft.revision>0 && <fieldset className="grid gap-2" disabled={busy || dirty}>
+        <legend>Новый запуск · версия {draft.revision}</legend>
         <label>Входные данные запуска<textarea rows={3} value={input} onChange={e=>setInput(e.target.value)}/></label>
         <button className="secondary" onClick={()=>perform(start)}>Запустить сохранённую версию</button>
       </fieldset>}

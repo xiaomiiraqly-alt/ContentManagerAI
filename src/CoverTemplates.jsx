@@ -68,12 +68,12 @@ export default function CoverTemplates({org,admin,format,corner,position,logoFil
       setLoaded(row)
       setList(previous=>[...previous.filter(item=>item.name!==label),row].sort((a,b)=>a.name.localeCompare(b.name,'ru')))
       setSelected(label)
-      setMessage('Шаблон сохранён для учреждения')
+      setMessage('Шаблон сохранён для организации')
     } catch(e){setMessage(e.message)}
     finally{setBusy(false)}
   }
   return <fieldset disabled={busy}>
-    <legend>Шаблоны обложек учреждения</legend>
+    <legend>Шаблоны обложек организации</legend>
     <label>Шаблон обложки<select aria-label="Шаблон обложки" value={selected} onChange={e=>setSelected(e.target.value)}>
       <option value="">Выберите шаблон</option>
       {list.map(row=><option key={row.name}>{row.name}</option>)}
@@ -81,7 +81,7 @@ export default function CoverTemplates({org,admin,format,corner,position,logoFil
     <button type="button" className="secondary" disabled={!selected || locked} onClick={apply}>Применить шаблон обложки</button>
     {admin && <>
       <label>Название шаблона обложки<input maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
-      <button type="button" className="secondary" disabled={!name.trim()} onClick={save}>Сохранить оформление учреждения</button>
+      <button type="button" className="secondary" disabled={!name.trim()} onClick={save}>Сохранить оформление организации</button>
     </>}
     {message && <small role="status">{message}</small>}
   </fieldset>

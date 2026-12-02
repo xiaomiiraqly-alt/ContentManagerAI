@@ -22,9 +22,9 @@ export function ProcessWorkerControl(){
       }
     }finally{setBusy(false)}
   }
-  return <section className="analysis-panel mt-4" aria-label="Автоматизация учреждений">
-    <h2>Автоматизация учреждений</h2>
-    <p>Пауза останавливает запуск новых пакетов, фоновых ИИ-этапов, автономного планирования и предложений по правилам передачи во всех учреждениях. Уже начатые запросы могут завершиться.</p>
+  return <section className="analysis-panel mt-4" aria-label="Автоматизация организаций">
+    <h2>Автоматизация организаций</h2>
+    <p>Пауза останавливает новые пакеты, фоновые ИИ-этапы и планирование во всех организациях. Уже начатые запросы могут завершиться.</p>
     {control && <><p role="status">{control.paused?'Автоматизация приостановлена':'Автоматизация разрешена'}</p>
       {control.editable && <button className="secondary" type="button" disabled={busy} onClick={toggle}>
         {control.paused?'Возобновить автоматизацию':'Приостановить автоматизацию'}

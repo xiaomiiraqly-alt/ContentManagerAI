@@ -8,9 +8,9 @@ const groups=[
   ['Управление',[['Организации и каналы','#settings'],['Рубрики','#settings/rubrics',true],['Контент-матрица','#calendar/matrix'],['Регулярные публикации','#calendar/series'],['Производственные сценарии','#settings/processes'],['Пакетная подготовка','#settings/batches'],['Автономное планирование','#settings/planning'],['Сотрудники','#settings/staff',true],['Настройки ИИ','#settings/ai',true],['Управление доставкой','#settings/delivery']]]
 ]
 
-export function revealWorkspaceTarget(name){
+export function revealWorkspaceTarget(name,container=document){
   if(!/^[a-z]+$/.test(name))return
-  const target=document.querySelector('[data-workspace-target="'+name+'"]')
+  const target=container.querySelector('[data-workspace-target="'+name+'"]')
   if(!target)return
   const details=target.matches('details')?target:target.querySelector(':scope > details')
   if(details)details.open=true

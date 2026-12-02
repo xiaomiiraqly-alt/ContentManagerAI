@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID, createHash} from 'node:crypto'
-import {mkdtemp} from 'node:fs/promises'
+import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
@@ -23,7 +23,7 @@ async function localPort() {
 test('Администратор задаёт модель, редактор отменяет отложенный запрос и читает ответ без замены текста',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'editor-ai-ui-')),password=randomUUID()
   const port=await localPort()
-  const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
+  const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:true,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
   const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
@@ -36,6 +36,7 @@ test('Администратор задаёт модель, редактор о�
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
     await pool.end();await pg.stop()
+    await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200})
   })
   let ready=false
   for(let i=0;i<120 && !ready && server.exitCode===null;i++){

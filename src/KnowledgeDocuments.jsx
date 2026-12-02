@@ -94,7 +94,7 @@ function Library({organization}){
     }catch(error){if(request===generation.current)setSearchError(error.message)}
     finally{if(request===generation.current)setSearching(false)}
   }
-  return <section className="analysis-panel"><h3>Документы учреждения</h3>
+  return <section className="analysis-panel"><h2>Документы организации</h2>
     {catalogError && <p role="alert">{catalogError}</p>}
     {!catalog && !catalogError && <p role="status">Загрузка документов…</p>}
     <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button>
@@ -144,7 +144,7 @@ export function KnowledgeDocuments({organization,organizations=[]}){
   const [selected,setSelected]=useState('')
   const key=typeof organization==='object'?organization?.id:organization
   const active=key==='all'?(organizations.find(row=>row.id===selected)??organizations[0]):organizations.find(row=>row.id===key)
-  return <>{key==='all' && organizations.length>0 && <label>Учреждение базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
+  return <>{key==='all' && organizations.length>0 && <label className="planning-scope">Организация базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
     {organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
-    {active?<Library key={active.id} organization={active}/>:<p>Нет доступного учреждения.</p>}</>
+    {active?<Library key={active.id} organization={active}/>:<p>Нет доступной организации.</p>}</>
 }

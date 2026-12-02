@@ -97,22 +97,22 @@ function Heatmap({ range, organization, channel, setChannel }) {
       <div><dt>Согласованные версии</dt><dd>{formatNumber.format(result.report.revisions)}</dd></div>
       <div><dt>Размещения в каналах</dt><dd>{formatNumber.format(total)}</dd></div>
     </dl>
-    <div className="heat-scroll" tabIndex={0} aria-label="Тепловая карта по дням недели и часам">
+    {total>0 && <div className="heat-scroll" role="region" tabIndex={0} aria-label="Тепловая карта по дням недели и часам">
       <table className="heat-table">
-        <thead><tr><th scope="col"><span className="sr-only">День</span></th>
-          {hours.map((hour, index) => <th key={hour} scope="col"><span className={index % 3 ? 'sr-only' : undefined}>{index % 3 ? hour : hour.slice(0, 2)}</span></th>)}
+        <thead><tr><th scope="col">День</th>
+          {hours.map(hour => <th key={hour} scope="col">{hour.slice(0, 2)}</th>)}
         </tr></thead>
         <tbody>{cells.map((row, day) => <tr key={weekdays[day]}>
           <th scope="row">{weekdays[day]}</th>
           {row.map((count, hour) => {
             const intensity = count ? Math.ceil(count / maximum * 4) : 0
             const label = `${weekdays[day]}, ${hours[hour]} — ${count}`
-            return <td key={hour} title={label} data-intensity={intensity}><span className="sr-only">{count}</span></td>
+            return <td key={hour} title={label} data-intensity={intensity}><span className={count ? undefined : 'sr-only'}>{count}</span></td>
           })}
         </tr>)}</tbody>
       </table>
-    </div>
-    <div className="heat-legend"><span>0</span>{[0, 1, 2, 3, 4].map((level) => <i key={level} data-intensity={level} aria-hidden="true" />)}<span>{maximum || 'Нет публикаций'}</span></div>
+    </div>}
+    {total>0 && <div className="heat-legend"><span>0 размещений</span>{[0, 1, 2, 3, 4].map((level) => <i key={level} data-intensity={level} aria-hidden="true" />)}<span>{maximum}</span></div>}
     <div className="heat-insight">
       {result.report.materials>=5 && maximum>1 ? <><strong>Чаще всего публиковали</strong>
         <span>{peakLabel}{peakSlots.length > 3 ? ` · и ещё ${peakSlots.length - 3}` : ''}</span>
@@ -125,7 +125,7 @@ function Heatmap({ range, organization, channel, setChannel }) {
   </section>
 }
 
-export default function Analytics({ posts, organization }) {
+export default function Analytics({ posts, organization, organizationLabel }) {
   const [now,setNow]=useState(()=>new Date())
   useEffect(()=>{
     const timer=setInterval(()=>setNow(new Date()),1000*15)
@@ -139,8 +139,11 @@ export default function Analytics({ posts, organization }) {
   const [includeExamples, setIncludeExamples] = useState(false)
   const hasExamples = posts.some(({ id }) => id.startsWith('example-'))
   const source = includeExamples ? posts : posts.filter(({ id }) => !id.startsWith('example-'))
-  const validRange = range.start && range.end && range.start <= range.end
-  const summary = validRange ? summarizePosts(source, range, today,moscowMinute(now)) : null
+  const dateErrors = {}
+  if (!range.start) dateErrors.start = 'Укажите дату начала периода.'
+  if (!range.end) dateErrors.end = 'Укажите дату окончания периода.'
+  else if (range.start > range.end) dateErrors.end = 'Дата окончания должна быть не раньше даты начала.'
+  const summary = dateErrors.start || dateErrors.end ? null : summarizePosts(source, range, today,moscowMinute(now))
   const streaks = publicationStreaks(source, today, moscowMinute(now))
 
   function setPeriod(value) {
@@ -149,19 +152,22 @@ export default function Analytics({ posts, organization }) {
   }
 
   return <main className="shell page analytics-page">
-    <div className="page-heading"><h1>Аналитика</h1><p>Статистика публикаций по данным календаря</p></div>
+    <div className="page-heading"><h1>Аналитика</h1><p>{organizationLabel}</p></div>
     <div className="analysis-filters">
       <label className="analysis-control">Период<select aria-label="Период" value={preset} onChange={(event) => setPeriod(event.target.value)}>
         <option value="week">Эта неделя</option><option value="quarter">Этот квартал</option><option value="year">Этот год</option><option value="month">Этот месяц</option><option value="previous">Прошлый месяц</option><option value="custom">Произвольный период</option>
       </select></label>
       {[['start', 'С'], ['end', 'По']].map(([key, label]) => <label key={key} className="analysis-control">{label}
-        <input type="date" value={range[key]} onChange={(event) => { setPreset('custom'); setRange({ ...range, [key]: event.target.value }) }} />
+        <input type="date" value={range[key]} aria-invalid={Boolean(dateErrors[key])}
+          aria-describedby={dateErrors[key] ? 'analytics-date-error-'+key : undefined}
+          onChange={(event) => { setPreset('custom'); setRange({ ...range, [key]: event.target.value }) }} />
       </label>)}
       {hasExamples && <label className="analysis-demo"><input type="checkbox" checked={includeExamples} onChange={(event) => setIncludeExamples(event.target.checked)} />Включить примеры</label>}
     </div>
-    {!summary && <p className="analysis-error" role="alert">Укажи обе даты. Начало периода должно быть не позже конца.</p>}
+    {Object.entries(dateErrors).map(([key,message])=><p key={key} id={'analytics-date-error-'+key} className="analysis-error" role="alert">{message}</p>)}
     {summary && <>
-      <dl className="analytics-metrics">
+      <h2 className="calendar-summary-heading" id="calendar-summary">По данным календаря</h2>
+      <dl className="analytics-metrics" aria-labelledby="calendar-summary">
         <Metric label="Запланировано" value={summary.statuses.planned} icon={CalendarClock} kind="planned" />
         <Metric label="Опубликовано" value={summary.statuses.published} icon={CircleCheck} kind="published" />
         <Metric label="Пропущено" value={summary.statuses.missed} icon={TriangleAlert} kind="missed" />
@@ -169,7 +175,7 @@ export default function Analytics({ posts, organization }) {
       <p className="metric-note">Пост попадает в пропущенные после назначенной минуты публикации по Москве. Если время не указано, срок истекает в конце дня.</p>
       <div className="analysis-charts"><PlatformChart entries={summary.channels} /><RubricChart entries={summary.rubrics} /></div>
       <Heatmap range={range} organization={organization} channel={channel} setChannel={setChannel} />
-      <div data-workspace-target="reports"><StatisticsReport range={range} organization={organization} channel={channel}/></div>
+      <div data-workspace-target="reports"><StatisticsReport range={range} organization={organization} organizationLabel={organizationLabel} channel={channel}/></div>
     </>}
     <section className="analysis-panel streak-panel" aria-labelledby="streak-heading">
       <h2 id="streak-heading">Серия контента</h2>

@@ -7,9 +7,10 @@ const dateFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateS
 
 function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}){
   const [busy,setBusy]=useState(false)
-  async function perform(action){
-    setBusy(true)
-    try{await action()}catch(error){onError(error.message)}
+  const [sourceError,setSourceError]=useState(null)
+  async function perform(action,sourceId){
+    setBusy(true);setSourceError(null)
+    try{await action()}catch(error){if(sourceId)setSourceError({id:sourceId,text:error.message});else onError(error.message)}
     finally{setBusy(false)}
   }
   function save(event,row){
@@ -20,7 +21,7 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
       else await api(base+'/sources','POST',fields)
       if(!row)form.reset()
       onChanged('Источник сохранён')
-    })
+    },row?.id)
   }
   const groups=new Map()
   for(const row of sources){const key=row.group_name||'Без группы';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row)}
@@ -43,7 +44,8 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
         </form>{row.enabled && row.url.startsWith('https://') && <button className="secondary" disabled={busy} onClick={()=>perform(async()=>{
           const data=await api(base+'/sources/'+row.id+'/refresh','POST')
           onImported(data)
-        })}>Получить свежие записи</button>}</>}
+        },row.id)}>Получить свежие записи</button>}</>}
+        {sourceError?.id===row.id && <p role="alert">{sourceError.text}</p>}
       </details>)}
     </section>)}
   </details>
@@ -140,7 +142,7 @@ function FeedQueue({organization,onAccepted}){
     finally{setBusy(false)}
   }
   return <section className="analysis-panel" aria-label="Мониторинг лент">
-    <h3>Мониторинг RSS и Atom</h3>
+    <h3>Мониторинг RSS и Atom · {organization.name}</h3>
     {editable && <DeferredAiRequests organization={organization.id} queued={queuedAi}/>}
     <FeedCatalog base={base} editable={editable} sources={sources} reload={()=>setRevision(n=>n+1)} onError={setMessage}
       onChanged={note=>{setMessage(note);setRevision(n=>n+1)}} onImported={imported}/>
@@ -157,7 +159,7 @@ function FeedQueue({organization,onAccepted}){
     {result?.query!==query?<p>Загрузка…</p>:result.error?<p role="alert">{result.error}</p>:<>
       {result.rows.length?<ul>{result.rows.map(row=><li key={row.id} className="grid gap-1 my-3">
         <a href={row.article_url} target="_blank" rel="noopener noreferrer">{row.title}</a>
-        <small>Лента: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{row.feed_url}</a></small>
+        <small>Лента: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{sources.find(source=>source.url===row.feed_url)?.title || row.feed_url}</a></small>
         <small>{row.published_at?'Опубликовано '+dateFormat.format(new Date(row.published_at)):'Дата публикации не указана'} · Обнаружено {dateFormat.format(new Date(row.discovered_at))}</small>
         {editable && decision==='pending' && <CandidateReview row={row} organizationId={organization.id} busy={busy} onReview={review} onQueued={setQueuedAi}/>}
       </li>)}</ul>:<p>Кандидатов с этим статусом нет.</p>}

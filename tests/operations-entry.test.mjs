@@ -105,9 +105,11 @@ test('календарь открывает обзор, карточку про�
     const ideas=page.getByRole('complementary',{name:'Банк идей'})
     await ideas.getByRole('button',{name:'Открыть пост «Идея из банка»'}).waitFor()
     assert.equal(new URL(page.url()).hash,'#calendar/bank')
-    await menu('На согласовании')
+    await menu('Обзор')
+    await page.getByRole('button',{name:/На согласовании/}).click()
     const review=page.getByRole('region',{name:'Материалы на согласовании'})
     await review.getByRole('button',{name:ownTitle}).waitFor()
-    assert.equal(new URL(page.url()).hash,'#overview/review')
+    await review.getByText('На согласовании · версия 1',{exact:true}).waitFor()
+    assert.equal(new URL(page.url()).hash,'#overview')
   }finally{await browser.close()}
 })

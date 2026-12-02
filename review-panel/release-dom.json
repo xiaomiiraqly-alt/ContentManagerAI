@@ -1,0 +1,215 @@
+[
+  {
+    "screen": "#setup",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#login",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#access",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#editor",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "div.calendar-scroll",
+        "type": "edge-flush-cards",
+        "level": "warning",
+        "detail": "3 cards flush against the right edge of div.calendar-scroll at rest (-4px gap, e.g. div.day.current)"
+      }
+    ]
+  },
+  {
+    "screen": "#search",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#search/document",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#overview/overdue",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "body",
+        "type": "em-dash-overuse",
+        "level": "advisory",
+        "detail": "11 em-dashes in body text"
+      }
+    ]
+  },
+  {
+    "screen": "#overview/review",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "body",
+        "type": "em-dash-overuse",
+        "level": "advisory",
+        "detail": "11 em-dashes in body text"
+      }
+    ]
+  },
+  {
+    "screen": "#overview",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "body",
+        "type": "em-dash-overuse",
+        "level": "advisory",
+        "detail": "11 em-dashes in body text"
+      }
+    ]
+  },
+  {
+    "screen": "#calendar",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "div.calendar-scroll",
+        "type": "edge-flush-cards",
+        "level": "warning",
+        "detail": "3 cards flush against the right edge of div.calendar-scroll at rest (-4px gap, e.g. div.day.current)"
+      }
+    ]
+  },
+  {
+    "screen": "#search/publication",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#calendar/bank",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "div.calendar-scroll",
+        "type": "edge-flush-cards",
+        "level": "warning",
+        "detail": "3 cards flush against the right edge of div.calendar-scroll at rest (-4px gap, e.g. div.day.current)"
+      }
+    ]
+  },
+  {
+    "screen": "#analytics",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#analytics/reports",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#templates",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#overview/events",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "body",
+        "type": "em-dash-overuse",
+        "level": "advisory",
+        "detail": "11 em-dashes in body text"
+      }
+    ]
+  },
+  {
+    "screen": "#calendar/ecology",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "div.calendar-scroll",
+        "type": "edge-flush-cards",
+        "level": "warning",
+        "detail": "3 cards flush against the right edge of div.calendar-scroll at rest (-4px gap, e.g. div.day.current)"
+      }
+    ]
+  },
+  {
+    "screen": "#settings/monitoring",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#search/media",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#knowledge",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/rubrics",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#calendar/matrix",
+    "width": 390,
+    "findings": [
+      {
+        "selector": "div.calendar-scroll",
+        "type": "edge-flush-cards",
+        "level": "warning",
+        "detail": "3 cards flush against the right edge of div.calendar-scroll at rest (-4px gap, e.g. div.day.current)"
+      }
+    ]
+  },
+  {
+    "screen": "#calendar/series",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/processes",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/batches",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/planning",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/staff",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/ai",
+    "width": 390,
+    "findings": []
+  },
+  {
+    "screen": "#settings/delivery",
+    "width": 390,
+    "findings": []
+  }
+]

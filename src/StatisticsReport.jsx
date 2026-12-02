@@ -7,6 +7,7 @@ import {placementCounters} from './placement-counters'
 
 const dateFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})
 const numberFormat=new Intl.NumberFormat('ru')
+const ageLabels={latest:'Любой',day:'От 24 до 48 часов',week:'От 6 до 7 суток'}
 
 function ReportRows({filters}){
   const [page,setPage]=useState(0),[result,setResult]=useState(null)
@@ -86,18 +87,20 @@ function EditorialSummary({filters}){
   </details>
 }
 
-export function StatisticsReport({range,organization,channel}){
+export function StatisticsReport({range,organization,organizationLabel,channel}){
   const [age,setAge]=useState('latest')
   const filters={...range,organization,platform:channel,age}
   return <><section className="analysis-panel mt-3" aria-labelledby="snapshot-heading">
     <div className="analysis-panel-heading"><div><h2 id="snapshot-heading">Показатели размещений</h2>
       <p>Последнее наблюдение до конца периода для каждой публикации. Возраст ручного размещения отсчитывается от подтверждения.</p></div>
       <label className="analysis-control">Возраст публикации при наблюдении<select value={age} onChange={e=>setAge(e.target.value)}>
-        <option value="latest">Любой</option><option value="day">От 24 до 48 часов</option><option value="week">От 6 до 7 суток</option>
+        {Object.entries(ageLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label></div>
-    <div className="flex flex-wrap gap-2 my-3" aria-label="Скачать отчёт по размещениям">{['csv','xlsx','docx','pdf'].map(format=>
+    <div className="report-downloads" role="group" aria-labelledby="report-scope">
+      <p id="report-scope"><strong>Выгрузка за период</strong> {range.start.split('-').reverse().join('.')} — {range.end.split('-').reverse().join('.')} · {organizationLabel} · {platforms[channel] ?? 'Все площадки'}{age!=='latest' && ' · Возраст публикации '+ageLabels[age].toLowerCase()}</p>
+      <div className="flex flex-wrap gap-2">{['csv','xlsx','docx','pdf'].map(format=>
       <a key={format} className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:format})}>Скачать {format.toUpperCase()}</a>
-    )}<a className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:'summary-csv'})}>Сводка в CSV</a></div>
+    )}<a className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:'summary-csv'})}>Сводка в CSV</a></div></div>
     <EditorialSummary filters={filters}/>
     <ReportRows key={JSON.stringify(filters)} filters={filters}/>
   </section>

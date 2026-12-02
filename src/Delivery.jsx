@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import {api} from './Access'
+import {DeliveryState} from './DeliveryState'
 import {platforms} from './calendar'
 
 export function DeliveryControl(){
@@ -18,7 +19,7 @@ export function DeliveryControl(){
   return <section className="analysis-panel mt-4" aria-label="Доставка в каналы">
     <h2>Доставка в каналы</h2>
     {control && <><p>{control.paused?'Общая пауза включена':'Общая пауза снята'}</p>
-      <p>Фоновая отправка требует подключения соответствующего канала на сервере.</p>
+      <p>Пауза действует для всех организаций. Фоновая отправка доступна для каналов с подключённым обработчиком.</p>
       {control.recoveryId && <p role="status">База восстановлена из копии. Отправки заблокированы до завершения сверки доставок.</p>}
       {control.editable && !control.recoveryId && <button className="secondary" disabled={busy} onClick={toggle}>
         {control.paused?'Снять общую паузу':'Приостановить доставку'}
@@ -59,7 +60,7 @@ export function PostDeliveries({post,channels,disabled}){
     finally{setBusy(false)}
   }
   const channelName=id=>platforms[channels.find(c=>c.id===id)?.platform] ?? id
-  const labels={queued:'В очереди',sending:'Отправляется',unknown:'Требуется сверка',sent:'Опубликовано',failed:'Отправка не подтверждена',manual:'Ручная выдача'}
+  const labels={queued:'В очереди',sending:'Отправляется',sent:'Опубликовано',manual:'Ручная выдача'}
   const reason={user:'Отменено редакцией',manual_placement:'Снято после ручного размещения',version_changed:'Снято после изменения материала'}
   if(post.status!=='ready' && !jobs?.length && !error)return null
   return <details onToggle={event=>setOpen(event.currentTarget.open)}><summary>Очередь доставки</summary>
@@ -80,7 +81,7 @@ export function PostDeliveries({post,channels,disabled}){
       try{setJobs(await api(path))}catch(e){setError(e.message)}finally{setBusy(false)}
     }}>Обновить состояние доставки</button>}
     {jobs?.length>0 && <ul aria-label="История доставки">{jobs.map(job=><li key={job.id}>
-      {channelName(job.channel_id)} · версия {job.revision} · {labels[job.state] ?? reason[job.cancel_reason] ?? 'Отменено'}
+      {channelName(job.channel_id)} · версия {job.revision} · {['unknown','failed'].includes(job.state)?<DeliveryState state={job.state}/>:labels[job.state] ?? reason[job.cancel_reason] ?? 'Отменено'}
       {job.message_ids?.length>0 && <span> · ID сообщений: {job.message_ids.join(', ')}</span>}
       {job.external_id && !job.message_ids?.includes(job.external_id) && <span> · ID {job.external_id}</span>}
       {channels.some(c=>c.id===job.channel_id && c.platform==='vk') && /^-[1-9]\d*_[1-9]\d*$/.test(job.external_id ?? '') &&

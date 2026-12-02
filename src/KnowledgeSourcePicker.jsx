@@ -42,13 +42,13 @@ export function KnowledgeSourcePicker({organization,items,onAttach}){
     }catch(failure){if(request===generation.current)setError(failure.message)}
     finally{if(request===generation.current)setBusy(false)}
   }
-  return <details><summary>Цитата из базы знаний учреждения</summary>
+  return <details><summary>Цитата из базы знаний организации</summary>
     <label>Найти фрагмент документа<input maxLength={500} value={query} onChange={event=>{
       generation.current++;setQuery(event.target.value);setRows(null);setBusy(false);setError('')
     }} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();search()}}}/></label>
     <button className="secondary" type="button" disabled={busy || !query.trim()} onClick={search}>{busy?'Поиск…':'Найти фрагмент'}</button>
     {error && <p role="alert">{error}</p>}
-    {rows?.length===0 && <p>Совпадений в документах учреждения нет.</p>}
+    {rows?.length===0 && <p>Совпадений в документах организации нет.</p>}
     <ul>{rows?.map(row=>{
       const url=pageUrl(organization,row)
       const attached=items.some(item=>item.url===url && item.excerpt===row.snippet)

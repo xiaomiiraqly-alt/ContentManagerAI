@@ -69,7 +69,7 @@ function QuickIntake({workspace,organization,onSave}) {
     const fields=new FormData(form)
     const channel=available.find(item=>item.id===fields.get('channel'))
     const title=String(fields.get('title')).trim()
-    if(!channel || !title) {setMessage('Укажите тему и канал учреждения.');return}
+    if(!channel || !title) {setMessage('Укажите тему и канал организации.');return}
     setBusy(true)
     try {
       const file=form.elements.attachment.files[0]
@@ -93,7 +93,7 @@ function QuickIntake({workspace,organization,onSave}) {
     <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
       <label>Вложение (до 20 МБ)<input type="file" name="attachment"/></label>
       <label>Тема сообщения<input name="title" required maxLength={180}/></label>
-      <label>Учреждение и площадка<select name="channel" required>{available.map(channel=>
+      <label>Организация и площадка<select name="channel" required>{available.map(channel=>
         <option key={channel.id} value={channel.id}>{workspace.organizations.find(org=>org.id===channel.org_id)?.name} · {platforms[channel.platform]}</option>)}</select></label>
       <label>Что известно<textarea name="body" rows={3} placeholder="Что произошло, где и кто участвовал"/></label>
       <label>Дата события<input type="date" name="eventDate"/></label>
@@ -276,7 +276,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
 
   async function moveCalendarPost(post,date){
     const returnToDraft=post.status==='ready'
-    if(returnToDraft && !window.confirm('Перенести материал и вернуть его в черновики? Перед публикацией потребуется новое согласование.'))return false
+    if(returnToDraft && !window.confirm('Перенести материал и вернуть его в черновики? Перед публикацией снова отметьте его как готовый.'))return false
     const path='/posts/'+post.id
     let updated
     try{
@@ -308,7 +308,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
   }
 
   const organizationNames=new Map(workspace.organizations.map(org=>[org.id,org.name]))
-  const card = (post) => <PostCard key={post.id} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Оба учреждения':post.organization)} movable={canMove(post)} onEdit={setEditor} onDrag={startDrag} onEnd={finishDrag} />
+  const card = (post) => <PostCard key={post.id} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Обе организации':post.organization)} movable={canMove(post)} onEdit={setEditor} onDrag={startDrag} onEnd={finishDrag} />
 
   return (
     <>
@@ -322,7 +322,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
             <a href="#analytics" aria-current={showAnalytics ? 'page' : undefined}>Аналитика</a>
             <a href="#settings" aria-current={route === "#settings" ? "page" : undefined}>Настройки</a>
           </nav>
-          <select className="org-select" aria-label="Учреждение" value={organization} onChange={event=>{
+          <select className="org-select" aria-label="Организация" value={organization} onChange={event=>{
             const next=event.target.value
             chooseOrganization(next)
             if(next!=='all' && !workspace.channels.some(channel=>channel.org_id===next && channel.platform===platform)) setPlatform('all')
@@ -332,14 +332,14 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
           </select>
         </div>
       </header>
-      {route==='#knowledge' || section==='#search/document' ? <main className="shell page"><h1>База знаний</h1>
+      {route==='#knowledge' || section==='#search/document' ? <main className="shell page knowledge-page"><header className="page-heading"><h1>База знаний</h1></header>
         <KnowledgeDocuments organization={organization} organizations={workspace.organizations}/></main> : route==='#templates' ? <TemplateLibrary workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={async id=>{
         try{
           const current=await api('/posts/'+encodeURIComponent(id))
           setPosts(items=>[...items.filter(post=>post.id!==current.id),current])
           setEditor(current)
         }catch(error){setNotice(error.message)}
-      }}/> : route === '#settings' ? <OrganizationSettings onCreated={({organization:added,channels})=>{
+      }}/> : route === '#settings' ? <OrganizationSettings targetSection={targetSection} onCreated={({organization:added,channels})=>{
         setWorkspace(old=>({...old,organizations:[...old.organizations.filter(org=>org.id!==added.id),added],
           channels:[...old.channels.filter(channel=>channel.org_id!==added.id),...channels]}))
         chooseOrganization(added.id);setPlatform('all')
@@ -350,7 +350,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
         if(material)setEditor(material)
       }} workspace={workspace} selected={organization} onSaved={(group,result)=>
         setWorkspace(old=>({...old,[group]:old[group].some(item=>item.id===result.id)
-          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /> : showAnalytics ? <Analytics organization={organization} posts={organizationPosts} /> : <main className="shell page">
+          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /> : showAnalytics ? <Analytics organization={organization} organizationLabel={organization==='all'?'Все организации':organizationNames.get(organization) || organization} posts={organizationPosts} /> : <main className="shell page">
         <div className="page-heading flex flex-wrap items-end justify-between gap-4">
           <div><h1>Контент-план</h1><p>Календарь публикаций пресс-службы</p></div>
           <button type="button" className="primary" onClick={() => createPost()}><Plus size={17} aria-hidden="true" />Новый пост</button>
@@ -377,6 +377,9 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
             <option value="">Все форматы</option><option value="none">Без формата</option>
             {[...new Set([...materialFormats,...posts.map(post=>post.format).filter(Boolean)])].map(value=><option key={value}>{value}</option>)}
           </select>
+          {hasFilters && <button className="filter" type="button" onClick={()=>{
+            setQuery('');setPlatform('all');setRubric('');setStatus('');setFormat('');setNeedsVerification(false)
+          }}>Сбросить фильтры</button>}
         </div>
         <div data-workspace-target="series"><WeeklySeries workspace={workspace} organization={organization} from={firstVisible} to={lastVisible} onApplied={async()=>setPosts(await api('/posts'))}/></div>
         <div data-workspace-target="matrix"><ContentMatrix workspace={workspace} organization={organization} platform={platform} from={firstVisible} to={lastVisible}/></div>
@@ -471,7 +474,7 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
               }}>{task.title} · до {task.due}</button>)}
             </section>}
             {taskError && <small role="alert">Задачи недоступны · {taskError}</small>}
-            <div className="idea-help"><GripVertical size={15} aria-hidden="true" />Перетащите идею на нужный день</div>
+            {ideas.some(canMove) && <p className="idea-help">Чтобы назначить дату, откройте идею и заполните поле «Дата публикации».</p>}
           </aside>
         </div>
         {exampleCount > 0 && <div className="sample-note">В календаре есть примеры. <button onClick={() => { setPosts((items) => items.filter((item) => !item.id.startsWith('example-'))); setNotice('Примеры удалены') }}>Убрать примеры</button></div>}

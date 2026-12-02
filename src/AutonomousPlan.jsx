@@ -40,7 +40,7 @@ function PlanSettings({organization,onChanged}){
   }
   return <section aria-label="Правило автономного календаря">
     {data && draft && <><form className="fields" onSubmit={e=>perform(e,false)}>
-      <fieldset className="wide grid gap-2" disabled={!data.editable||busy}><legend>Календарь учреждения</legend>
+      <fieldset className="wide grid gap-2" disabled={!data.editable||busy}><legend>Правило календаря · {organization.name}</legend>
         <label><input type="checkbox" checked={draft.enabled} onChange={e=>field('enabled',e.target.checked)}/> Проверять календарь по расписанию</label>
         <label>Интервал проверок, часы<input required type="number" min="1" max="168" value={draft.intervalHours} onChange={e=>field('intervalHours',Number(e.target.value))}/></label>
         <label>Горизонт планирования, дни<input required type="number" min="1" max="31" value={draft.horizonDays} onChange={e=>field('horizonDays',Number(e.target.value))}/></label>

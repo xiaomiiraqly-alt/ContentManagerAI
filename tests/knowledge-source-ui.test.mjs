@@ -49,7 +49,7 @@ test('Редактор сохраняет точную цитату из баз�
     await page.goto(origin)
     const dialog=page.getByRole('dialog')
     await dialog.getByText('Источники и расхождения · 1',{exact:true}).click()
-    await dialog.getByText('Цитата из базы знаний учреждения',{exact:true}).click()
+    await dialog.getByText('Цитата из базы знаний организации',{exact:true}).click()
     await dialog.getByLabel('Найти фрагмент документа').fill('учёт')
     await dialog.getByRole('button',{name:'Найти фрагмент',exact:true}).click()
     await expect(dialog.getByRole('link',{name:'Справочник · ред. 4 · стр. 2'})).toBeVisible()

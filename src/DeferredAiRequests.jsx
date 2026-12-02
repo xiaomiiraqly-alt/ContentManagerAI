@@ -58,7 +58,7 @@ export function ImageResults({value, onSelect, selectionBlocked}) {
         {source && <a href={source} target="_blank" rel="noopener noreferrer">Открыть источник</a>}{' '}
         {image && <a href={image} target="_blank" rel="noopener noreferrer">Открыть изображение</a>}{' '}
         {onSelect && source && <button className="secondary" type="button" disabled={selectionBlocked}
-          onClick={() => onSelect(row)}>Выбрать фотографию</button>}
+          onClick={() => onSelect(row)}>Выбрать фотографию для заполнения атрибуции</button>}
       </li>
     })}</ul>
   </section>

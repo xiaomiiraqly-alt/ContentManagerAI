@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
-import {CircleX,TriangleAlert,ArrowDownToLine,ArrowRight,ArrowUpRight,CalendarDays,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
+import {ArrowDownToLine,ArrowRight,ArrowUpRight,CalendarDays,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
+import {DeliveryState} from './DeliveryState'
 import {api} from './Access'
 import {organizations} from './calendar'
 import './operations-desk.css'
@@ -19,6 +20,7 @@ const categories=[
   {label:'Календарь и размещения',keys:['ecology','channels','errors','plan']}
 ]
 const searchTypes={all:'Все типы',publication:'Публикации',idea:'Идеи',document:'Документы',media:'Медиаматериалы',event:'Инфоповоды'}
+const searchHeadings={all:'Общий поиск',publication:'Поиск публикаций',idea:'Поиск идей',document:'Поиск документов',media:'Поиск медиаматериалов',event:'Поиск инфоповодов'}
 const typeLabels={publication:'Публикация',idea:'Идея',document:'Документ',media:'Медиаматериал',event:'Инфоповод'}
 const calendarDate=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'numeric',month:'long',year:'numeric'})
 const numberFormat=new Intl.NumberFormat('ru-RU')
@@ -70,20 +72,21 @@ function DeskRows({organizationNames,rows,onMaterial,searching}){
       const external=sourceLink(row.sourceUrl),date=displayDate(row.date)
       const title=row.title || 'Без заголовка'
       let action=<strong>{title}</strong>
-      if(row.materialId)action=<button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
+      if(row.materialId && ['event','task'].includes(row.kind))action=<><strong>{title}</strong>
+        <button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
+          {row.kind==='event'?'Открыть связанный материал':'Открыть материал на доработку'}<span className="sr-only"> «{title}»</span><ArrowRight size={16} aria-hidden="true"/>
+        </button></>
+      else if(row.materialId)action=<button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
         {title}<ArrowRight size={16} aria-hidden="true"/></button>
-      else if(row.assetId)action=<a className="desk-open" href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'} download>
-        {title}<ArrowDownToLine size={16} aria-label="Скачать файл"/></a>
+      else if(row.assetId)action=<><strong>{title}</strong><a className="desk-open" href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'} download aria-label={'Скачать файл «'+title+'»'}>
+        <ArrowDownToLine size={16} aria-hidden="true"/>Скачать файл</a></>
       else if(external)action=<a className="desk-open" href={external} target="_blank" rel="noopener noreferrer">{title}<ArrowUpRight size={16} aria-label="Открыть источник"/></a>
       return <li key={[row.org,row.type || row.kind,row.id].join('/')}><small>
         {[searching && typeLabels[row.type],organizationNames.get(row.org) || organizations[row.org] || row.org,date].filter(Boolean).join(' · ')}</small>
         {action}
         {row.kind==='delivery' && <details><summary>Детали попытки</summary><p>Номер попытки: {row.id}</p>{row.attemptTime && <p>Время попытки: {row.attemptTime} МСК</p>}</details>}
         {row.assetId && <AssetRights id={row.assetId}/>}
-        {(row.snippet || row.detail) && <p className={row.deliveryState && 'desk-delivery '+row.deliveryState}>
-          {row.deliveryState==='failed' && <CircleX size={16} aria-hidden="true"/>}
-          {row.deliveryState==='unknown' && <TriangleAlert size={16} aria-hidden="true"/>}
-          {row.snippet || row.detail}</p>}</li>
+        {(row.snippet || row.detail) && <p><DeliveryState state={row.deliveryState}>{row.snippet || row.detail}</DeliveryState></p>}</li>
     })}</ul>
   </>
 }
@@ -130,7 +133,7 @@ function Desk({organizationNames,organization,onMaterial,focusSearch,initialSect
     setType('all');setPage(0);setSearchPage(0)
   }
   return <main className="shell page desk-page">
-    <header className="page-heading desk-heading"><div><h1>{focusSearch?'Общий поиск':'Рабочий обзор'}</h1>
+    <header className="page-heading desk-heading"><div><h1>{focusSearch?searchHeadings[type]:'Рабочий обзор'}</h1>
       <p>{scopeLabel}{snapshot?.today && <> · <time dateTime={snapshot.today}>{displayDate(snapshot.today)} МСК</time></>}</p>
     </div><button className="secondary desk-refresh" onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/>Обновить</button></header>
     {organization==='all' && scope!=='all' && <button className="desk-return" onClick={()=>changeScope('all')}>Все организации</button>}
@@ -151,7 +154,7 @@ function Desk({organizationNames,organization,onMaterial,focusSearch,initialSect
         {categories.map(group=><section className="desk-panel desk-group" key={group.label} aria-label={group.label}><h2>{group.label}</h2>
           <div className="desk-metric-grid">{group.keys.map(key=><button type="button" key={key} className="desk-metric"
             aria-pressed={section===key} aria-controls="desk-list" onClick={()=>choose(key)}>
-            <span>{sections[key][0]}</span><strong>{snapshot?.counts?.[key]==null?'—':numberFormat.format(snapshot.counts[key])}</strong>
+            <span>{sections[key][0]}</span><strong>{snapshot?.counts?.[key]==null?<><span aria-hidden="true">—</span><span className="sr-only">Нет данных</span></>:numberFormat.format(snapshot.counts[key])}</strong>
           </button>)}</div></section>)}
         {snapshot?.organizationStats?.length>0 && <section className="desk-panel desk-group"><h2>План по организациям</h2>
           <ul className="desk-orgs">{snapshot.organizationStats.map(row=><li key={row.org}><button type="button" onClick={()=>{changeScope(row.org);choose('plan')}}>

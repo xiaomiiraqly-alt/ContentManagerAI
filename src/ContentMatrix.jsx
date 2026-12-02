@@ -40,7 +40,7 @@ function MatrixReport({org,scope,from,to,admin}) {
   const distribution=(value,total)=>total?value+' · '+(100*value/total).toLocaleString('ru',{maximumFractionDigits:1})+'%':'0 · —'
   return <>
     {data && <>
-      <p>План по дате публикации, факт по дате подтверждения в МСК. Каждый канал считается отдельно.</p>
+      <p>План и факт показаны в размещениях и процентах от итога. Для плана берётся дата публикации, для факта — дата подтверждения по Москве. Каждый канал считается отдельно.</p>
       <div className="overflow-x-auto"><table><caption>Распределение публикаций за период</caption>
         <thead><tr>{['Группа рубрик','Цель','План','Подтверждено','Отклонение от цели'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
         <tbody>{[...groups,...(other.plan || other.actual?[other]:[])].map((row,i)=>{
@@ -81,10 +81,10 @@ export default function ContentMatrix({workspace,organization,platform,from,to})
     <summary>Контент-матрица</summary>
     {open && <div className="grid gap-3">
       <div className="flex flex-wrap gap-2">
-        <label>Учреждение матрицы<select value={org} disabled={organization!=='all'} onChange={e=>setSelected(e.target.value)}>
+        <label className="planning-scope">Организация матрицы<select value={org} disabled={organization!=='all'} onChange={e=>setSelected(e.target.value)}>
           {workspace.organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
         </select></label>
-        <label>Площадка матрицы<select value={scope} onChange={e=>setPreferred(e.target.value)}><option value="all">Все площадки</option>
+        <label className="planning-scope">Площадка матрицы<select value={scope} onChange={e=>setPreferred(e.target.value)}><option value="all">Все площадки</option>
           {scopes.map(c=><option key={c.id} value={c.platform}>{platforms[c.platform]}</option>)}
         </select></label>
       </div>

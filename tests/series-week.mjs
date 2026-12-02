@@ -25,7 +25,7 @@ export async function verifySeriesWeek(page,url) {
   await write('PUT',root+'/weekly-series/'+randomUUID(),{title:'Невыбранная серия V28',tag:'Новости',platform:'vk',weekday:5,enabled:true,revision:0})
   await page.goto(url)
   await page.getByText('Регулярные серии',{exact:true}).click()
-  await page.getByLabel('Учреждение серии').selectOption(org)
+  await page.getByLabel('Организация серии').selectOption(org)
   await page.getByText('Выбрать период планирования').click()
   await page.getByLabel('Начало периода планирования').fill(from)
   await page.getByLabel('Конец периода планирования').fill(to)

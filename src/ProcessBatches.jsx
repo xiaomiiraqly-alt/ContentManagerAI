@@ -18,17 +18,20 @@ function BatchResults({batch,busy,editable,command,makeDraft}){
   const completed=batch.items.filter(item=>progress(item).complete).length
   const tokens=batch.items.reduce((sum,item)=>sum+Number(item.tokens ?? 0),0)
   const incompleteUsage=batch.items.some(item=>Boolean(Number(item.unknownUsage)))
-  const failed=batch.items.some(item=>Object.values(item.state).some(step=>step.status==='failed'))
-  return <details className="rounded border p-3"><summary>{batch.name} · {completed} из {batch.items.length} готово{batch.cancelled?' · Остановлен':''}</summary>
+  const failures=batch.items.flatMap(item=>Object.entries(item.state)
+    .filter(([,step])=>step.status==='failed')
+    .map(([id,step])=>({key:item.runId+'/'+id,title:item.title,step:id,reason:step.error || step.reason})))
+  return <details className="rounded border p-3"><summary>{batch.name} · {completed} из {batch.items.length} готово
+    {batch.cancelled?' · Остановлен':failures.length?' · Ошибок: '+failures.length:''}</summary>
+    {failures.length>0 && <section className="batch-problems" aria-label="Этапы с ошибками">
+      <ul>{failures.map(row=><li key={row.key}><strong>{row.title}</strong> · {row.step} · {row.reason || 'Причина ошибки не указана'}</li>)}</ul>
+      {editable && !batch.cancelled && <button className="secondary" disabled={busy} onClick={()=>command(batch,'retry')}>Повторить этапы с ошибками</button>}
+    </section>}
     <p>Учтено токенов · {countFormat.format(tokens)}. Лимит пакета · {batch.tokenLimit==null?'без отдельного лимита':countFormat.format(batch.tokenLimit)}.</p>
     {incompleteUsage && <p>Для части операций модель не сообщила расход токенов.</p>}
-    {editable && !batch.cancelled && completed<batch.items.length && <div className="flex flex-wrap gap-2">
-      {failed && <button className="secondary" disabled={busy} onClick={()=>command(batch,'retry')}>Повторить этапы с ошибками</button>}
-      <button className="secondary" disabled={busy} onClick={()=>command(batch,'cancel')}>Окончательно остановить пакет</button>
-    </div>}
     <ul>{batch.items.map(item=>{
       const {done,total}=progress(item)
-      return <li key={item.runId}><details className="my-2"><summary>{item.title} · {done} из {total} этапов{item.paused?' · Приостановлен':''}</summary>
+      return <li key={item.runId}><details className="my-2"><summary>{item.title} · Этапы {done} из {total}{item.paused?' · Приостановлен':''}</summary>
         <p>Исходная версия {item.sourceRevision} · Учтено токенов {countFormat.format(item.tokens ?? 0)}{Number(item.unknownUsage)>0?' · Есть операции без данных о расходе':''}</p>
         <dl>{Object.entries(item.state).map(([id,step])=><div key={id}><dt>{id} · {stepLabels[step.status] || step.status}</dt>
           {step.result!=null && <dd className="whitespace-pre-wrap">{step.result}</dd>}
@@ -37,6 +40,8 @@ function BatchResults({batch,busy,editable,command,makeDraft}){
           {(step.error || step.reason) && <dd>{step.error || step.reason}</dd>}</div>)}</dl>
       </details></li>
     })}</ul>
+    {editable && !batch.cancelled && completed<batch.items.length &&
+      <button className="secondary batch-stop" disabled={busy} onClick={()=>command(batch,'cancel')}>Окончательно остановить пакет</button>}
   </details>
 }
 
@@ -135,7 +140,7 @@ function BatchPanel({organization,open,onDraft}){
     <button className="secondary" disabled={busy} onClick={()=>setRefreshVersion(n=>n+1)}>Обновить материалы и пакеты</button>
     {batches===null && !error && <p role="status">Загружаем пакеты…</p>}
     {editable && batches!==null && <form onSubmit={start}><fieldset className="fields" disabled={busy}>
-      <legend>Новый пакет</legend>
+      <legend>Новый пакет · {organization.name}</legend>
       <label>Название пакета<input required maxLength={180} value={name} onChange={e=>setName(e.target.value)}/></label>
       <label>Производственный сценарий<select required value={definitionKey} onChange={e=>setDefinitionKey(e.target.value)}>
         <option value="">Выберите сохранённый сценарий</option>
@@ -161,7 +166,7 @@ function BatchPanel({organization,open,onDraft}){
           onChange={e=>e.target.checked?add([post]):setSelection(list=>list.filter(item=>item.id!==post.id))}/>
         {' '}{post.title} · {post.date || 'Банк идей'} · {statuses[post.status] || post.status}
       </label>)}
-      {!visible.length && <p>{posts.length?'Материалы по запросу не найдены':'В учреждении пока нет материалов'}</p>}</div>
+      {!visible.length && <p>{posts.length?'Материалы по запросу не найдены':'В организации пока нет материалов'}</p>}</div>
       <button className="primary" disabled={!name.trim() || !selection.length || !definition || stale.length>0}>Запустить пакет</button>
     </fieldset></form>}
     {batches && <section aria-label="Результаты пакетов"><h3>Результаты пакетов</h3>

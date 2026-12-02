@@ -71,7 +71,7 @@ test('База знаний загружает проверенный файл, 
     assert.deepEqual(calls[2][1],{q:'птицы',mode:'combined'})
     busy=true;await search.click()
     await expect(page.getByRole('alert')).toHaveText('Очередь локального поиска заполнена')
-    await page.getByLabel('Учреждение базы знаний').selectOption('ministry')
+    await page.getByLabel('Организация базы знаний').selectOption('ministry')
     await expect(page.getByText('Проиндексированных документов пока нет.')).toBeVisible()
     await expect(page.getByText('Добавить документ или редакцию')).toHaveCount(0)
     await expect(page.getByLabel('Поиск по страницам документов')).toHaveValue('')

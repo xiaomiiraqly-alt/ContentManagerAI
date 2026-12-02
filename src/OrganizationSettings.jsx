@@ -11,6 +11,8 @@ import { categories } from './editor-data'
 import { platforms } from './calendar'
 import { api } from './Access'
 import { FreeAiProviders } from './FreeAiProviders'
+import {revealWorkspaceTarget} from './WorkspaceMenu'
+import './settings.css'
 
 function SettingsForm({ organization, channel, onSaved }) {
   const [message,setMessage]=useState('')
@@ -33,7 +35,7 @@ function SettingsForm({ organization, channel, onSaved }) {
         <legend>{platforms[channel.platform]}</legend>
         <label>Ссылка на канал<input name="url" type="url" defaultValue={channel.url || ''} placeholder="https://" /></label>
         <label>Внешний идентификатор<input name="external_id" defaultValue={channel.external_id || ''} maxLength={180} /></label>
-      </> : <label>Название учреждения<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
+      </> : <label>Название организации<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
       {organization.role==='admin' && <button className="secondary" type="submit">{channel?'Сохранить канал':'Сохранить название'}</button>}
     </fieldset>
     <span role="status">{message}</span>
@@ -50,7 +52,7 @@ function Staff({organization}) {
     catch(error) { setMessage(error.message) }
   }
   async function change(member,role) {
-    if(role===null && !window.confirm('Отозвать доступ '+member.login+' к учреждению «'+organization.name+'»?')) return
+    if(role===null && !window.confirm('Отозвать доступ '+member.login+' к организации «'+organization.name+'»?')) return
     setBusy(true)
     try { await api(path+'/'+member.id,'PATCH',{previous:member.role,role}); await refresh() }
     catch(error) { setMessage(error.message) }
@@ -121,7 +123,7 @@ function RubricCatalog({org,rubrics,onSaved}) {
         setMessage('Подпись сохранена')
       } catch(error) {setMessage(error.message)}
     }}>
-      <label>Подпись · {row.name}<input key={row.revision} name="signature" maxLength={500} defaultValue={row.signature}/></label>
+      <label>Подпись · {row.name} · {org.name}<input key={row.revision} name="signature" maxLength={500} defaultValue={row.signature}/></label>
       <button className="secondary">Сохранить подпись · {row.name}</button>
     </form>)}
     <form className="fields" onSubmit={submit}>
@@ -213,6 +215,7 @@ function ArchiveReuse({org,row,onReuse}){
     finally{setBusy(false)}
   }
   return <details><summary>Переработать для новой публикации</summary>
+    <p>Исходная публикация · {org.name} · {platforms[row.platform] || row.platform} · {row.external_id}</p>
     <form className="fields" onSubmit={submit}><label>Заголовок нового материала<input name="title" defaultValue={row.original_text.split('\n')[0].slice(0,180)} required maxLength={180}/></label>
       <label>Новая дата публикации<input type="date" name="date" required/></label>
       <button className="secondary" disabled={busy}>Создать черновик из архива</button></form>
@@ -309,7 +312,7 @@ function PublicationArchive({org,channels,onReuse}) {
       <button className="secondary" disabled={loading}>Найти</button>
       {applied && <button className="secondary" type="button" onClick={()=>{setQuery('');load('')}}>Сбросить поиск</button>}
     </form>
-    {rows?.length===0 && <p>{applied||month?'Совпадений в архиве нет.':'Архив учреждения пока пуст.'}</p>}
+    {rows?.length===0 && <p>{applied||month?'Совпадений в архиве нет.':'Архив организации пока пуст.'}</p>}
     {rows?.map(row=><details key={row.id}><summary>{platforms[row.platform]} · {new Date(row.published_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {row.external_id}</summary>
       <p className="whitespace-pre-wrap">{row.original_text}</p><a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>
       {['editor','approver','admin'].includes(org.role) && <ArchiveReuse org={org} row={row} onReuse={onReuse}/>}
@@ -378,7 +381,7 @@ function AiRules({org}) {
   }
   return <details onToggle={event=>{if(event.currentTarget.open && revision===null && !busy) edit(false)}}>
     <summary>Редакционные правила ИИ</summary>
-    <label className="block">Правила учреждения<textarea className="block w-full" rows={4} maxLength={4000}
+    <label className="block">Правила организации<textarea className="block w-full" rows={4} maxLength={4000}
       disabled={busy || revision===null} value={text} onChange={event=>setText(event.target.value)} /></label>
     <button className="secondary" disabled={busy || revision===null} onClick={()=>edit(true)}>Утвердить правила</button>
     <button className="secondary" disabled={busy} onClick={()=>edit(false)}>Загрузить текущую версию</button>
@@ -431,7 +434,7 @@ function AiHistory({org}) {
           await load()
         } catch(problem) {setError(problem.message);setLoading(false)}
       }}>
-        <label>Месячный лимит учреждения<input type="number" min="0" max="9007199254740991" step="1" name="limit" defaultValue={budget.override ?? ''} placeholder="Использовать настройку сервера"/></label>
+        <label>Месячный лимит организации<input type="number" min="0" max="9007199254740991" step="1" name="limit" defaultValue={budget.override ?? ''} placeholder="Использовать настройку сервера"/></label>
         <button className="secondary" disabled={loading}>Сохранить лимит</button>
       </form>
       <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">
@@ -522,15 +525,29 @@ function AddOrganization({onCreated}){
     </fieldset></form></details>
 }
 
-export default function OrganizationSettings({ workspace, selected, onSaved,onReuse,onCreated }) {
-  return <main className="shell page">
+const sectionNames={ai:'Настройки ИИ',rubrics:'Рубрики',staff:'Доступ',processes:'Производственные сценарии',batches:'Пакетная подготовка',planning:'Автономное планирование',monitoring:'Мониторинг источников'}
+
+export default function OrganizationSettings({ workspace, selected, targetSection, onSaved,onReuse,onCreated }) {
+  const panels=useRef(new Map())
+  const organizations=workspace.organizations.filter(org=>selected==='all'||org.id===selected)
+  const targetName=sectionNames[targetSection]
+  const eligible=['ai','rubrics','staff'].includes(targetSection)?organizations.filter(org=>org.role==='admin'):organizations
+  return <main className="shell page settings-page">
     <div className="page-heading"><h1>Организации и каналы</h1><p>Ручное размещение. Подключения API настраиваются отдельно.</p></div>
+    {targetName && eligible.length>1 && <section className="analysis-panel settings-picker" aria-label="Выбор организации" data-workspace-target={targetSection}>
+      <h2>{targetName}</h2><p>Выберите организацию</p>
+      <div>{eligible.map(org=><button type="button" className="secondary" key={org.id}
+        onClick={()=>revealWorkspaceTarget(targetSection,panels.current.get(org.id))}>{org.name}</button>)}</div>
+    </section>}
+    {targetName && eligible.length===0 && <p role="status">Для выбранной организации раздел «{targetName}» недоступен.</p>}
     {workspace.organizations.some(org=>org.role==='admin') && <AddOrganization onCreated={onCreated}/>}
+    <h2 className="settings-scope-title">Общие настройки всех организаций</h2>
     <div data-workspace-target="delivery"><DeliveryControl/></div>
     <ProcessWorkerControl/>
     <ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/>
-    {workspace.organizations.filter(org=>selected==='all'||org.id===selected).map(org=>
-      <section className="analysis-panel mt-4" key={org.id} aria-label={org.name}>
+    {organizations.map(org=>
+      <section className="analysis-panel mt-4 settings-org" key={org.id} aria-label={org.name}
+        ref={node=>{if(node)panels.current.set(org.id,node);else panels.current.delete(org.id)}}>
         <h2>{org.name}</h2><SettingsForm organization={org} onSaved={onSaved}/>
         <div className="grid gap-2 md:grid-cols-3">{workspace.channels.filter(channel=>channel.org_id===org.id).map(channel=>
           <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>

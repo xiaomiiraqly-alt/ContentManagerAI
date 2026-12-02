@@ -15,7 +15,7 @@ export function registerOperationsOverview(app,db,user,fail){
       ), orgs AS (
         SELECT org_id FROM memberships WHERE user_id=${actor.id} AND (${q.organization}='all' OR org_id=${q.organization})
       ), cards AS (
-        SELECT m.id,m.org_id,m.title,m.event_id,m.planned_on,coalesce(m.content->>'status','draft') AS status,m.content->>'time' AS time,
+        SELECT m.id,m.org_id,m.title,m.event_id,m.planned_on,m.revision,coalesce(m.content->>'status','draft') AS status,m.content->>'time' AS time,
           coalesce(m.content->'platforms',jsonb_build_array(m.content->>'platform')) AS platforms,
           nullif(m.content->>'imageAssetId','') IS NOT NULL OR nullif(m.content->>'image','') IS NOT NULL OR EXISTS(
             SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(m.content->'channelFiles')='object' THEN m.content->'channelFiles' ELSE '{}'::jsonb END) f(platform,files)
@@ -50,7 +50,7 @@ export function registerOperationsOverview(app,db,user,fail){
           WHERE which.section='week' OR m.planned_on=b.today
         UNION ALL SELECT list.section,m.id::text,m.title,m.org_id,list.detail,m.id,'material',m.planned_on
           FROM cards m CROSS JOIN LATERAL (VALUES
-            ('working',m.status='draft','Черновик'),('review',m.status='review','На согласовании'),('noMedia',NOT m.has_media,'Без медиа для публикации')
+            ('working',m.status='draft','Черновик'),('review',m.status='review','На согласовании · версия '||m.revision),('noMedia',NOT m.has_media,'Без медиа для публикации')
           ) list(section,included,detail) WHERE list.included
         UNION ALL SELECT 'overdue',m.id::text,m.title,m.org_id,'Срок '||t.due_on::text||' · '||t.reason,m.id,'task',t.due_on
           FROM revision_tasks t JOIN cards m ON m.id=t.material_id CROSS JOIN bounds b WHERE NOT t.closed AND t.due_on<b.today

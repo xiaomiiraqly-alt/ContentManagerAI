@@ -25,7 +25,7 @@ export function SourcePage({organization, url, snapshotId, excerpt, date, onSele
     finally { setLoading(false) }
   }
   return <div>
-    {!snapshotId && <small>При чтении сервер учреждения обратится к публичной странице по этой ссылке и сохранит её текст.</small>}
+    {!snapshotId && <small>При чтении сервер организации обратится к публичной странице по этой ссылке и сохранит её текст.</small>}
     <button className="secondary" type="button" disabled={loading} onClick={read}>
       {loading ? 'Загрузка страницы…' : snapshotId ? 'Открыть сохранённую страницу' : 'Прочитать первоисточник'}</button>
     {error && <p role="alert">{error}</p>}

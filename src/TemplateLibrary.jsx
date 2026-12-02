@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
-import {categories,defaultTemplate,templateKey} from './editor-data'
+import {categories,defaultTemplate,renderTemplate,templateKey} from './editor-data'
 
 const baseTemplate={layout:defaultTemplate,tag:'',revision:0}
 
@@ -45,7 +45,7 @@ export function TemplateLibrary({workspace,organization,onSaved}){
           const server=latest.templates.find(row=>row.org_id===orgId && row.platform===platform && row.scope===scope)
           if(server){
             onSaved(server)
-            setNotices(previous=>({...previous,[key]:{text:'Шаблон изменил другой сотрудник. Ваш текст сохранён в форме.',server}}))
+            setNotices(previous=>({...previous,[key]:{text:'На сервере появилась более новая версия. Ваш текст остался в форме.',server}}))
           }else throw error
         }catch(refreshError){setNotices(previous=>({...previous,[key]:{error:refreshError.message}}))}
       }else setNotices(previous=>({...previous,[key]:{error:error.message}}))
@@ -53,19 +53,24 @@ export function TemplateLibrary({workspace,organization,onSaved}){
   }
   return <main className="shell page"><div className="page-heading"><h1>Шаблоны публикаций</h1></div>
     <section className="analysis-panel"><div className="flex flex-wrap gap-3">
-      {organization==='all' && <label className="analysis-control">Учреждение шаблона<select value={orgId} onChange={e=>setChosenOrg(e.target.value)}>
+      {organization==='all' && <label className="analysis-control">Организация шаблона<select value={orgId} onChange={e=>setChosenOrg(e.target.value)}>
         {workspace.organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
       <label className="analysis-control">Площадка шаблона<select value={platform||''} onChange={e=>setChosenPlatform(e.target.value)}>
         {channels.map(row=><option key={row.id} value={row.platform}>{platforms[row.platform]||row.platform}</option>)}</select></label>
       <label className="analysis-control">Рубрика шаблона<select value={scope} onChange={e=>setChosenScope(e.target.value)}>
         <option value="">Общий шаблон площадки</option>{scopes.map(item=><option key={item}>{item}</option>)}</select></label>
     </div>
-    {!platform?<p>Для учреждения нет каналов.</p>:<form className="fields mt-4" onSubmit={save}>
+    {!platform?<p>У организации пока нет каналов.</p>:<form className="fields mt-4" onSubmit={save}>
       <p className="wide">{stored?'Сохранённая версия '+stored.revision:fallback===local[scope]||fallback===local['']?'Применяется локальный шаблон редактора.':scope && fallback!==baseTemplate?'Применяется общий шаблон площадки.':'Применяется стандартный шаблон.'}</p>
       <label className="wide">Макет публикации<textarea value={value.layout} onChange={e=>update({layout:e.target.value})} readOnly={!editable} disabled={saving===key} maxLength={12000} required rows={7}/></label>
       <p className="wide">Доступные поля: {'{заголовок}, {текст}, {тег}, {хештеги}, {подпись}'}. Поле {'{текст}'} обязательно.</p>
       <label>Фиксированный тег<input value={value.tag} readOnly={!editable} disabled={saving===key} maxLength={180} onChange={e=>update({tag:e.target.value})}/></label>
-      {editable?<button className="secondary" disabled={Boolean(saving)||Boolean(notice?.server)}>Сохранить шаблон</button>:<p>Редактирование доступно администратору учреждения.</p>}
+      <section className="wide template-example" aria-label="Пример публикации">
+        <h2>Пример публикации</h2>
+        <small>{org?.name} · {platforms[platform] || platform} · {scope || 'Общий шаблон площадки'}</small>
+        <p>{renderTemplate(value,'Зимний учёт птиц','На маршруте у озера наблюдали снегирей.',scope || 'Новости','#наблюдения','Пресс-служба')}</p>
+      </section>
+      {editable?<button className="primary" disabled={Boolean(saving)||Boolean(notice?.server)}>Сохранить шаблон</button>:<p>Редактирование доступно администратору организации.</p>}
       {notice && <div className="wide" role={notice.error?'alert':'status'}>{notice.error||notice.text}
         {notice.server && <><pre className="whitespace-pre-wrap">{notice.server.layout}</pre><p>Тег на сервере: {notice.server.tag||'не задан'}</p>
           <div className="flex flex-wrap gap-2"><button type="button" className="secondary" onClick={()=>update({layout:notice.server.layout,tag:notice.server.tag,revision:notice.server.revision})}>Принять серверную версию</button>

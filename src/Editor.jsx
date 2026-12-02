@@ -1,3 +1,4 @@
+import './editor-workspace.css'
 import {KnowledgeSourcePicker,KnowledgeRevisionCheck} from './KnowledgeSourcePicker'
 import {PhotoVariant} from './PhotoVariant'
 import {AssetRights} from './AssetRights'
@@ -301,13 +302,13 @@ function MaterialSources({organization,items,note,onItems,onNote}) {
           setEntry({...(row.snapshotId?{snapshotId:row.snapshotId}:{}),url:row.url,date:/^\d{4}-\d{2}-\d{2}$/.test(row.date)?row.date:'',excerpt:(row.excerpt || '').slice(0,4000)})
           setError('')
         }}/>
-      <details><summary>Выбрать публикацию из архива учреждения</summary>
+      <details><summary>Выбрать публикацию из архива организации</summary>
         <label>Поиск в архиве<input value={query} maxLength={250} placeholder="Фраза, ссылка или идентификатор"
           onChange={event=>{setQuery(event.target.value);setMatches(null)}} disabled={loading}
           onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();searchArchive()}}}/></label>
         <button className="secondary" type="button" disabled={loading} onClick={searchArchive}>{loading?'Поиск…':'Найти публикации'}</button>
         {archiveError && <p role="alert">{archiveError}</p>}
-        {matches?.length===0 && <p>Совпадений в архиве учреждения нет.</p>}
+        {matches?.length===0 && <p>Совпадений в архиве организации нет.</p>}
         {matches?.length===50 && <p>Показаны первые 50 совпадений. Уточните запрос для поиска остальных.</p>}
         <ul className="max-h-60 overflow-auto">{matches?.map(row=><li key={row.id} className="my-2">
           <strong>{platforms[row.platform]} · {todayKey(new Date(row.published_at))} · {row.external_id}</strong>
@@ -330,6 +331,8 @@ function MaterialSources({organization,items,note,onItems,onNote}) {
 }
 export default function Editor({revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
   const dialog = useRef(null)
+  const replaceDialog = useRef(null)
+  const previewHeading = useRef(null)
   const textArea = useRef(null)
   const request = useRef(null)
   const [draft, setDraft] = useState(() => ({ ...post, platforms: postPlatforms(post),
@@ -520,7 +523,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
   useEffect(()=>{setExternalOrg(null)},[draft.organization,externalBlocked])
   async function assist(action) {
     if (request.current || !draft.title.trim() || !draft.platforms.length) return
-    if (action === 'adapt' && !draft.body.trim()) return tell('Добавь общий текст для адаптации.', true)
+    if (action === 'adapt' && !draft.body.trim()) return tell('Введите общий текст для адаптации.', true)
     let fragment=null
     if(action==='revise') {
       const {selectionStart:start,selectionEnd:end}=textArea.current
@@ -575,9 +578,9 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
   }
 
   async function saveTemplate() {
-    if (!setting.layout.includes('{текст}')) return tell('Добавь {текст} в шаблон.', true)
+    if (!setting.layout.includes('{текст}')) return tell('Добавьте {текст} в шаблон.', true)
     if (setting.tag.trim() && (!/^#[\p{L}\p{N}_]+$/u.test(setting.tag.trim()) || !setting.layout.includes('{тег}'))) {
-      return tell('Укажи один хештег с # и добавь {тег} в шаблон.', true)
+      return tell('Укажите один хештег с # и добавьте {тег} в шаблон.', true)
     }
     setBusy('template')
     try {
@@ -587,7 +590,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
       })
       onTemplateSaved(row)
       setTemplateDraft(null)
-      tell('Шаблон сохранён для учреждения.')
+      tell('Шаблон сохранён для '+platforms[current]+'.')
     } catch(error) { tell(error.message,true) }
     finally {setBusy('')}
   }
@@ -617,7 +620,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
       const image=await resizeImage(file)
       const asset=await uploadOriginal(file,draft.organization)
       setDraft(previous=>({...previous,image,imageAssetId:asset.id}))
-      tell('Оригинал сохранён в карантине учреждения.')
+      tell('Оригинал сохранён в карантине организации.')
     }
     catch (error) { tell(error instanceof DOMException ? 'Не удалось открыть изображение.' : error.message, true) }
     finally { setUploading(false) }
@@ -637,10 +640,12 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
       <form onSubmit={submit}>
         <header className="flex items-center justify-between gap-3">
           <h2 id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h2>
+          <button type="button" className="editor-preview-jump secondary" onClick={()=>previewHeading.current?.focus()}>К предпросмотру</button>
           <button type="button" className="icon-button" aria-label="Закрыть" onClick={closeEditor}><X size={19} /></button>
         </header>
         <div className="editor-layout">
           <fieldset className="fields editor-fields" disabled={Boolean(busy)}>
+            <h3 className="wide editor-group-title">Материал</h3>
             <fieldset className="wide">
               <legend>Площадки</legend>
               <div className="flex flex-wrap gap-2">
@@ -649,7 +654,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
                   <span className={`platform ${key}`}>{label}</span>
                 </label>)}
               </div>
-              {!draft.platforms.length && <small>Выбери хотя бы одну площадку</small>}
+              {!draft.platforms.length && <small>Выберите хотя бы одну площадку</small>}
             </fieldset>
             {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
             <label className="wide">Заголовок<input {...field('title')} autoFocus required maxLength={180} placeholder="Тема публикации" /></label>
@@ -658,7 +663,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
               <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
             </select></label>
             <label>Статус<select {...field('status')}>{Object.entries(statuses).filter(([key])=>['draft','review',draft.status].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-            <label className="wide">Учреждение<select value={draft.organization} onChange={event=>{
+            <label className="wide">Организация<select value={draft.organization} onChange={event=>{
               const organization=event.target.value
               const allowed=workspace.channels.filter(channel=>channel.org_id===organization).map(channel=>channel.platform)
               const selected=draft.platforms.filter(key=>allowed.includes(key))
@@ -681,8 +686,9 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
                 <button type="button" className="icon-button" aria-label="Курсив" onClick={() => format('_')}><Italic size={15} /></button>
                 <button type="button" className="icon-button" aria-label="Добавить пункт списка" onClick={() => format('\n• ', '')}><List size={16} /></button>
               </div>
-              <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Напиши текст или начни с заголовка и рубрики" />
+              <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Введите текст публикации" />
             </div>
+            <h3 className="wide editor-group-title">Редактура</h3>
             {draft.sources?.length>0 && <fieldset className="wide"><legend>Источники для локального ИИ</legend>
               <p>Выберите до восьми выдержек. Модель получит их текст и даты, а также заметку о расхождении, если она есть.</p>
               {draft.sources.map(source=><label key={source.id} className="flex items-start gap-2">
@@ -726,12 +732,9 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
                 update('versions', { ...makeVersions(draft.body), ...draft.versions })
                 tell('У каждой выбранной площадки есть своя версия. Готовые тексты сохранены.')
               }}>Применить шаблоны</button>
-              {current && draft.versions[current] !== undefined && <button type="button" className="secondary" disabled={!draft.body.trim()} onClick={()=>{
-                if(!window.confirm('Заменить текст для '+platforms[current]+' версией по шаблону из общего текста?')) return
-                update('versions',{...draft.versions,[current]:makeVersions(draft.body)[current]})
-                tell('Версия для '+platforms[current]+' обновлена.')
-              }}>Пересобрать для {platforms[current]}</button>}
+              {current && draft.versions[current] !== undefined && <button type="button" className="secondary" disabled={!draft.body.trim()} onClick={()=>replaceDialog.current.showModal()}>Пересобрать для {platforms[current]}</button>}
             </div>
+            <h3 className="wide editor-group-title">Факты и источники</h3>
             <MaterialFacts facts={draft.facts ?? []} sources={draft.sources ?? []} onChange={items=>update('facts',items)}/>
             {post.transferSchedule && <section className="wide"><h4>Условия межведомственной передачи</h4>
               <p>Исходная версия {post.transferSchedule.sourceRevision} · {post.transferSchedule.platforms.map(key=>platforms[key]??key).join(', ')}</p>
@@ -743,11 +746,12 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
+            <h3 className="wide editor-group-title">Медиа</h3>
             <ImageReferences key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
               onChange={items=>update('imageReferences',items)}/>
             <div className="wide editor-media">
               <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>
-              {reusableImages.size>0 && <label>Фото из материалов учреждения
+              {reusableImages.size>0 && <label>Фото из материалов организации
                 <select value="" disabled={uploading} onChange={event=>reuseImage(event.target.value)}>
                   <option value="">Выбрать материал</option>
                   {Array.from(reusableImages,([id,material])=><option key={id} value={id}>{material.title}</option>)}
@@ -762,6 +766,7 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
                 channel={current} files={draft.channelFiles?.[current] ?? []} onAttach={attachVariant} disabled={uploading || Boolean(busy)}/>}
               {draft.imageAssetId && <OriginalFile key={draft.imageAssetId} id={draft.imageAssetId} references={draft.imageReferences}/>}
             </div>
+            <h3 className="wide editor-group-title">Сроки публикации</h3>
             <label><input type="checkbox" checked={Boolean(draft.planningLocked)} disabled={['ready','published'].includes(post.status)}
               onChange={event=>setDraft(previous=>({...previous,planningLocked:event.target.checked}))}/> Закрепить от автопланирования</label>
             <label>Дата публикации<input {...field('date')} type="date" /><small>Без даты пост попадёт в банк идей</small></label>
@@ -776,15 +781,13 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
             <label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
           </fieldset>
           <aside className="preview-pane" aria-label="Предпросмотр поста">
-            <div className="preview-heading"><h3>Предпросмотр</h3>
+            <div className="preview-heading"><h3 ref={previewHeading} tabIndex={-1}>Предпросмотр</h3>
+              <button type="button" className="editor-preview-jump secondary" onClick={()=>textArea.current?.focus()}>К тексту</button>
               <button type="button" className="icon-button" aria-pressed={templatePanel} aria-label="Настроить шаблоны" onClick={() => setTemplatePanel(!templatePanel)}><Settings2 size={18} /></button>
             </div>
             <div className="preview-tabs" aria-label="Площадка предпросмотра">
               {draft.platforms.map((key) => <button key={key} type="button" className={`platform ${key}`} aria-pressed={key === current} disabled={Boolean(busy)} onClick={() => { setCurrent(key) }}>{platforms[key]}</button>)}
             </div>
-            {current && <ChannelFiles onAttachVariant={attachVariant} key={current} draft={draft} platform={current} upload={uploadOriginal}
-              uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
-              onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
             {current && templatePanel && <fieldset className="template-fields" disabled={Boolean(busy)}>
               <legend>Шаблон для {platforms[current]}</legend>
               <label>Рубрика<select value={templateScope} onChange={(event) => { setTemplateScope(event.target.value) }}>
@@ -805,7 +808,10 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
                 {!composedPreview && draft.rubricSignature && <p>{draft.rubricSignature}</p>}
                 {!composedPreview && draft.hashtags && <div className="preview-hashtags">{draft.hashtags}</div>}
               </div>
-            </article> : <p>Выбери площадку для предпросмотра.</p>}
+            </article> : <p>Выберите площадку для предпросмотра.</p>}
+            {current && <ChannelFiles onAttachVariant={attachVariant} key={current} draft={draft} platform={current} upload={uploadOriginal}
+              uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
+              onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
             {current && <button type="button" className="secondary" disabled={!copyText.trim()}
               onClick={()=>copyForPublication(copyText,false)}>Скопировать текст для {platforms[current]}</button>}
             {current && <button type="button" className="secondary" disabled={!copyText.trim()}
@@ -861,10 +867,10 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
           <button type="button" className="secondary" disabled={Boolean(busy)} onClick={resumeSession}>Продолжить сохранение</button>
         </section>}
         <div className="editor-feedback" role={feedback.error ? 'alert' : 'status'} data-error={feedback.error}>
-          {busy ? 'Выполняется операция…' : uploading ? 'Загружаю файл…' : feedback.message || saveState}
+          {busy ? 'Выполняется операция…' : uploading ? 'Загружаем файл…' : feedback.message || saveState}
         </div>
         {conflict && <section className="fields" aria-label="Конфликт версий">
-          <p className="wide">В другой вкладке сохранена более свежая версия. Можно сохранить текущий текст отдельным черновиком.</p>
+          <p className="wide">На сервере появилась более новая версия. Можно сохранить текущий текст отдельным черновиком.</p>
           <button type="button" className="secondary" disabled={Boolean(busy) || !draft.title.trim() || !draft.platforms.length}
             onClick={async () => {
               setBusy('copy')
@@ -894,7 +900,16 @@ export default function Editor({revisionTask, workspace, materials, post, onTemp
           </div>
         </footer>
       </form>
-    </dialog>
+      <dialog ref={replaceDialog} onCancel={event=>event.stopPropagation()} className="replace-channel-dialog" aria-labelledby="replace-channel-title">
+        <h3 id="replace-channel-title">Заменить текст для {platforms[current]}?</h3>
+        <p>Текущая версия канала будет заменена общим текстом с применением шаблона.</p>
+        <div><button type="button" className="secondary" onClick={()=>replaceDialog.current.close()}>Оставить текущий</button>
+          <button type="button" className="primary" onClick={()=>{
+            update('versions',{...draft.versions,[current]:makeVersions(draft.body)[current]})
+            replaceDialog.current.close()
+            tell('Версия для '+platforms[current]+' обновлена.')
+          }}>Заменить текст</button></div>
+      </dialog>    </dialog>
   )
 }
 

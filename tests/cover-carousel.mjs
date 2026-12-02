@@ -29,7 +29,7 @@ try {
   })
   await page.locator('summary').click()
   const file={name:'red.png',mimeType:'image/png',buffer:Buffer.from(red,'base64')}
-  await page.getByLabel('Логотип учреждения').setInputFiles(file)
+  await page.getByLabel('Логотип организации').setInputFiles(file)
   await page.getByLabel('Положение логотипа').selectOption('left')
   async function waitForRed(x,y) {
     await page.waitForFunction(([x,y])=>document.querySelector('canvas').getContext('2d').getImageData(x,y,1,1).data[0]===255,[x,y])

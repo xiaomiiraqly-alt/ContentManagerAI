@@ -7,6 +7,12 @@ import {platforms} from './calendar'
 
 const key=row=>row.id+'/'+row.date
 
+function SelectionSummary({rows,from,to}){
+  if(!rows.length)return null
+  const channelNames=[...new Set(rows.flatMap(row=>row.platforms))].map(id=>platforms[id] || id)
+  return <p role="status">{from} — {to} · {channelNames.join(', ')} · Выбрано: {rows.length}</p>
+}
+
 function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
   const [rules,setRules]=useState([])
   const [draft,setDraft]=useState(null)
@@ -161,6 +167,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
       {' '}{row.date} {row.post_time} · {row.title} · {row.platforms.map(p=>platforms[p]).join(', ')}
       {row.idea_title && <strong className="block">Из банка идей · {row.idea_title}</strong>}
       {row.body_template && <span className="block whitespace-pre-wrap">{seriesBody(row,row.date)}</span>}</label>)}
+    {loaded && <SelectionSummary rows={offers.filter(row=>selected.includes(key(row)))} from={from} to={to}/>}
     {loaded && offers.length>0 && <button type="button" className="primary" disabled={busy || !selected.length || selected.length>500} onClick={apply}>Добавить выбранные черновики ({selected.length})</button>}
     <section aria-label="Подбор из банка идей">
       <fieldset disabled={busy} className="fields"><legend>Параметры подбора</legend>
@@ -186,6 +193,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
         {' '+(row.previousDay?row.previousDay+' → ':'')+row.date+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
         {row.reasons.map(r=><small className="block" key={r.platform}>{platforms[r.platform]} · {r.group}: в плане {r.count} из {r.total}, цель {r.target}%</small>)}
       </label>)}
+      {ideas && <SelectionSummary rows={ideas.filter(row=>chosen.includes(row.id))} from={from} to={to}/>}
       {ideas?.length>0 && <button type="button" className="primary" disabled={!chosen.length || busy || chosen.length>500} onClick={scheduleIdeas}>Запланировать выбранные идеи ({chosen.length})</button>}
     </section>
     {batches.length>0 && <details><summary>История заполнения за период</summary>
@@ -225,7 +233,7 @@ export default function WeeklySeries({workspace,organization,from,to,onApplied})
   return <details className="analysis-panel mb-3" onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary>Регулярные серии</summary>
     {open && <>
-      <label>Учреждение серии<select disabled={organization!=='all'} value={org} onChange={e=>setSelected(e.target.value)}>
+      <label className="planning-scope">Организация серии<select disabled={organization!=='all'} value={org} onChange={e=>setSelected(e.target.value)}>
         {workspace.organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
       </select></label>
       <div className="flex flex-wrap items-center gap-2">

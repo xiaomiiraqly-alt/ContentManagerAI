@@ -1,0 +1,14 @@
+.editor-group-title { font-size:1rem; font-weight:650; margin:.6rem 0 0; border-top:1px solid var(--line); padding-top:1rem; }
+.editor-group-title:first-child { margin:0; padding:0; border:0; }
+.template-example { padding:1rem; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
+.template-example p { margin-top:.7rem; white-space:pre-wrap; }
+.replace-channel-dialog { margin:auto; max-width:min(27rem,calc(100vw - 2rem)); padding:1.25rem; border:1px solid var(--line); border-radius:.75rem; background:#fff; }
+.replace-channel-dialog::backdrop { background:rgb(24 42 32 / 30%); }
+.replace-channel-dialog h3 { font-weight:650; }
+.replace-channel-dialog p { margin:.6rem 0 1rem; }
+.replace-channel-dialog > div { display:flex; flex-wrap:wrap; gap:.6rem; }
+.post-editor .editor-preview-jump { display:none; }
+@media (max-width:680px) {
+  .post-editor .editor-preview-jump { display:inline-flex; margin-inline-start:auto; }
+  .post-editor header { flex-wrap:wrap; }
+}

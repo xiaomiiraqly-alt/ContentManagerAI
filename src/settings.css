@@ -1,0 +1,13 @@
+.settings-scope-title { margin: 1.5rem 0 .45rem; font-size: 1.1rem; font-weight: 650; }
+.settings-picker { margin-bottom: 1rem; }
+.settings-picker div { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.settings-picker button, .settings-page dd { overflow-wrap: anywhere; }
+.settings-page fieldset, .settings-page label, .settings-page select { min-width: 0; max-width: 100%; }
+.settings-org > h2 { position: sticky; inset-block-start: 0; z-index: 1; background: white; padding-block: .4rem; overflow-wrap: anywhere; }
+.settings-org [data-workspace-target], .settings-org :focus-visible { scroll-margin-block: 4.5rem; }
+.batch-problems { margin-block: .7rem; }
+.batch-problems ul { margin-block: .4rem; }
+.batch-stop { margin-top: .8rem; }
+@media (max-width: 760px) {
+  .settings-org > h2 { position: static; }
+}

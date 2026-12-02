@@ -1,6 +1,8 @@
 .desk-page { max-width: 1440px; }
 .desk-heading,.desk-panel-head,.desk-pages,.desk-orgs button,.desk-query,.desk-list-title,.desk-open,.desk-refresh { display:flex; align-items:center; gap:0.65rem; }
 .desk-heading,.desk-panel-head,.desk-orgs button { justify-content:space-between; }
+.desk-heading { flex-wrap:wrap; }
+.desk-heading > div { min-width:0; overflow-wrap:anywhere; }
 .desk-heading p,.desk-message,.desk-rows small,.desk-orgs button span:last-child,.desk-pages span { color:var(--muted); }
 .desk-search { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:.65rem; margin:1.35rem 0; align-items:stretch; }
 .desk-query,.desk-search select { background:#fff; border:1px solid var(--line); border-radius:8px; padding:.55rem .8rem; }

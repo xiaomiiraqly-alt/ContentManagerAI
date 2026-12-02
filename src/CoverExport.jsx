@@ -81,7 +81,7 @@ export default function CoverExport({image,title,org,admin}) {
     {sourceFile && <button type="button" onClick={()=>setSourceFile(null)}>Вернуть изображение поста</button>}
     <label>Положение кадра<input type="range" min="0" max="100" value={position} onChange={e=>setPosition(Number(e.target.value))}/></label>
     <label><input type="checkbox" checked={generated} onChange={e=>setGenerated(e.target.checked)}/> Изображение создано ИИ</label>
-    <label>Логотип учреждения (PNG)<input key={logoFile ? 'selected' : 'empty'} type="file" accept="image/png" onChange={e=>setLogoFile(e.target.files[0] || null)}/></label>
+    <label>Логотип организации (PNG)<input key={logoFile ? 'selected' : 'empty'} type="file" accept="image/png" onChange={e=>setLogoFile(e.target.files[0] || null)}/></label>
     {logoFile && <>
       <label>Положение логотипа<select value={corner} onChange={e=>setCorner(e.target.value)}>
         <option value="right">Вверху справа</option><option value="left">Вверху слева</option>

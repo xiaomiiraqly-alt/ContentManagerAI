@@ -42,7 +42,7 @@ export default function EcologyCalendar({organizations,scope,today,onOpen}) {
         <button type="button" className="secondary" aria-pressed={all} onClick={()=>setAll(!all)}>{all?'Показать предложения':'Все даты'}</button>
       </div>
       {form && <form className="fields" onSubmit={save}>
-        <label>Учреждение события<select key={scope} name="org" defaultValue={scope==='all'?organizations[0]?.id:scope}>
+        <label>Организация события<select key={scope} name="org" defaultValue={scope==='all'?organizations[0]?.id:scope}>
           {organizations.filter(o=>scope==='all' || scope===o.id).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
         </select></label>
         <label>Название события<input name="title" required maxLength={180}/></label>
@@ -55,7 +55,7 @@ export default function EcologyCalendar({organizations,scope,today,onOpen}) {
       </form>}
       {(all?scoped:due).length===0 && <small>{all?'В календаре пока нет дат.':'На сегодня предложений по экологическим датам нет.'}</small>}
       {(all?scoped:due).map(row=><article key={row.id} className="grid gap-1">
-        <strong>{row.title} · <time>{row.event_date}</time></strong>
+        <strong>{row.title}</strong><span>Дата события · <time dateTime={row.event_date}>{row.event_date}</time></span>
         <small>{organizations.find(org=>org.id===row.org_id)?.name} · начать подготовку {row.suggest_on}</small>
         <a href={row.source_url} target="_blank" rel="noreferrer">Источник события</a>
         <button type="button" className="secondary" disabled={busy} onClick={()=>open(row)}>{row.material_id?'Открыть материал':'Создать черновик по событию'}</button>

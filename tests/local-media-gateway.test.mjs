@@ -95,9 +95,33 @@ test('local media registry, quotas, protected generation, speech/OCR and indepen
   const row=(await app.inject(base)).json().find(r=>r.id===job.json().id)
   assert.ok(submitted);assert.equal(row.assetState,'quarantine',JSON.stringify(row));assert.equal(row.model,'wan21-local')
   assert.deepEqual(await readFile(join(dir,row.assetId)),movieBytes)
-  const transcriptCli=join(dir,'whisper-fixture'),profiles=join(dir,'profiles.json')
-  await writeFile(transcriptCli,`#!/usr/bin/env node
-const fs=require('node:fs');const a=process.argv;const wav=fs.readFileSync(a[a.indexOf('-f')+1]);if(wav.toString('ascii',0,4)!=='RIFF')process.exit(1);fs.writeFileSync(a[a.indexOf('-of')+1]+'.json',JSON.stringify({transcription:[{offsets:{from:0,to:800},text:'Контрольный фрагмент'}]}));`,{mode:0o700})
+  const profiles=join(dir,'profiles.json'),fixtureOutput=join(dir,'fixture-transcript.json')
+  await writeFile(fixtureOutput,JSON.stringify({transcription:[{offsets:{from:0,to:800},text:'Контрольный фрагмент'}]}))
+  // execFile needs a native executable on Windows. Both fixtures inspect the actual FFmpeg WAV.
+  const transcriptCli=join(dir,process.platform==='win32'?'whisper-fixture.exe':'whisper-fixture')
+  if(process.platform==='win32'){
+    const source=join(dir,'whisper-fixture.cs')
+    await writeFile(source,`using System;
+using System.IO;
+using System.Text;
+class Fixture {
+  static int Main(string[] args) {
+    var wav = File.ReadAllBytes(args[Array.IndexOf(args, "-f") + 1]);
+    if (Encoding.ASCII.GetString(wav, 0, 4) != "RIFF" || Encoding.ASCII.GetString(wav, 8, 4) != "WAVE") return 1;
+    File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixture-transcript.json"), args[Array.IndexOf(args, "-of") + 1] + ".json");
+    return 0;
+  }
+}`)
+    const csc=join(process.env.SystemRoot,'Microsoft.NET','Framework','v4.0.30319','csc.exe')
+    await run(csc,['/nologo','/out:'+transcriptCli,source])
+  }else{
+    await writeFile(transcriptCli,`#!/usr/bin/env node
+const fs=require('node:fs'),path=require('node:path'),args=process.argv
+const wav=fs.readFileSync(args[args.indexOf('-f')+1])
+if(wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,12)!=='WAVE')process.exit(1)
+fs.copyFileSync(path.join(__dirname,'fixture-transcript.json'),args[args.indexOf('-of')+1]+'.json')
+`,{mode:0o700})
+  }
   await writeFile(profiles,JSON.stringify({'image-graph':{operation:'image-generation',promptNode:'4',promptField:'text',outputNode:'image',graph:{4:{class_type:'CLIPTextEncode',inputs:{text:''}},image:{class_type:'SaveImage',inputs:{}}}},'tesseract-rus-eng':{operation:'ocr',language:'eng'},'whisper-ru':{operation:'asr',modelPath:join(dir,'model.bin'),language:'ru'}}))
   const prior=[process.env.MEDIA_MODEL_PROFILES,process.env.WHISPER_CLI_PATH]
   process.env.MEDIA_MODEL_PROFILES=profiles;process.env.WHISPER_CLI_PATH=transcriptCli

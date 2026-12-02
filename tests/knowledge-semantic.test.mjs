@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID,createHash} from 'node:crypto'
@@ -6,7 +7,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {semanticSearch,warmKnowledgeIndex} from '../server/knowledge-semantic.mjs'
 import {runKnowledgeIndex,enqueueKnowledgeIndex} from '../server/knowledge-index-worker.mjs'
@@ -21,9 +22,9 @@ test('семантический поиск постепенно индекси�
   const password=randomUUID()
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'cm-semantic-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise();await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool)
-  t.after(async()=>{await pool.end();await pg.stop()})
+  t.after(async()=>{await closePool();await pg.stop()})
   for(const name of ['001','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   await pool.query(`
     CREATE TABLE restore_delivery_guard(singleton boolean primary key,recovery_id uuid);
@@ -31,6 +32,8 @@ test('семантический поиск постепенно индекси�
     CREATE TABLE assets(id uuid primary key,org_id text,state text,sha256 text,name text DEFAULT 'fixture.pdf');
   `)
   await pool.query(await readFile(new URL('../server/071.sql',import.meta.url),'utf8'))
+  await pool.query(await readFile(new URL('../server/095.sql',import.meta.url),'utf8'))
+  await editorialMigration(pool,['knowledge_documents','free_ai_providers','free_ai_reservations'])
   const actor=randomUUID(),other=randomUUID(),provider=randomUUID()
   for(const [id,org] of [[actor,'parks'],[other,'ministry']]){
     await pool.query('INSERT INTO users(id,login,hash) VALUES($1,$2,$3)',[id,org,'fixture'])
@@ -104,6 +107,8 @@ test('семантический поиск постепенно индекси�
   assert.equal(calls.length,4)
 
   for(const name of ['054','072'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  // Queue controls acquired by the worker are installed by migration 104 in production.
+  await pool.query('ALTER TABLE knowledge_index_jobs ADD COLUMN priority smallint NOT NULL DEFAULT 0 CHECK(priority BETWEEN -1 AND 1), ADD COLUMN on_hold boolean NOT NULL DEFAULT false')
   await assert.rejects(enqueueKnowledgeIndex(db,actor,'parks'),{statusCode:403})
   await pool.query('UPDATE users SET disabled=false WHERE id=$1',[actor])
   await pool.query('UPDATE free_ai_providers SET request_limit=100 WHERE id=$1',[provider])

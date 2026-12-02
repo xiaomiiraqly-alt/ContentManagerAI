@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -6,7 +7,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {runSourceSearch} from '../server/source-search.mjs'
 
@@ -19,10 +20,11 @@ test('поиск источников соблюдает разрешения, �
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'cm-source-search-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool)
-  t.after(async()=>{await pool.end();await pg.stop()})
-  for(const name of ['001','016','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  t.after(async()=>{await closePool();await pg.stop()})
+  for(const name of ['001','006','007','008','016','064','082','088'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  await editorialMigration(pool,['free_ai_reservations','free_ai_providers'])
   await pool.query('CREATE TABLE restore_delivery_guard(singleton boolean primary key,recovery_id uuid); INSERT INTO restore_delivery_guard VALUES(true,NULL)')
   const first={id:randomUUID()},second={id:randomUUID()}
   for(const actor of [first,second]){
@@ -106,6 +108,10 @@ test('поиск источников соблюдает разрешения, �
   const imageReservations=await pool.query("SELECT id FROM free_ai_reservations WHERE operation='image-search'")
   assert.equal(imageReservations.rowCount,1)
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM ai_result_cache WHERE result->>'kind'='image-search'")).rows[0].n,1)
+  await pool.query("INSERT INTO editorial_settings(org_id,kind,scope,revision,value,changed_by) VALUES('parks','profile','',1,$1,$2)",[JSON.stringify({externalSearch:'deny'}),first.id])
+  assert.equal((await run('policy-denied')).status,403)
+  assert.equal(calls.length,8)
+  await pool.query("DELETE FROM editorial_settings WHERE org_id='parks' AND kind='profile'")
   await pool.query("DELETE FROM memberships WHERE user_id=$1",[first.id])
   assert.equal((await run('степь')).status,403)
   assert.equal(calls.length,8)

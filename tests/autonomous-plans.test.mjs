@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -5,7 +6,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import Fastify from 'fastify'
 import EmbeddedPostgres from 'embedded-postgres'
@@ -20,11 +21,9 @@ test('правило учитывает реальные даты и пропу�
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'autoplan-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'}),app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
-  for(const name of ['001','002','012','020','027','029','050','054','056']){
-    await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
-  }
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'}),app=Fastify()
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
+  await migrateOpsDatabase(pool)
   const actor=randomUUID(),other=randomUUID()
   await pool.query("INSERT INTO users (id,login,hash) VALUES ($1,'admin','fixture'),($2,'other','fixture')",[actor,other])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','admin'),($2,'ministry','admin')",[actor,other])
@@ -44,7 +43,10 @@ test('правило учитывает реальные даты и пропу�
     await pool.query('INSERT INTO materials(id,org_id,title,body,planned_on,content) VALUES ($1,$2,$3,$4,$5,$6)',[id,org,'Тема',content.body,date,content])
     return id
   }
-  const fixed=await material('parks',{date:day},day)
+  const fixed=await material('parks',{date:day,platform:'max',planningLocked:true},day)
+  await pool.query("INSERT INTO planning_reserves(org_id,platform,day) VALUES('parks','vk',$1)",[day])
+  const reserved=await material('parks',{platforms:['telegram','vk'],eventDate:day})
+  const protectedSlot=await material('parks',{platform:'max',eventDate:day})
   const clean=await material('parks')
   const locked=await material('parks',{planningLocked:true})
   const approved=await material('parks')
@@ -67,7 +69,7 @@ test('правило учитывает реальные даты и пропу�
     await editor.query('COMMIT')
   }finally{editor.release()}
   const state=(await pool.query('SELECT id,title,revision,planned_on::text AS date,content FROM materials')).rows
-  for(const id of [locked,approved,foreign,conflict,concurrent]){
+  for(const id of [locked,approved,foreign,conflict,concurrent,reserved,protectedSlot]){
     assert.equal(state.find(row=>row.id===id).date,null)
   }
   assert.equal(state.find(row=>row.id===fixed).revision,1)

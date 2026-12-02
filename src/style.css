@@ -199,7 +199,8 @@ button:disabled { cursor: default; opacity: .55; }
 [data-workspace-target] { scroll-margin-top:12px; }
 .analysis-panel :is(fieldset, label, select, input, textarea),
 .knowledge-page :is(label, select) { min-width:0; max-width:100%; }
-.planning-scope { display:grid; width:fit-content; gap:4px; }
+.planning-scope { display:grid; grid-template-columns:minmax(0, 1fr); width:fit-content; max-width:100%; gap:4px; }
+.planning-scope > select { min-width:0; max-width:100%; text-overflow:ellipsis; }
 .planning-scope select, .knowledge-page > label > select {
   border:1px solid var(--line); border-radius:7px; background:white; padding:6px 8px;
 }

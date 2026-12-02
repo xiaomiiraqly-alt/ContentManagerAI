@@ -5,7 +5,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import Fastify from 'fastify'
 import EmbeddedPostgres from 'embedded-postgres'
@@ -21,8 +21,8 @@ test('получатель отдельно решает судьбу верси
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'transfer-review-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'}),app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'}),app=Fastify()
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
   for(const name of ['001','002','006','020','042','043','058','061'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   const actor=randomUUID(),sender=randomUUID()
   await pool.query("INSERT INTO users (id,login,hash) VALUES ($1,'editor','fixture'),($2,'sender','fixture')",[actor,sender])

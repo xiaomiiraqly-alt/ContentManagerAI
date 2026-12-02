@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
 import {build,normalizePath} from 'vite'
-import {chromium,expect} from '@playwright/test'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 // Isolate the actual React component and upload helper. Server replies simulate quarantine,
 // indexing and search. All browser requests are intercepted; no provider or scanner is used.
@@ -20,7 +21,7 @@ test('База знаний загружает проверенный файл, 
     `},
   }],build:{write:false,lib:{entry,name:'KnowledgeFixture',formats:['iife']}}})
   const script=bundle[0].output.find(item=>item.type==='chunk').code
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     const page=await browser.newPage()
     page.setDefaultTimeout(7500)
@@ -35,6 +36,7 @@ test('База знаний загружает проверенный файл, 
       if(req.method()==='POST')calls.push([path,req.postDataJSON()])
       if(path==='/api/assets')return route.fulfill({json:{id:assetId,state:'quarantine'}})
       if(path==='/api/assets/'+assetId)return route.fulfill({json:{state:clean?'clean':'quarantine'}})
+      if(req.method()==='GET' && /^\/api\/organizations\/(parks|ministry)\/knowledge-references$/.test(path))return route.fulfill({json:[]})
       if(path==='/api/organizations/parks/knowledge-documents'){
         if(req.method()==='POST'){indexed=true;return route.fulfill({json:{id:docId,revision:1}})}
         return route.fulfill({json:{documents:indexed?[{id:docId,title:'Отчёт',revision:1,pages:2,format:'xlsx',assetId}]:[],

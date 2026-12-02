@@ -1,12 +1,12 @@
 import {verifyTelegramEdits} from './telegram-edits.mjs'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {deliverText} from '../server/text-delivery.mjs'
 
 export async function verifyTelegram(page,url,secret){
-  const pool=new Pool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret}),db=drizzle(pool)
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret}),db=drizzle(pool)
   const headers={'x-editor-request':'1'}
   const config={channel:'parks-telegram',target:'-100111',token:'test'}
   async function create(title,platforms=['telegram']){
@@ -144,6 +144,15 @@ export async function verifyTelegram(page,url,secret){
     await totals.nth(2).filter({hasText:/^1$/}).waitFor()
     assert.deepEqual(await totals.allTextContents(),['1','1','1'])
     const posts=await (await page.request.get(url+'/api/posts')).json()
+    const interrupted=await create('Остановленный обработчик')
+    const orphan=(await (await page.request.get(interrupted+'/deliveries')).json())[0]
+    await pool.query("UPDATE channel_deliveries SET state='sending',started_at=now()-interval '3 minutes' WHERE id=$1",[orphan.id])
+    assert.equal((await (await page.request.get(interrupted+'/deliveries')).json())[0].state,'unknown')
+    assert.equal((await page.request.post(interrupted+'/deliveries',{headers,data:{channel:config.channel,revision:1}})).status(),409)
+    const resolved=await page.request.post(interrupted+'/deliveries/'+orphan.id+'/reconcile',{
+      headers,data:{outcome:'absent',note:'Сверено в тестовом канале'}})
+    assert.equal(resolved.status(),200)
+    assert.equal((await resolved.json()).state,'failed')
     for(const checked of [pending,path])assert.equal(posts.find(p=>checked.endsWith(p.id)).status,'published')
-  }finally{await pool.end()}
+  }finally{await closePool()}
 }

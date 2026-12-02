@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID,createHash} from 'node:crypto'
@@ -7,7 +8,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {registerKnowledgeDocuments} from '../server/knowledge-documents.mjs'
 import {extractKnowledgePages} from '../server/knowledge-extract.mjs'
@@ -23,15 +24,16 @@ test('База знаний выдаёт только текущие прове�
   const pg=new EmbeddedPostgres({databaseDir:join(directory,'db'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
   const root=join(directory,'files')
-  t.after(async()=>{await app.close();await pool.end();await pg.stop();await rm(root,{recursive:true,force:true})})
+  t.after(async()=>{await app.close();await closePool();await pg.stop();await rm(root,{recursive:true,force:true})})
   await mkdir(root)
   async function migrate(version){await pool.query(await readFile(new URL('../server/'+version+'.sql',import.meta.url),'utf8'))}
   await migrate('001')
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
   for(const version of ['004','064','071'])await migrate(version)
+  await editorialMigration(pool,['knowledge_documents','knowledge_versions','editorial_reference_entries'])
   const actors={}
   for(const [key,org,role] of [['writer','parks','editor'],['reader','parks','viewer'],['other','ministry','editor']]){
     actors[key]=randomUUID()
@@ -91,6 +93,13 @@ test('База знаний выдаёт только текущие прове�
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM knowledge_versions WHERE document_id=$1',[created.id])).rows[0].n,2)
   await json(index({...newInput,assetId:old,title:'Конфликтующая редакция'}),409)
   await json(request(page(1,2)),404)
+  const original=page(1,2)+'/original'
+  const historical=await request(original,'GET',undefined,'reader')
+  const oldHash=createHash('sha256').update('Архивный подсчёт\fПолярная сова').digest('hex')
+  assert.equal(historical.statusCode,302)
+  assert.equal(historical.headers.location,'/api/assets/'+old+'/download?sha256='+oldHash)
+  await json(request(original,'GET',undefined,'other'),403)
+  await json(request(page(1,3)+'/original'),404)
   await json(request(page(2,3)),404)
   assert.deepEqual((await search('сова')).rows,[])
   const hits=(await search('Маркер')).rows
@@ -106,9 +115,30 @@ test('База знаний выдаёт только текущие прове�
   assert.ok(rendered.body.includes('/api/assets/'+fresh+'/download'))
   const appendix=await json(index({title:'Приложение',assetId:pdf}))
   assert.deepEqual((await search('территорий')).rows.map(hit=>[hit.documentId,hit.page,hit.format]),[[appendix.id,2,'pdf']])
+  await pool.query("UPDATE memberships SET role='admin' WHERE user_id=$1",[actors.writer])
+  await pool.query("INSERT INTO memberships VALUES($1,'ministry','admin')",[actors.writer])
+  const sharing={revision:0,sharedWith:['ministry'],state:'current',validUntil:null,note:'Проверено редакцией'}
+  const policy=base+'/'+created.id+'/policy'
+  await json(request(policy,'PUT',sharing,'reader'),403)
+  await json(request(policy,'PUT',sharing))
+  const sharedPage=page(2,2).replace('parks','ministry')
+  assert.match((await request(sharedPage,'GET',undefined,'other')).body,/Маркер/)
+  assert.match((await request(sharedPage+'/original','GET',undefined,'other')).body,/Маркер/)
+  await json(request(policy,'PUT',sharing),409)
+  await json(request(policy,'PUT',{...sharing,revision:1,validUntil:'2000-01-01'}))
+  await json(request(sharedPage,'GET',undefined,'other'),404)
+  await json(request(policy,'PUT',{...sharing,revision:2,sharedWith:[]}))
+  await json(request(sharedPage+'/original','GET',undefined,'other'),404)
+  const refpath=base.replace('knowledge-documents','knowledge-references')
+  const reference={revision:0,kind:'species',name:'Сова',information:'Описание вида',url:'https://example.test/animals',checkedOn:'2025-01-01',validUntil:null}
+  const rid=randomUUID()
+  await json(request(refpath+'/'+rid,'PUT',reference))
+  assert.equal((await json(request(refpath+'?q='+encodeURIComponent('Сова на зимовке'))))[0].id,rid)
+  await json(request(refpath+'/'+rid,'PUT',reference),409)
   await pool.query("UPDATE assets SET state='quarantine' WHERE id=$1",[fresh])
   assert.deepEqual((await search('Маркер')).rows,[])
   await json(request(page(2,2)),404)
+  await json(request(page(2,2)+'/original'),404)
   const catalog=await json(request(base,'GET',undefined,'reader'))
   assert.deepEqual(catalog.documents.map(row=>row.id),[appendix.id])
   assert.deepEqual(catalog.assets.map(row=>row.id).sort(),[old,pdf].sort())

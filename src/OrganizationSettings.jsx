@@ -1,13 +1,26 @@
+import {attachArchiveOriginals} from './archive-originals'
+import {ArchiveOriginals} from './ArchiveOriginals'
+import {uploadOriginal as uploadArchiveOriginal} from './original-upload'
+import {CredentialVersions} from './CredentialVersions'
+import {AccountAdministration,SecurityJournal} from './AccountAccess'
+import {channelLabel} from './calendar'
+import {SocialArchive} from './SocialArchive'
+import {archiveFile} from './archive-formats'
+import {ArchiveImports} from './ArchiveImports'
+import {CatalogSettings} from './EditorialCatalog'
+import {RubricCatalog} from './RubricCatalog'
+import {ArchivePractice} from './ArchivePractice'
+import {EditorPrompts,CorrectionRule,memoryKinds} from './EditorPrompts'
 import {ProcessWorkerControl} from './ProcessWorkerControl'
 
 import {ProcessBatches} from './ProcessBatches'
 import {AutonomousPlan} from './AutonomousPlan'
 import {ProcessBuilder} from './ProcessBuilder'
 import {FeedMonitor} from './FeedMonitor'
+import {taskLabels} from './editorial-tasks'
 import {DeliveryControl} from './Delivery'
 import { findStyleExamples } from './style-examples'
 import React, { useRef, useState } from 'react'
-import { categories } from './editor-data'
 import { platforms } from './calendar'
 import { api } from './Access'
 import { FreeAiProviders } from './FreeAiProviders'
@@ -32,9 +45,12 @@ function SettingsForm({ organization, channel, onSaved }) {
   return <form className="fields" onSubmit={submit}>
     <fieldset className="wide grid gap-2" disabled={organization.role!=='admin' || saving}>
       {channel ? <>
-        <legend>{platforms[channel.platform]}</legend>
+        <legend>{channelLabel(channel)}</legend>
+        <label>Название канала<input name="display_name" maxLength={180} defaultValue={channel.display_name || ''}/></label>
         <label>Ссылка на канал<input name="url" type="url" defaultValue={channel.url || ''} placeholder="https://" /></label>
         <label>Внешний идентификатор<input name="external_id" defaultValue={channel.external_id || ''} maxLength={180} /></label>
+        {organization.id==='ministry'&&['max','telegram','vk'].includes(channel.platform) &&
+          <a target="_blank" rel="noreferrer" href="https://minecology.khogov.ru/kontakty/">Сверить адрес с официальным каталогом министерства</a>}
       </> : <label>Название организации<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
       {organization.role==='admin' && <button className="secondary" type="submit">{channel?'Сохранить канал':'Сохранить название'}</button>}
     </fieldset>
@@ -96,44 +112,6 @@ function MemberForm({organization,onSaved}) {
     </fieldset><span role="status">{message}</span></form></details>
 }
 
-function RubricCatalog({org,rubrics,onSaved}) {
-  const [message,setMessage]=useState('')
-  const [copySignature,setCopySignature]=useState('')
-  const entries=rubrics.filter(row=>row.org_id===org.id)
-  async function submit(event) {
-    event.preventDefault()
-    const form=event.currentTarget
-    const input=Object.fromEntries(new FormData(form))
-    try {
-      if(categories.includes(input.name.trim())) throw new Error('Выберите отдельное название для копии')
-      const row=await api('/organizations/'+org.id+'/rubrics','POST',input)
-      onSaved('rubrics',row)
-      form.reset()
-      setCopySignature('')
-      setMessage('Рубрика добавлена')
-    } catch(error) {setMessage(error.message)}
-  }
-  return <details><summary>Каталог рубрик</summary>
-    {entries.map(row=><form key={row.id} className="fields" onSubmit={async event=>{
-      event.preventDefault()
-      const signature=new FormData(event.currentTarget).get('signature')
-      try {
-        const updated=await api('/rubrics/'+row.id,'PATCH',{signature,revision:row.revision})
-        onSaved('rubrics',updated)
-        setMessage('Подпись сохранена')
-      } catch(error) {setMessage(error.message)}
-    }}>
-      <label>Подпись · {row.name} · {org.name}<input key={row.revision} name="signature" maxLength={500} defaultValue={row.signature}/></label>
-      <button className="secondary">Сохранить подпись · {row.name}</button>
-    </form>)}
-    <form className="fields" onSubmit={submit}>
-      <label>Исходная рубрика<select name="source" aria-label="Исходная рубрика" onChange={event=>setCopySignature(entries.find(row=>row.name===event.target.value)?.signature ?? '')}>{[...categories,...entries.map(row=>row.name)].map(name=><option key={name}>{name}</option>)}</select></label>
-      <label>Название копии<input name="name" required maxLength={120}/></label>
-      <label>Подпись рубрики<input name="signature" maxLength={500} value={copySignature} onChange={event=>setCopySignature(event.target.value)}/></label>
-      <button className="secondary">Создать копию рубрики</button><span role="status">{message}</span>
-    </form></details>
-}
-
 function StyleProposals({org,source,original}) {
   const [examples,setExamples]=useState(null)
   const [rows,setRows]=useState(null)
@@ -185,9 +163,9 @@ function ChannelStyleProfile({org,channels}) {
     catch(problem) {setError(problem.message)}
     finally {setBusy(false)}
   }
-  return <details><summary>Профиль стиля канала</summary>
+  return <details><summary>Профиль стиля канала</summary><ArchivePractice org={org}/>
     <form onSubmit={analyze}><label>Канал для анализа<select name="channel" disabled={busy} onChange={()=>{setProfile(null);setError('')}}>
-      {channels.filter(channel=>channel.org_id===org.id).map(channel=><option key={channel.id} value={channel.id}>{platforms[channel.platform]}</option>)}
+      {channels.filter(channel=>channel.org_id===org.id).map(channel=><option key={channel.id} value={channel.id}>{channelLabel(channel)}</option>)}
     </select></label>
     <button className="secondary" disabled={busy}>{busy?'Анализ…':'Проанализировать последние 100 публикаций'}</button></form>
     {error && <p role="alert">{error}</p>}
@@ -226,6 +204,8 @@ function PublicationArchive({org,channels,onReuse}) {
   const [rows,setRows]=useState(null)
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
+  const [importOpen,setImportOpen]=useState(false),[submitted,setSubmitted]=useState(0)
+  const importAttempt=useRef(null)
   const path='/organizations/'+org.id+'/archive'
   const [query,setQuery]=useState('')
   const [applied,setApplied]=useState('')
@@ -271,11 +251,21 @@ function PublicationArchive({org,channels,onReuse}) {
     setBusy(true)
     try {
       if(file.size>30*1024*1024) throw new Error('Файл должен быть не больше 30 МБ')
-      const items=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
+      const items=archiveFile(file.name,await file.text(),channels.find(c=>c.id===fields.get('channel')))
       if(!Array.isArray(items) || !items.length || items.length>10000) throw new Error('В файле должен быть массив от 1 до 10 000 публикаций.')
-      const result=await api(path+'/import','POST',{channel:fields.get('channel'),items})
+      await attachArchiveOriginals(items,form.elements.namedItem('mediaDirectory').files,org.id,uploadArchiveOriginal,setMessage)
+      const channel=fields.get('channel')
+      if(items.length>500 || file.size>1024*1024){
+        if(importAttempt.current?.channel!==channel)importAttempt.current={channel,id:crypto.randomUUID()}
+        await api(path+'/import-jobs','POST',{id:importAttempt.current.id,channel,fileName:file.name,items})
+        setSubmitted(value=>value+1)
+        setMessage('Файл принят в очередь импорта.')
+      }else{
+        const result=await api(path+'/import','POST',{channel,items})
+        setMessage('Добавлено: '+result.added+'. Уже в архиве: '+result.duplicates+'.')
+      }
+      importAttempt.current=null
       form.elements.namedItem('archive').value=''
-      setMessage('Добавлено: '+result.added+'. Уже в архиве: '+result.duplicates+'.')
       await load()
     } catch(error) {setMessage(error instanceof SyntaxError?'Не удалось прочитать JSON-файл':error.message)}
     finally {setBusy(false)}
@@ -285,21 +275,25 @@ function PublicationArchive({org,channels,onReuse}) {
     <ChannelStyleProfile org={org} channels={channels}/>
     {['editor','approver','admin'].includes(org.role) && <>
     <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
-      <label>Канал архива<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
+      <label>Канал архива<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
       <label>Идентификатор публикации<input name="externalId" required maxLength={250}/></label>
       <label>Ссылка на публикацию<input name="url" type="url" required maxLength={2048}/></label>
       <label>Дата публикации по Москве<input name="publishedAt" type="datetime-local" required/></label>
       <label>Исходный текст<textarea name="text" required rows={4} maxLength={50000}/></label>
       <button className="secondary">Добавить в архив</button>
     </fieldset></form>
-    <details><summary>Импортировать архив из файла</summary>
-      <p>Выберите JSON-файл до 30 МБ с массивом до 10 000 публикаций. Формат одной записи</p>
+    <SocialArchive channels={channels.filter(c=>c.org_id===org.id)} path={path} onSaved={()=>load()}/>
+    <details onToggle={event=>{if(event.target===event.currentTarget)setImportOpen(event.currentTarget.open)}}><summary>Импортировать архив из файла</summary>
+      <p>До 10 000 записей, 30 МБ. CSV/TSV: колонки externalId, publishedAt, url, text. TXT: ID, дата ISO, URL и текст на отдельных строках, между записями строка ---. HTML: article[data-id] с time[datetime], ссылкой и элементом [data-text]. Для JSON используйте массив объектов</p>
+      <p>Для Telegram выберите JSON-выгрузку одного канала из Telegram Desktop. Bot API не предоставляет историю канала. Для вложений выберите также папку выгрузки. Она сопоставляется по путям к файлам, в том числе в сообщениях без подписи.</p>
       <pre className="overflow-auto">{JSON.stringify({externalId:'123',url:'https://example.org/post/123',text:'Исходный текст',publishedAt:'2026-12-01T10:00:00+03:00'},null,2)}</pre>
       <form className="fields" onSubmit={importFile}><fieldset disabled={busy} className="wide grid gap-2">
-        <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{platforms[c.platform]}</option>)}</select></label>
-        <label>Файл архива<input type="file" name="archive" accept=".json,application/json" required/></label>
+        <label>Канал импорта<select name="channel" required>{channels.filter(c=>c.org_id===org.id).map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
+        <label>Файл архива<input type="file" name="archive" accept=".json,.csv,.tsv,.html,.htm,.txt" onChange={()=>{importAttempt.current=null}} required/></label>
+        <label>Папка оригиналов Telegram Desktop (необязательно)<input type="file" name="mediaDirectory" webkitdirectory="" multiple/></label>
         <button className="secondary">Импортировать публикации</button>
       </fieldset></form>
+      {importOpen && <ArchiveImports path={path+'/import-jobs'} submitted={submitted} onArchiveChanged={()=>load()}/>}
     </details>
     </>}
     <p role="status">{message}</p>
@@ -314,7 +308,13 @@ function PublicationArchive({org,channels,onReuse}) {
     </form>
     {rows?.length===0 && <p>{applied||month?'Совпадений в архиве нет.':'Архив организации пока пуст.'}</p>}
     {rows?.map(row=><details key={row.id}><summary>{platforms[row.platform]} · {new Date(row.published_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК · {row.external_id}</summary>
-      <p className="whitespace-pre-wrap">{row.original_text}</p><a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>
+      <p className="whitespace-pre-wrap">{row.original_text}</p>
+      {row.metadata?.rubric && <p>Рубрика: {row.metadata.rubric}</p>}
+      {row.metadata?.hashtags?.length>0 && <p>{row.metadata.hashtags.join(' ')}</p>}
+      {row.metadata?.media?.map(url=><a key={url} href={url} target="_blank" rel="noreferrer">Исходное вложение · {url}</a>)}
+      {Object.entries(row.metadata?.statistics??{}).map(([key,n])=><p key={key}>{key}: {n}</p>)}{row.source_url && <a href={row.source_url} target="_blank" rel="noreferrer">Открыть оригинал</a>}
+      {row.metadata?.attachments?.map((a,i)=><div key={i}>{a.kind} · {a.name??a.path??'Вложение'}</div>)}
+      <ArchiveOriginals path={path+'/'+row.id+'/originals'} org={org.id} editable={['editor','admin','approver'].includes(org.role)}/>
       {['editor','approver','admin'].includes(org.role) && <ArchiveReuse org={org} row={row} onReuse={onReuse}/>}
       <StyleProposals org={org} source={row.id} original={row.original_text}/>
     </details>)}
@@ -340,7 +340,7 @@ function ModelRoutes({org}) {
     } catch(error){setMessage(error.message)}
   }
   return <details onToggle={e=>{if(e.currentTarget.open && !rows) load()}}><summary>Локальные модели по операциям</summary>
-    {rows && Object.entries({'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',generate:'Генерация',adapt:'Адаптация',hashtags:'Хештеги',revise:'Правка фрагмента',review:'Рецензия'}).map(([action,label])=>
+    {rows && Object.entries({...taskLabels,'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',generate:'Генерация',adapt:'Адаптация',hashtags:'Хештеги',revise:'Правка фрагмента',review:'Рецензия'}).map(([action,label])=>
       <form className="fields" key={action} onSubmit={event=>save(event,action)}>
         <label>{label}<input name="model" defaultValue={rows.find(item=>item.action===action)?.model || ''} maxLength={200} placeholder="Модель сервера по умолчанию"/></label>
         {action!=='review' && <label>Резервная локальная модель<input name="fallback" defaultValue={rows.find(item=>item.action===action)?.fallback || ''} maxLength={200} placeholder="Резерв сервера по умолчанию"/></label>}
@@ -386,6 +386,9 @@ function AiRules({org}) {
     <button className="secondary" disabled={busy || revision===null} onClick={()=>edit(true)}>Утвердить правила</button>
     <button className="secondary" disabled={busy} onClick={()=>edit(false)}>Загрузить текущую версию</button>
     <button className="secondary" disabled={busy} onClick={()=>loadHistory()}>История правил</button>
+    <CorrectionRule path={path} revision={revision} disabled={busy || revision===null} onSaved={row=>{
+      setText(row.rule_text);setRevision(row.revision);setHistory(null);setSelected(null);setMessage('Редакционная правка утверждена')
+    }}/>
     {history && <div>
       {history.length===0 ? <p>Утверждённых версий пока нет.</p> : <label>Утверждённая версия
         <select value={selected?.revision ?? ''} disabled={busy} onChange={event=>setSelected(history.find(row=>row.revision===Number(event.target.value)) ?? null)}>
@@ -393,7 +396,9 @@ function AiRules({org}) {
           {history.map(row=><option key={row.revision} value={row.revision}>v{row.revision} · {row.login} · {new Date(row.approved_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК</option>)}
         </select></label>}
       {more && <button className="secondary" disabled={busy} onClick={()=>loadHistory(true)}>Более ранние версии</button>}
-      {selected && <div><p className="whitespace-pre-wrap">{selected.rule_text || 'Правила пусты'}</p>
+      {selected && <div>{selected.correction && <><strong>{memoryKinds[selected.correction.category]||'Утверждённая правка'}</strong>{selected.correction.reason && <p>Основание · {selected.correction.reason}</p>}
+        <p>Было · {selected.correction.before}</p><p>Стало · {selected.correction.after}</p><p>Правило · {selected.correction.rule}</p></>}
+        <p className="whitespace-pre-wrap">{selected.rule_text || 'Правила пусты'}</p>
         <button className="secondary" disabled={busy} onClick={()=>{
           setText(selected.rule_text)
           setMessage('Текст версии '+selected.revision+' перенесён в редактор. Для применения утвердите правила.')
@@ -447,7 +452,7 @@ function AiHistory({org}) {
     <ul className="max-h-72 overflow-auto">{entries?.map(row=><li key={row.id} className="py-2">
       <strong>{actions[row.action]}</strong> · {new Date(row.started_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})} МСК
       <div>{row.response_status===200?'Готово':row.response_status===503?'Модель недоступна':row.finished_at?'Ошибка':'Результат ожидается'}
-        {row.rules_revision && ' · Правила v'+row.rules_revision}{row.model && ' · '+row.model} · {row.tokens==null?'Расход неизвестен':row.tokens+' токенов'}</div>
+        {row.prompt_revision!=null && (row.prompt_revision?' · Промт v'+row.prompt_revision:' · Встроенный промт')}{row.rules_revision && ' · Правила v'+row.rules_revision}{row.model && ' · '+row.model} · {row.tokens==null?'Расход неизвестен':row.tokens+' токенов'}</div>
     </li>)}</ul>
   </details>
 }
@@ -455,14 +460,18 @@ function AiHistory({org}) {
 function AddChannel({org,channels,onSaved}) {
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
-  const options=Object.keys(platforms).filter(platform=>!channels.some(channel=>channel.org_id===org.id && channel.platform===platform))
+  const options=Object.keys(platforms)
+  const [address,setAddress]=useState(()=>crypto.randomUUID())
   if(!options.length) return null
   async function submit(event) {
     event.preventDefault()
-    const platform=new FormData(event.currentTarget).get('platform')
+    const values=new FormData(event.currentTarget),platform=values.get('platform'),displayName=String(values.get('displayName')||'').trim()
+    const additional=channels.some(c=>c.org_id===org.id&&c.platform===platform)
+    if(additional&&!displayName){setMessage('Введите отдельное название нового канала.');return}
     setBusy(true)
     try {
-      const result=await api('/organizations/'+org.id+'/channels','POST',{platform})
+      const result=await api('/organizations/'+org.id+'/channels','POST',{platform,...(additional?{address}:{}),...(displayName?{displayName}:{})})
+      setAddress(crypto.randomUUID())
       onSaved('channels',result)
       setMessage('Добавлена площадка '+platforms[platform])
     } catch(error) {setMessage(error.message)}
@@ -470,7 +479,7 @@ function AddChannel({org,channels,onSaved}) {
   }
   return <form onSubmit={submit} className="fields">
     <label>Дополнительная площадка<select name="platform" aria-label="Дополнительная площадка">{options.map(key=><option value={key} key={key}>{platforms[key]}</option>)}</select></label>
-    <button className="secondary" disabled={busy}>Добавить площадку</button><span role="status">{message}</span>
+    <label>Название нового канала<input name="displayName" maxLength={180}/></label><button className="secondary" disabled={busy}>Добавить площадку</button><span role="status">{message}</span>
   </form>
 }
 
@@ -492,7 +501,7 @@ function ChannelSetup({workspace,selected,onSaved}) {
       {open?'Свернуть мастер':completed?'Продолжить настройку':'Начать настройку'}
     </button>}
     {open && next && <div>
-      <h3>Шаг {completed+1} из {steps.length} · {next.org.name} · {platforms[next.channel.platform]}</h3>
+      <h3>Шаг {completed+1} из {steps.length} · {next.org.name} · {channelLabel(next.channel)}</h3>
       <p>Для ручного размещения ссылку и идентификатор можно оставить пустыми.</p>
       <SettingsForm key={next.channel.id} organization={next.org} channel={next.channel} onSaved={onSaved}/>
     </div>}
@@ -544,23 +553,23 @@ export default function OrganizationSettings({ workspace, selected, targetSectio
     <h2 className="settings-scope-title">Общие настройки всех организаций</h2>
     <div data-workspace-target="delivery"><DeliveryControl/></div>
     <ProcessWorkerControl/>
-    <ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/>
+    <div data-workspace-target="channels"><ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/></div>
     {organizations.map(org=>
       <section className="analysis-panel mt-4 settings-org" key={org.id} aria-label={org.name}
         ref={node=>{if(node)panels.current.set(org.id,node);else panels.current.delete(org.id)}}>
-        <h2>{org.name}</h2><SettingsForm organization={org} onSaved={onSaved}/>
+        <h2>{org.name}</h2>{org.role==='admin' && <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>}<SettingsForm organization={org} onSaved={onSaved}/>
         <div className="grid gap-2 md:grid-cols-3">{workspace.channels.filter(channel=>channel.org_id===org.id).map(channel=>
           <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
-        <PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/>
+        <div data-workspace-target="archives"><PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/></div>
         <div data-workspace-target="processes"><ProcessBuilder organization={org}/></div>
         <div data-workspace-target="batches"><ProcessBatches organization={org} onDraft={onReuse}/></div>
         <div data-workspace-target="planning"><AutonomousPlan organization={org} onChanged={()=>onReuse()}/></div>
         <div data-workspace-target="monitoring"><FeedMonitor organization={org} onAccepted={onReuse}/></div>
         {org.role==='admin' && <div data-workspace-target="ai"><FreeAiProviders organization={org}/><ModelRoutes org={org}/></div>}
-        {org.role==='admin' && <AiRules org={org}/>}
+        {org.role==='admin' && <><EditorPrompts organization={org.id}/><AiRules org={org}/></>}
         {org.role==='admin' && <AiHistory org={org}/>}
         {org.role==='admin' && <div data-workspace-target="rubrics"><RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/></div>}
-        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/></div>}
+        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/><CredentialVersions org={org.id}/></div>}
         {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
       </section>)}
   </main>

@@ -13,3 +13,4 @@
 !server/*.mjs
 !server/*.ts
 !server/*.sql
+!server/media-model-profiles.json

@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -6,7 +7,7 @@ import {readFile,mkdtemp} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import Fastify from 'fastify'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {registerEditorialProcesses} from '../server/editorial-processes.mjs'
@@ -23,9 +24,9 @@ test('фоновый обработчик процессов',async t=>{
     user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
-  t.after(async()=>{await pool.end();await pg.stop()})
-  for(const name of ['001','053','054'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  t.after(async()=>{await closePool();await pg.stop()})
+  await migrateOpsDatabase(pool)
   const actor=randomUUID()
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'worker-owner','fixture')",[actor])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','editor')",[actor])
@@ -59,7 +60,7 @@ test('фоновый обработчик процессов',async t=>{
   await t.test('параллельные захваты выполняют каждый шаг один раз и продолжают независимую ветвь',async()=>{
     const id=await createRun([modelStep('a'),modelStep('b'),{id:'review',label:'Проверка',kind:'approval',needs:['a'],template:'{{a}}'}])
     const slow=suspended(),first=await slow.started
-    assert.deepEqual(first,{org:'parks',actor,model:'planned',prompt:'Текст наблюдения',promptVersion:'v3',runId:id,stepId:'a'})
+    assert.deepEqual(first,{org:'parks',actor,model:'planned',prompt:'Текст наблюдения',promptVersion:'v3',processTemplate:'Текст {{input}}',runId:id,stepId:'a'})
     const seen=[]
     await Promise.all(Array.from({length:6},()=>once(async request=>{seen.push(request.stepId);return success()})))
     assert.deepEqual(seen,['b'])

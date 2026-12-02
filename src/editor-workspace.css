@@ -12,3 +12,8 @@
   .post-editor .editor-preview-jump { display:inline-flex; margin-inline-start:auto; }
   .post-editor header { flex-wrap:wrap; }
 }
+@media (max-width:680px) {
+  .post-editor .preview-heading { flex-wrap:wrap; }
+  .post-editor .preview-heading label { min-width:0; max-width:100%; }
+  .post-editor .preview-heading select { max-width:100%; }
+}

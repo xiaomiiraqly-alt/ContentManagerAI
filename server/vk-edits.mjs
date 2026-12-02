@@ -1,13 +1,15 @@
+import {readManagedSecret} from './managed-secrets.mjs'
+import {channelEnvironment} from '../src/channel-address.js'
 import {plainText} from '../src/editor-data.js'
 import {vkCall,attachmentReference} from './vk-delivery.mjs'
 
 export function vkEditToken(row,env){
-  const suffix=row.org_id.toUpperCase()
+  const suffix=channelEnvironment(row.org_id,row.channel_key??row.platform)
   if(env['EDIT_VK_ENABLED_'+suffix]!=='true' || env['VK_TARGET_'+suffix]!==row.target ||
     !/^-?[1-9]\d*$/.test(row.target) || !/^-[1-9]\d*_[1-9]\d*$/.test(row.message_id))return null
   const [owner,id]=row.message_id.split('_')
   if(owner!=='-'+row.target.replace(/^-/,'') || !Number.isSafeInteger(Number(id)))return null
-  return env['VK_TOKEN_'+suffix] || null
+  return readManagedSecret(env,'VK_TOKEN_'+suffix) || null
 }
 
 export async function editVkWall(job,request){
@@ -18,7 +20,7 @@ export async function editVkWall(job,request){
     const post=result.body.response?.items?.find(p=>String(p.owner_id)===owner && p.id===Number(id))
     if(!result.ok || !post || post.is_deleted || post.copy_history?.length || post.geo)throw new Error('Unsupported post')
     const attachments=(post.attachments ?? []).map(item=>{
-      if(!['photo','doc'].includes(item.type))throw new Error('Unsupported attachment')
+      if(!['photo','video','doc'].includes(item.type))throw new Error('Unsupported attachment')
       return attachmentReference(item.type,item[item.type])
     })
     return {text:post.text,attachments}

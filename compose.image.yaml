@@ -1,0 +1,21 @@
+x-local-stable-diffusion: &local-stable-diffusion
+    environment:
+      SD_CLI_PATH: /opt/stable-diffusion/bin/sd-cli
+      SD_MODEL_PATH: /opt/stable-diffusion/model.bin
+    volumes:
+      - type: bind
+        source: ${SD_RUNTIME_DIR:?set path to stable-diffusion.cpp runtime}
+        target: /opt/stable-diffusion/bin
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SD_MODEL_FILE:?set path to a locally licensed diffusion model}
+        target: /opt/stable-diffusion/model.bin
+        read_only: true
+        bind:
+          create_host_path: false
+
+services:
+  api: *local-stable-diffusion
+  worker: *local-stable-diffusion

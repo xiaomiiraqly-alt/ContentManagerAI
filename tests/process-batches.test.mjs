@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -7,8 +8,9 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
+import {runProcessPass} from '../server/process-worker.mjs'
 import {registerProcessBatches} from '../server/process-batches.mjs'
 
 test('пакетная подготовка сохраняет исходники, соблюдает права и повторяет только ошибки',async t=>{
@@ -21,12 +23,10 @@ test('пакетная подготовка сохраняет исходник�
     persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
-  for(const name of ['001','009','053','054','055']){
-    await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
-  }
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
+  await migrateOpsDatabase(pool)
   const actors={}
   for(const role of ['editor','viewer','outsider']){
     const id=randomUUID()
@@ -91,27 +91,64 @@ test('пакетная подготовка сохраняет исходник�
   assert.deepEqual(withUsage.map(row=>[row.tokens,row.unknownUsage]),[[17,1],[0,0]])
 
   const path='/'+batch.id
-  await req('POST',path,{action:'retry',revision:1},409)
+  await pool.query('UPDATE editorial_process_runs SET paused=true WHERE id=$1',[run2])
+  const pause=await req('POST',path,{action:'pause',revision:1})
+  assert.deepEqual(await req('POST',path,{action:'pause',revision:1}),pause)
+  assert.equal((await list()).batches[0].paused,true)
+  const noWork=async()=>{assert.fail('Во время паузы воркер запустил модель')}
+  assert.deepEqual(await runProcessPass(pool,noWork),{done:0,deferred:0,failed:0,discarded:0})
+  assert.equal((await list()).batches[0].items[0].state.text.status,'queued')
+  await req('POST',path,{action:'retry',revision:2},409)
+  await req('POST',path,{action:'resume',revision:2},403,'viewer')
+  const resume=await req('POST',path,{action:'resume',revision:2})
+  assert.deepEqual(await req('POST',path,{action:'resume',revision:2}),resume)
+  const resumed=(await list()).batches[0]
+  assert.equal(resumed.paused,false)
+  assert.deepEqual(resumed.items.map(item=>item.paused),[false,true])
+  await req('POST',path,{action:'retry',revision:3},409)
   const completed={status:'done',result:'Проверено',approvedBy:actors.editor}
   await pool.query("UPDATE editorial_process_runs SET state=state||$2::jsonb WHERE id=$1",[run1,{text:{status:'failed',error:'Тестовая ошибка'},review:completed}])
-  const retried=await req('POST',path,{action:'retry',revision:1})
-  assert.deepEqual(await req('POST',path,{action:'retry',revision:1}),retried)
+  const retried=await req('POST',path,{action:'retry',revision:3})
+  assert.deepEqual(await req('POST',path,{action:'retry',revision:3}),retried)
   const [updated,unchanged]=(await list()).batches[0].items
   assert.equal(updated.state.text.status,'queued')
   assert.deepEqual(updated.state.review,completed)
   assert.deepEqual(unchanged.state,entry.items[1].state)
   await req('POST',path,{action:'cancel',revision:1},409)
-  await req('POST',path,{action:'cancel',revision:2},403,'viewer')
+  await req('POST',path,{action:'cancel',revision:4},403,'viewer')
   await pool.query("UPDATE editorial_process_runs SET state=jsonb_set(state,'{text}',(state->'text')||$2::jsonb) WHERE id=$1",
     [run1,{status:'running',leaseToken:randomUUID(),leaseUntil:new Date(Date.now()+60000).toISOString()}])
-  const cancelled=await req('POST',path,{action:'cancel',revision:2})
-  assert.deepEqual(await req('POST',path,{action:'cancel',revision:2}),cancelled)
-  assert.deepEqual(await req('POST',path,{action:'cancel',revision:3}),cancelled)
-  await req('POST',path,{action:'retry',revision:3},409)
+  const cancelled=await req('POST',path,{action:'cancel',revision:4})
+  assert.deepEqual(await req('POST',path,{action:'cancel',revision:4}),cancelled)
+  assert.deepEqual(await req('POST',path,{action:'cancel',revision:5}),cancelled)
+  await req('POST',path,{action:'retry',revision:5},409)
   const final=(await list()).batches[0]
   assert.equal(final.cancelled,true)
   assert.ok(final.items.every(item=>item.paused))
   assert.equal(final.items[0].state.text.leaseToken,undefined)
+  const followup={...batch,id:randomUUID(),definitionRevision:2,materials:[{id:first,revision:2},{id:second,revision:1}]}
+  await req('POST','',followup)
+  const started=Promise.withResolvers(),response=Promise.withResolvers()
+  const running=runProcessPass(pool,async job=>{
+    started.resolve(job.runId)
+    return response.promise
+  },{maxSteps:1})
+  const activeRun=await Promise.race([started.promise,running.then(()=>{throw Error('Этап не начался')})])
+  await req('POST','/'+followup.id,{action:'pause',revision:1})
+  response.resolve({status:200,text:'Сохранить результат'})
+  assert.equal((await running).done,1)
+  const paused=(await list()).batches.find(row=>row.id===followup.id)
+  assert.equal(paused.items.find(item=>item.runId===activeRun).state.text.result,'Сохранить результат')
+  const waiting=paused.items.find(item=>item.runId!==activeRun)
+  assert.equal(waiting.state.text.status,'queued')
+  await req('POST','/'+followup.id,{action:'resume',revision:2})
+  const executed=[]
+  const finished=await runProcessPass(pool,async job=>{
+    executed.push(job.runId)
+    return {status:200,text:'Продолжено'}
+  })
+  assert.equal(finished.done,1)
+  assert.deepEqual(executed,[waiting.runId])
   const originals=(await pool.query('SELECT title,body,content FROM materials WHERE id=$1',[first])).rows[0]
   assert.deepEqual(originals,{title:'Исправленный вручную текст',body:'Не изменять',content:{status:'ready',facts:[fact],sources:[source]}})
 })

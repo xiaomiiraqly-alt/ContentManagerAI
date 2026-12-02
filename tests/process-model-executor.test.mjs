@@ -1,3 +1,4 @@
+import {migrateOpsDatabase} from './ops-migrations.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -6,7 +7,7 @@ import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {requestModel} from '../ai-server.js'
 import {processModelExecutor} from '../server/editorial-ai.mjs'
@@ -21,11 +22,9 @@ test('шаг сценария использует общий бюджет, ке
     user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
-  t.after(async()=>{await pool.end();await pg.stop()})
-  for(const name of ['001','009','010','011','014','015','016','017','064']){
-    await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
-  }
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  t.after(async()=>{await closePool();await pg.stop()})
+  await migrateOpsDatabase(pool)
   const actor=randomUUID(),org='parks'
   await pool.query("INSERT INTO users(id,login,hash) VALUES($1,'operator','fixture')",[actor])
   await pool.query("INSERT INTO memberships VALUES($1,$2,'editor')",[actor,org])

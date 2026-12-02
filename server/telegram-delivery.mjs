@@ -64,7 +64,7 @@ export async function telegramText(target,token,source,request=fetch,_jobId,atta
       if(album && ids.length)return {state:'unknown',ids,detail:'Получен неполный или противоречивый ответ. Сверьте все вложения группы'}
     }
     if(response.status>=400 && response.status<500 && body.ok===false && body.error_code===response.status)
-      return {state:'failed',detail:'Telegram отклонил запрос (код '+response.status+')'}
+      return {state:'failed',...(response.status===429?{retryAfter:Number(body.parameters?.retry_after)||60}:{}),detail:'Telegram отклонил запрос (код '+response.status+')'}
   } catch {}
   return {state:'unknown',detail:'Проверьте канал перед повторной отправкой'}
 }

@@ -4,26 +4,44 @@ import {verifyMaxEdits} from './max-edits.mjs'
 import {verifyVkEdits} from './vk-edits.mjs'
 import {verifyCaptionEdit} from './telegram-edits.mjs'
 import {vkMediaTransport,verifyVkFailureModes} from './vk-media-fixture.mjs'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {randomUUID} from 'node:crypto'
-import {writeFile} from 'node:fs/promises'
+import {writeFile,readFile} from 'node:fs/promises'
+import {scanPass} from '../server/scan-quarantine.mjs'
+import sharp from 'sharp'
+import {publishBytes} from '../server/publication-copy.mjs'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
 import {deliverText} from '../server/text-delivery.mjs'
 
 export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
-  const pool=new Pool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret}),db=drizzle(pool)
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret}),db=drizzle(pool)
   const headers={'x-editor-request':'1'},config={channel:'parks-telegram',target:'-100111',token:'test',fileRoot}
   const upload=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'forest.png',base64:png.toString('base64')}})
   assert.equal(upload.status(),200)
   const asset=await upload.json()
-  async function queue(title,fields){
+  async function scanFixtures(...allowed){
+    await scanPass(pool,fileRoot,async path=>{
+      const content=await readFile(path)
+      return allowed.some(bytes=>bytes.equals(content))?'clean':'rejected'
+    })
+  }
+  async function approve(path,status=200){
+    const response=await page.request.post(path+'/workflow',{headers,data:{kind:'approve',revision:1}})
+    assert.equal(response.status(),status,await response.text())
+    if(status===409)assert.match(await response.text(),/Дождитесь проверки вложения/)
+  }
+  async function queue(title,fields,approvalStatus=200){
     const path=url+'/api/posts/'+randomUUID()
     const saved=await page.request.put(path,{headers,data:{title,organization:'parks',platforms:['telegram'],status:'review',date:'',
       body:'Фото леса',versions:{telegram:'**Лес** сегодня'},...fields}})
     assert.equal(saved.status(),200)
-    assert.equal((await page.request.post(path+'/workflow',{headers,data:{kind:'approve',revision:1}})).status(),200)
+    await approve(path,approvalStatus)
+    if(approvalStatus===409){
+      assert.deepEqual(await (await page.request.get(path+'/deliveries')).json(),[])
+      return path
+    }
     assert.equal((await page.request.post(path+'/deliveries',{headers,data:{channel:config.channel,revision:1}})).status(),200)
     return path
   }
@@ -44,24 +62,40 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
   }
   try{
     const original={imageAssetId:asset.id}
-    const quarantine=await queue('Фото на проверке',original)
-    await deliverText(db,'telegram',config,accept)
-    assert.equal((await offered(quarantine)).state,'manual')
+    const deniedBytes=await page.evaluate(()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=2;canvas.height=2
+      canvas.getContext('2d').fillRect(0,0,1,1)
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    assert.ok(!png.equals(Buffer.from(deniedBytes,'base64')))
+    const deniedUpload=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'denied.png',base64:deniedBytes}})
+    assert.equal(deniedUpload.status(),200)
+    const deniedAsset=await deniedUpload.json()
+    await queue('Фото на проверке',original,409)
+    const denied=await queue('Отклонённое фото',{imageAssetId:deniedAsset.id},409)
+    await scanFixtures(png)
+    assert.equal((await (await page.request.get(url+'/api/assets/'+deniedAsset.id)).json()).state,'rejected')
+    await approve(denied,409)
+    assert.equal((await page.request.post(denied+'/deliveries',{headers,data:{channel:config.channel,revision:1}})).status(),409)
+    assert.equal((await page.request.get(url+'/api/assets/'+deniedAsset.id+'/download')).status(),409)
+    assert.deepEqual(await (await page.request.get(denied+'/deliveries')).json(),[])
     assert.equal(calls,0)
-    await pool.query("UPDATE assets SET state='clean' WHERE id=$1",[asset.id])
     const accepted=await queue('Согласованное фото',{channelFiles:{telegram:[{id:asset.id,name:'forest.png',caption:'Утро'}]}})
     await deliverText(db,'telegram',config,accept)
     assert.equal((await offered(accepted)).external_id,'89')
     const jpeg64=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/jpeg').split(',')[1])
-    const uploaded=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'second.jpg',base64:jpeg64}})
+    const jpeg=await sharp(Buffer.from(jpeg64,'base64')).withExif({IFD0:{Artist:'Private fixture'}}).jpeg().toBuffer()
+    const publishedJpeg=(await publishBytes(jpeg,'second.jpg')).bytes
+    assert.ok((await sharp(jpeg).metadata()).exif)
+    assert.equal((await sharp(publishedJpeg).metadata()).exif,undefined)
+    const uploaded=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name:'second.jpg',base64:jpeg.toString('base64')}})
     assert.equal(uploaded.status(),200)
     const second=await uploaded.json()
     const album={...original,channelFiles:{telegram:[{id:second.id,name:'second.jpg',caption:'_Второй кадр_'}]}}
-    const blocked=await queue('Альбом на проверке',album)
-    await deliverText(db,'telegram',config,accept)
-    assert.equal((await offered(blocked)).state,'manual')
+    await queue('Альбом на проверке',album,409)
     assert.equal(calls,1)
-    await pool.query("UPDATE assets SET state='clean' WHERE id=$1",[second.id])
+    await scanFixtures(jpeg)
     let albumCalls=0
     const albumResponse=async(endpoint,options)=>{
       albumCalls++
@@ -72,7 +106,7 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
         {type:'photo',media:'attach://photo0',caption:'Лес сегодня',caption_entities:[{type:'bold',offset:0,length:3}]},
         {type:'photo',media:'attach://photo1',caption:'Второй кадр',caption_entities:[{type:'italic',offset:0,length:'Второй кадр'.length}]}])
       assert.deepEqual(Buffer.from(await form.get('photo0').arrayBuffer()),png)
-      assert.deepEqual(Buffer.from(await form.get('photo1').arrayBuffer()),Buffer.from(jpeg64,'base64'))
+      assert.deepEqual(Buffer.from(await form.get('photo1').arrayBuffer()),publishedJpeg)
       const ids=albumCalls===1?[201,202]:[301]
       return Response.json({ok:true,result:ids.map(message_id=>({message_id,date:1796100000,chat:{id:-100111},
         media_group_id:'test-group',photo:[{file_id:'photo-'+message_id}]}))})
@@ -115,7 +149,7 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
       const response=await page.request.post(url+'/api/assets',{headers,data:{org:'parks',name,base64}})
       assert.equal(response.status(),200)
       const {id}=await response.json()
-      await pool.query("UPDATE assets SET state='clean' WHERE id=$1",[id])
+      await scanFixtures(Buffer.from(base64,'base64'))
       return {id,name,caption:'Подпись'}
     }
     const documentBytes=Buffer.from('Сведения для публикации','utf8')
@@ -230,5 +264,5 @@ export async function verifyTelegramPhoto(page,url,secret,fileRoot,png){
     await page.getByText('Очередь доставки',{exact:true}).click()
     await page.getByText('· ID 89',{exact:true}).waitFor()
     await verifyCaptionEdit(page,accepted,db,pool)
-  }finally{await pool.end()}
+  }finally{await closePool()}
 }

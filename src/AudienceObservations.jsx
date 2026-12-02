@@ -2,6 +2,12 @@ import {useState} from 'react'
 import {api} from './Access'
 import {organizations,platforms,todayKey} from './calendar'
 
+function seriesPoints(series){
+  const first=Date.parse(series[0].day),span=Math.max(1,Date.parse(series.at(-1).day)-first)
+  const values=series.map(s=>s.value),low=Math.min(...values),range=Math.max(1,Math.max(...values)-low)
+  return series.map(s=>[2+296*(Date.parse(s.day)-first)/span,72-70*(s.value-low)/range].join(',')).join(' ')
+}
+
 function channelLabel(row){
   return (row.organization_name ?? organizations[row.org_id]??row.org_id)+' · '+(platforms[row.platform]??row.platform)
 }
@@ -25,7 +31,10 @@ export function AudienceObservations({rows,filters,onSaved}){
     <dl>{rows.map(row=><div key={row.id}><dt>{channelLabel(row)}</dt><dd>
       {row.first_day?<>{row.first_day} — {row.first_count} ({row.first_source}) · {row.first_day!==row.last_day?
         <>{row.last_day} — {row.last_count} ({row.last_source}) · Изменение: {row.last_count-row.first_count}</>:'Для сравнения нужен второй замер'}</>:'Нет наблюдений'}
-    </dd></div>)}</dl>
+    </dd>{row.series?.length>0 && <dd><details><summary>Все замеры за период</summary><table><thead><tr><th>Дата</th><th>Подписчики</th><th>Изменение с предыдущего замера</th><th>Источник</th></tr></thead><tbody>
+      {row.series.map((s,i)=><tr key={s.day}><td>{s.day}</td><td>{s.value}</td><td>{i?s.value-row.series[i-1].value:'—'}</td><td>{s.source}</td></tr>)}</tbody></table>
+      <svg viewBox="0 0 300 75" role="img" aria-label="Изменение числа подписчиков по датам"><polyline fill="none" stroke="currentColor" strokeWidth="2" points={seriesPoints(row.series)}/></svg>
+    </details></dd>}</div>)}</dl>
     {writable.length>0 && <details><summary>Записать число подписчиков</summary>
       <form className="grid gap-2" onSubmit={save}><label>Канал наблюдения<select required name="channel">{writable.map(row=><option key={row.id} value={row.id}>{channelLabel(row)}</option>)}</select></label>
         <label>Дата наблюдения (МСК)<input type="date" name="date" required min={filters.start} max={filters.end<todayKey()?filters.end:todayKey()}/></label>

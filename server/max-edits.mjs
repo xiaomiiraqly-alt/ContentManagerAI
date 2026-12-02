@@ -1,12 +1,14 @@
+import {readManagedSecret} from './managed-secrets.mjs'
+import {channelEnvironment} from '../src/channel-address.js'
 import {maxMessage,readMaxResponse} from './max-delivery.mjs'
 import {telegramMessage} from './telegram-delivery.mjs'
 
 export function maxEditToken(row,env){
-  const suffix=row.org_id.toUpperCase()
+  const suffix=channelEnvironment(row.org_id,row.channel_key??row.platform)
   if(env['EDIT_MAX_ENABLED_'+suffix]!=='true' || env['MAX_TARGET_'+suffix]!==row.target ||
      !/^-?[1-9]\d*$/.test(row.target) || typeof row.message_id!=='string' ||
      !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(row.message_id))return null
-  return env['MAX_TOKEN_'+suffix] || null
+  return readManagedSecret(env,'MAX_TOKEN_'+suffix) || null
 }
 
 function matchesText(body,source){

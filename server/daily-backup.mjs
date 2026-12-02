@@ -1,7 +1,8 @@
+import {independentMount,replicateBackup,rotateBackup} from './backup-replica.mjs'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {spawn} from 'node:child_process'
-import {link, mkdtemp, open, realpath, unlink, rmdir, readdir} from 'node:fs/promises'
+import {link, mkdtemp, open, realpath, unlink, rmdir} from 'node:fs/promises'
 import {join, isAbsolute} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
@@ -15,10 +16,11 @@ const command=(program,args,output)=>new Promise((resolve,reject)=>{
   child.on('close',code=>code===0?resolve(text.trim()):reject(new Error(program+' завершился с кодом '+code)))
 })
 
-export async function dailyBackup(directory,{run=command,now=new Date()}={}){
+export async function dailyBackup(directory,{run=command,now=new Date(),replica=process.env.BACKUP_REPLICA_DIR}={}){
   if(!directory || !isAbsolute(directory))throw new Error('Укажите абсолютный путь к хранилищу резервных копий')
   if(!/^[a-f0-9]{64}$/i.test(process.env.BACKUP_KEY_HEX??''))throw new Error('Требуется ключ BACKUP_KEY_HEX')
   const root=await realpath(directory)
+  if(replica)await independentMount(root,replica)
   const compose=(...args)=>run('docker',['compose',...args])
   const services=['db','api','worker']
   const active=(await compose('ps','--services','--status','running')).split(/\s+/)
@@ -39,17 +41,14 @@ export async function dailyBackup(directory,{run=command,now=new Date()}={}){
         await run('docker',['compose','run','--rm','--no-deps','-T','snapshot'],archive.fd)
         await archive.sync()
       }finally{
-        for(const service of services)await compose('start','--wait',service)
+        for(const service of services)await compose('up','-d','--no-build','--no-recreate','--no-deps','--wait',service)
       }
     }finally{await archive.close()}
     await run(process.execPath,[crypt,'encrypt',plain,sealed])
     await run(process.execPath,[crypt,'verify',sealed])
     await link(sealed,join(root,name))
-    const cutoff=new Date(now.getTime()-30*86400000).toISOString().replaceAll(':','-')
-    for(const entry of await readdir(root,{withFileTypes:true})){
-      const match=/^contentmanager-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z)\.enc$/.exec(entry.name)
-      if(entry.isFile() && match && match[1]<cutoff)await unlink(join(root,entry.name))
-    }
+    if(replica)await replicateBackup(root,name,replica,path=>run(process.execPath,[crypt,'verify',path]),now)
+    await rotateBackup(root,now)
     return name
   }finally{
     for(const path of [plain,sealed])await unlink(path).catch(error=>{if(error.code!=='ENOENT')throw error})

@@ -1,6 +1,8 @@
+import {productionEventLink} from './ProductionEvents'
 import {useEffect,useRef,useState} from 'react'
 import {ArrowDownToLine,ArrowRight,ArrowUpRight,CalendarDays,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
 import {DeliveryState} from './DeliveryState'
+import {knowledgePageUrl} from './KnowledgeSourcePicker'
 import {api} from './Access'
 import {organizations} from './calendar'
 import './operations-desk.css'
@@ -60,6 +62,16 @@ function PageNav({page,hasMore,select}){
   </nav>
 }
 
+function ChannelCheck({id}){
+  const [detail,setDetail]=useState(''),[busy,setBusy]=useState(false)
+  async function check(){
+    setBusy(true)
+    try{setDetail((await api('/operations/channels/'+encodeURIComponent(id)+'/check','POST',{})).detail)}
+    catch(cause){setDetail(cause.message)}finally{setBusy(false)}
+  }
+  return <div><button className="secondary" disabled={busy} onClick={check}>{busy?'Проверяем…':'Проверить подключение и права'}</button>
+    {detail && <p role="status">{detail}</p>}</div>
+}
 function DeskRows({organizationNames,rows,onMaterial,searching}){
   const [opening,setOpening]=useState(''),[error,setError]=useState('')
   async function open(id){
@@ -72,18 +84,23 @@ function DeskRows({organizationNames,rows,onMaterial,searching}){
       const external=sourceLink(row.sourceUrl),date=displayDate(row.date)
       const title=row.title || 'Без заголовка'
       let action=<strong>{title}</strong>
-      if(row.materialId && ['event','task'].includes(row.kind))action=<><strong>{title}</strong>
+      if(row.eventId)action=<a className="desk-open" href={productionEventLink(row.org,row.eventId,row.legacyEvent)}>{title}<ArrowRight size={16} aria-hidden="true"/></a>
+      else if(row.materialId && ['event','task'].includes(row.kind))action=<><strong>{title}</strong>
         <button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
           {row.kind==='event'?'Открыть связанный материал':'Открыть материал на доработку'}<span className="sr-only"> «{title}»</span><ArrowRight size={16} aria-hidden="true"/>
         </button></>
       else if(row.materialId)action=<button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>
         {title}<ArrowRight size={16} aria-hidden="true"/></button>
+      else if(row.knowledgeRef)action=<a className="desk-open" href={knowledgePageUrl(row.org,row.knowledgeRef)} target="_blank" rel="noopener noreferrer">
+        {title} · Часть {row.knowledgeRef.page}<ArrowUpRight size={16} aria-label="Открыть часть документа"/></a>
       else if(row.assetId)action=<><strong>{title}</strong><a className="desk-open" href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'} download aria-label={'Скачать файл «'+title+'»'}>
         <ArrowDownToLine size={16} aria-hidden="true"/>Скачать файл</a></>
       else if(external)action=<a className="desk-open" href={external} target="_blank" rel="noopener noreferrer">{title}<ArrowUpRight size={16} aria-label="Открыть источник"/></a>
       return <li key={[row.org,row.type || row.kind,row.id].join('/')}><small>
         {[searching && typeLabels[row.type],organizationNames.get(row.org) || organizations[row.org] || row.org,date].filter(Boolean).join(' · ')}</small>
         {action}
+        {row.eventId && row.materialId && <button type="button" className="desk-open" disabled={Boolean(opening)} onClick={()=>open(row.materialId)}>Открыть связанный материал<span className="sr-only"> «{title}»</span><ArrowRight size={16} aria-hidden="true"/></button>}
+        {row.canCheck && <ChannelCheck id={row.id}/>}
         {row.kind==='delivery' && <details><summary>Детали попытки</summary><p>Номер попытки: {row.id}</p>{row.attemptTime && <p>Время попытки: {row.attemptTime} МСК</p>}</details>}
         {row.assetId && <AssetRights id={row.assetId}/>}
         {(row.snippet || row.detail) && <p><DeliveryState state={row.deliveryState}>{row.snippet || row.detail}</DeliveryState></p>}</li>
@@ -99,9 +116,19 @@ function QueryResult({organizationNames,result,empty,page,setPage,onMaterial,sea
     <PageNav page={page} hasMore={result.data.hasMore} select={setPage}/></>
 }
 
-function Desk({organizationNames,organization,onMaterial,focusSearch,initialSection,initialType}){
-  const [scope,setScope]=useState(organization),[section,setSection]=useState(Object.hasOwn(sections,initialSection)?initialSection:'today'),[page,setPage]=useState(0)
-  const [term,setTerm]=useState(''),[query,setQuery]=useState(''),[type,setType]=useState(Object.hasOwn(searchTypes,initialType)?initialType:'all'),[searchPage,setSearchPage]=useState(0)
+function Desk({userId,organizationNames,organization,onMaterial,focusSearch,initialSection,initialType}){
+  const storageKey=userId?'cm.search.'+JSON.stringify([userId,organization,initialType,focusSearch]):null
+  const [saved]=useState(()=>{
+    try{return JSON.parse(sessionStorage.getItem(storageKey))||{}}catch{return {}}
+  })
+  const allowedScope=organization==='all' && organizationNames.has(saved.scope)?saved.scope:organization
+  const [scope,setScope]=useState(allowedScope),[section,setSection]=useState(Object.hasOwn(sections,initialSection)?initialSection:'today'),[page,setPage]=useState(0)
+  const [term,setTerm]=useState(String(saved.term||'').slice(0,160)),[query,setQuery]=useState(String(saved.query||'').slice(0,160))
+  const [type,setType]=useState(Object.hasOwn(searchTypes,saved.type)?saved.type:Object.hasOwn(searchTypes,initialType)?initialType:'all')
+  const [searchPage,setSearchPage]=useState(Number.isInteger(saved.searchPage)?Math.max(0,Math.min(10000,saved.searchPage)):0)
+  useEffect(()=>{
+    try{if(storageKey)sessionStorage.setItem(storageKey,JSON.stringify({scope,term,query,type,searchPage}))}catch{/* Storage is optional. */}
+  },[storageKey,scope,term,query,type,searchPage])
   const [revision,setRevision]=useState(0)
   const inputRef=useRef(null),detailsRef=useRef(null)
   const overviewPath='/operations/overview?'+new URLSearchParams({organization:scope,section,page})
@@ -171,6 +198,6 @@ function Desk({organizationNames,organization,onMaterial,focusSearch,initialSect
   </main>
 }
 
-export function OperationsDesk({organizationNames,organization='all',onMaterial,focusSearch=false,initialSection='today',initialType='all'}){
-  return <Desk organizationNames={organizationNames} key={[organization,initialSection,initialType,focusSearch].join('/')} organization={organization} onMaterial={onMaterial} focusSearch={focusSearch} initialSection={initialSection} initialType={initialType}/>
+export function OperationsDesk({userId,organizationNames,organization='all',onMaterial,focusSearch=false,initialSection='today',initialType='all'}){
+  return <Desk userId={userId} organizationNames={organizationNames} key={[organization,initialSection,initialType,focusSearch].join('/')} organization={organization} onMaterial={onMaterial} focusSearch={focusSearch} initialSection={initialSection} initialType={initialType}/>
 }

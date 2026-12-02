@@ -17,6 +17,12 @@ export async function verifyDeliveries(page,url) {
   await dialog.getByRole('list',{name:'Подключения каналов'}).getByText(/^Telegram · /).waitFor()
   const enqueue=dialog.getByRole('button',{name:'Поставить в очередь · Telegram'})
   const cancel=dialog.getByRole('button',{name:'Отменить доставку · Telegram'})
+  // The server accepted the request before the browser lost the response.
+  await page.route('**/api/posts/*/deliveries',async route=>{
+    if(route.request().method()!=='POST')return route.fallback()
+    await route.fetch()
+    await route.abort('connectionreset')
+  },{times:1})
   await enqueue.click()
   await cancel.waitFor()
   const post=(await (await page.request.get(url+'/api/posts')).json()).find(p=>p.title==='Итоги акции')

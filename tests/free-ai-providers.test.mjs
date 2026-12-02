@@ -1,3 +1,4 @@
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
@@ -7,9 +8,9 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
-import {registerFreeAiProviders,listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from '../server/free-ai-providers.mjs'
+import {registerFreeAiProviders,listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from '../server/free-ai-providers.mjs'
 
 test('реестр проверяет права, бесплатность, область ключа и атомарно учитывает окна квот',async t=>{
   const socket=createServer()
@@ -20,10 +21,11 @@ test('реестр проверяет права, бесплатность, об
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'cm-free-routes-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
   for(const name of ['001','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  await editorialMigration(pool,['free_ai_providers','free_ai_reservations'])
   const actors={}
   for(const [role,org] of [['admin','parks'],['editor','parks'],['other','ministry']]){
     const id=randomUUID();actors[role]=id
@@ -109,6 +111,38 @@ test('реестр проверяет права, бесплатность, об
   await req('PUT',base+'/'+searchId,{...searchConfig,kind:'groq'},422)
   await req('PUT',base+'/'+searchId,{...searchConfig,kind:'tavily'})
   assert.deepEqual((await listFreeAiRoutes(db,{...common,operation:'image-search'})).routes.map(r=>r.id),[searchId])
+  const quotaId=randomUUID(),quotaModel='quota-local-test'
+  await req('PUT',base+'/'+quotaId,{...localConfig,baseUrl:'http://127.0.0.1:19802/v1',keyAlias:'',requestLimit:50,
+    modelOptions:{temperature:0,outputTokens:20,contextTokens:200,concurrency:1,tokensDay:40},
+    routes:[{...mapping,model:quotaModel,freeConfirmed:false,allowExternal:false}]})
+  const take=tokens=>reserveFreeAiRoute(db,{...common,id:quotaId,revision:1,model:quotaModel,tokens})
+  const one=await take(30)
+  assert.equal(one.ok,true)
+  assert.equal((await take(5)).reason,'quota')
+  await finishFreeAiRoute(db,one,7,{'x-ratelimit-remaining-tokens':'33'})
+  assert.equal((await take(34)).reason,'quota')
+  const two=await take(33);assert.equal(two.ok,true)
+  assert.equal((await req('GET',base)).providers.find(p=>p.id===quotaId).accountSnapshot.limits['x-ratelimit-remaining-tokens'],'33')
+  await finishFreeAiRoute(db,two,33)
+  assert.equal((await take(1)).reason,'quota')
+  const group='Один аккаунт',sharedA=randomUUID(),sharedB=randomUUID(),name='shared-model'
+  for(const [id,port] of [[sharedA,19371],[sharedB,19372]])await req('PUT',base+'/'+id,{...localConfig,
+    baseUrl:'http://127.0.0.1:'+port+'/v1',requestLimit:20,modelOptions:{quotaAccount:group,requestsDay:4,byModel:{[name]:{temperature:0.3,requestsDay:1}}},
+    routes:[{...mapping,model:name},{...mapping,model:'other-group-model'}]})
+  const sharedTake=(id,model)=>reserveFreeAiRoute(db,{...common,id,model,revision:1,tokens:10})
+  const simultaneous=await Promise.all([sharedTake(sharedA,name),sharedTake(sharedB,name)])
+  assert.equal(simultaneous.filter(s=>s.ok).length,1)
+  assert.ok(new Date(simultaneous.find(s=>!s.ok).retryAt).getTime()>Date.now()+23*3600000)
+  assert.equal(simultaneous.find(s=>s.ok).route.modelOptions.temperature,0.3)
+  assert.ok((await sharedTake(sharedB,'other-group-model')).ok)
+  const guarded=randomUUID(),freeModel='test/example:free'
+  await req('PUT',base+'/'+guarded,{...config,kind:'openrouter',baseUrl:'https://openrouter.ai/api/v1',keyAlias:'',routes:[{...mapping,model:freeModel}]})
+  const open=()=>reserveFreeAiRoute(db,{...common,id:guarded,model:freeModel,revision:1})
+  const held=await open()
+  assert.ok(held.ok)
+  await finishFreeAiRoute(db,held,12,null,0.01)
+  assert.equal((await open()).reason,'policy')
+  assert.equal((await req('GET',base)).providers.find(p=>p.id===guarded).accountSnapshot.positiveChargeUsd,0.01)
   await pool.query("UPDATE memberships SET role='viewer' WHERE user_id=$1",[actors.editor])
   await assert.rejects(reserve(first[0]),{statusCode:403})
 })

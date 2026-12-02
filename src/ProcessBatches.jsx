@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {statuses} from './calendar'
 
-const stepLabels={pending:'Ожидает зависимостей',waiting:'На согласовании',queued:'В очереди',running:'Выполняется',
+const stepLabels={stopped:'Остановлен условием',continued:'Ошибка · продолжено по правилу',pending:'Ожидает зависимостей',waiting:'На согласовании',queued:'В очереди',running:'Выполняется',
   deferred:'Отложен',done:'Готово',skipped:'Пропущен по условию',failed:'Ошибка'}
 const editableRoles=['editor','approver','admin']
 const countFormat=new Intl.NumberFormat('ru-RU')
@@ -22,13 +22,17 @@ function BatchResults({batch,busy,editable,command,makeDraft}){
     .filter(([,step])=>step.status==='failed')
     .map(([id,step])=>({key:item.runId+'/'+id,title:item.title,step:id,reason:step.error || step.reason})))
   return <details className="rounded border p-3"><summary>{batch.name} · {completed} из {batch.items.length} готово
-    {batch.cancelled?' · Остановлен':failures.length?' · Ошибок: '+failures.length:''}</summary>
+    {batch.cancelled?' · Остановлен':batch.paused?' · На паузе':''}{failures.length?' · Ошибок: '+failures.length:''}</summary>
     {failures.length>0 && <section className="batch-problems" aria-label="Этапы с ошибками">
       <ul>{failures.map(row=><li key={row.key}><strong>{row.title}</strong> · {row.step} · {row.reason || 'Причина ошибки не указана'}</li>)}</ul>
-      {editable && !batch.cancelled && <button className="secondary" disabled={busy} onClick={()=>command(batch,'retry')}>Повторить этапы с ошибками</button>}
+      {editable && !batch.cancelled && !batch.paused && <button className="secondary" disabled={busy} onClick={()=>command(batch,'retry')}>Повторить этапы с ошибками</button>}
     </section>}
     <p>Учтено токенов · {countFormat.format(tokens)}. Лимит пакета · {batch.tokenLimit==null?'без отдельного лимита':countFormat.format(batch.tokenLimit)}.</p>
     {incompleteUsage && <p>Для части операций модель не сообщила расход токенов.</p>}
+    {editable && !batch.cancelled && completed<batch.items.length && <div className="flex flex-wrap gap-2">
+      <button className="secondary" disabled={busy} onClick={()=>command(batch,batch.paused?'resume':'pause')}>{batch.paused?'Продолжить пакет':'Приостановить пакет'}</button>
+      {batch.paused && <p>Начатые этапы могут завершиться. Новые этапы ждут продолжения.</p>}
+    </div>}
     <ul>{batch.items.map(item=>{
       const {done,total}=progress(item)
       return <li key={item.runId}><details className="my-2"><summary>{item.title} · Этапы {done} из {total}{item.paused?' · Приостановлен':''}</summary>
@@ -60,17 +64,17 @@ function BatchPanel({organization,open,onDraft}){
   useEffect(()=>{
     let active=true
     const number=++requestNumber.current
-    Promise.all([api(pageUrl),editable?api('/posts'):[],editable?api(base+'/processes'):{definitions:[]}])
-      .then(([result,materials,processes])=>{
+    Promise.all([api(pageUrl),editable?api('/posts'):[],editable?api(base+'/processes'):{definitions:[]},editable?api(collection+'/inputs'):[]])
+      .then(([result,materials,processes,inputs])=>{
         if(!active || number!==requestNumber.current)return
-        setHasMore(result.hasMore);setBatches(result.batches);setPosts(materials.filter(post=>post.organization===organization.id));setDefinitions(processes.definitions)
+        setHasMore(result.hasMore);setBatches(result.batches);setPosts([...materials.filter(post=>post.organization===organization.id),...inputs]);setDefinitions(processes.definitions)
         setError('');setPollError('')
       }).catch(e=>{if(active && number===requestNumber.current)setError(e.message)})
     return ()=>{active=false}
   },[base,pageUrl,editable,organization.id,refreshVersion])
 
   const polling=open && !busy && batches?.some(batch=>!batch.cancelled && batch.items.some(item=>!item.paused && Object.values(item.state)
-    .some(step=>['queued','running','deferred'].includes(step.status))))
+    .some(step=>step.status==='running' || (!batch.paused && ['queued','deferred'].includes(step.status)))))
   useEffect(()=>{
     if(!polling)return
     let active=true,timer
@@ -105,7 +109,7 @@ function BatchPanel({organization,open,onDraft}){
     perform(async()=>{
       await api(collection+'/'+batch.id,'POST',{action,revision:batch.revision})
       setRefreshVersion(value=>value+1)
-      setNotice(action==='cancel'?'Пакет остановлен':'Этапы с ошибками отправлены на повтор')
+      setNotice({cancel:'Пакет остановлен',retry:'Этапы с ошибками отправлены на повтор',pause:'Пакет приостановлен',resume:'Пакет продолжен'}[action])
     })
   }
   const definition=definitions.find(row=>row.id+'/'+row.revision===definitionKey)
@@ -118,7 +122,7 @@ function BatchPanel({organization,open,onDraft}){
     setSelection(previous=>{
       const ids=new Set(previous.map(item=>item.id))
       const extra=items.filter(item=>!ids.has(item.id)).slice(0,maxItems-previous.length)
-      return [...previous,...extra.map(({id,revision,title})=>({id,revision,title}))]
+      return [...previous,...extra.map(({id,revision,title,kind})=>({id,revision,title,kind}))]
     })
   }
   async function start(event){
@@ -126,7 +130,7 @@ function BatchPanel({organization,open,onDraft}){
     if(!selection.length || !definition || stale.length)return
     await perform(async()=>{
       const payload={name:name.trim(),definitionId:definition.id,definitionRevision:definition.revision,
-        materials:selection.map(({id,revision})=>({id,revision})),tokenLimit:limit===''?null:Number(limit)}
+        materials:selection.map(({id,revision,kind})=>({id,revision,kind})),tokenLimit:limit===''?null:Number(limit)}
       const signature=JSON.stringify(payload)
       if(pendingRequest.current?.signature!==signature)pendingRequest.current={id:crypto.randomUUID(),signature}
       await api(collection,'POST',{...payload,id:pendingRequest.current.id})
@@ -164,7 +168,7 @@ function BatchPanel({organization,open,onDraft}){
       <div className="wide grid max-h-72 gap-2 overflow-auto">{visible.map(post=><label key={post.id}>
         <input type="checkbox" checked={selectedIds.has(post.id)} disabled={!selectedIds.has(post.id) && selection.length>=maxItems}
           onChange={e=>e.target.checked?add([post]):setSelection(list=>list.filter(item=>item.id!==post.id))}/>
-        {' '}{post.title} · {post.date || 'Банк идей'} · {statuses[post.status] || post.status}
+        {' '}{post.title} · {post.date || 'Банк идей'} · {({event:'Событие',candidate:'Кандидат мониторинга'})[post.kind] || statuses[post.status] || post.status}
       </label>)}
       {!visible.length && <p>{posts.length?'Материалы по запросу не найдены':'В организации пока нет материалов'}</p>}</div>
       <button className="primary" disabled={!name.trim() || !selection.length || !definition || stale.length>0}>Запустить пакет</button>

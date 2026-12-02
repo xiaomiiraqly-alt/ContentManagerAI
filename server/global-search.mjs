@@ -33,7 +33,7 @@ export function registerGlobalSearch(app,db,user,fail){
     const result=await db.execute(sql`WITH visible AS (
       SELECT m.org_id FROM memberships m JOIN users u ON u.id=m.user_id
       WHERE m.user_id=${actor.id} AND NOT u.disabled AND (${organization}='all' OR m.org_id=${organization})
-    ), records(id,type,title,org,body,day,material_id,asset_id,source_url) AS (
+    ), library(id,type,title,org,body,day,material_id,asset_id,source_url) AS (
       SELECT m.id::text,CASE WHEN m.planned_on IS NULL AND m.content->>'status'='draft' THEN 'idea' ELSE 'publication' END,
         m.title,m.org_id,concat_ws(E'\n',m.body,m.content->>'tag',m.content->>'editorialBrief',
           (SELECT string_agg(value,E'\n' ORDER BY key) FROM jsonb_each_text(
@@ -63,9 +63,29 @@ export function registerGlobalSearch(app,db,user,fail){
       SELECT 'ecology/'||e.id,'event',e.title,e.org_id,e.source_excerpt,e.event_date,m.id,NULL,e.source_url
         FROM ecology_dates e JOIN visible v ON v.org_id=e.org_id LEFT JOIN materials m ON m.id=e.material_id AND m.org_id=e.org_id
       UNION ALL
-      SELECT 'feed/'||f.id,'event',f.title,f.org_id,fs.title,(coalesce(f.published_at,f.discovered_at) AT TIME ZONE 'Europe/Moscow')::date,m.id,NULL,f.article_url
+      SELECT 'feed/'||f.id,'event',f.title,f.org_id,concat_ws(E'\n',fs.title,f.source_excerpt),(coalesce(f.published_at,f.discovered_at) AT TIME ZONE 'Europe/Moscow')::date,m.id,NULL,f.article_url
         FROM feed_candidates f JOIN visible v ON v.org_id=f.org_id JOIN feed_sources fs ON fs.org_id=f.org_id AND fs.url=f.feed_url
         LEFT JOIN materials m ON m.id=f.material_id AND m.org_id=f.org_id WHERE f.decision IN ('pending','accepted')
+    ), document_pages AS (
+      SELECT DISTINCT ON (d.id,c.page) d.id,d.org_id,d.title,d.revision,c.page,c.body
+        FROM visible v JOIN knowledge_documents d ON d.org_id=v.org_id
+        JOIN knowledge_versions k ON k.document_id=d.id AND k.revision=d.revision
+        JOIN assets a ON a.id=k.asset_id AND a.org_id=v.org_id AND a.sha256=k.source_hash AND a.state='clean'
+        JOIN knowledge_chunks c ON c.document_id=d.id AND c.revision=d.revision
+        WHERE ${type} IN ('all','document') AND (
+          strpos(lower(c.body),lower(${q}))>0 OR (c.page=1 AND strpos(lower(d.title),lower(${q}))>0))
+        ORDER BY d.id,c.page,(strpos(lower(c.body),lower(${q}))>0) DESC,c.part
+    ), records AS (
+      SELECT library.*,NULL::jsonb AS "knowledgeRef",CASE WHEN id LIKE 'event/%' THEN split_part(id,'/',2) END AS "eventId",
+        (id LIKE 'event/%') AS "legacyEvent" FROM library
+      UNION ALL
+      SELECT 'knowledge/'||id||'/'||revision||'/'||page,'document',title,org_id,body,NULL,NULL,NULL,NULL,
+        jsonb_build_object('documentId',id,'revision',revision,'page',page),NULL,false FROM document_pages
+      UNION ALL
+      SELECT 'production/'||e.id,'event',e.title,e.org_id,concat_ws(E'\n',e.description,
+        (SELECT string_agg(concat_ws(E'\n',f.claim,f.excerpt),E'\n' ORDER BY f.ordinal,f.id)
+         FROM production_event_facts f WHERE f.event_id=e.id)),e.event_date,NULL,NULL,NULL,NULL,e.id::text,false
+        FROM production_events e JOIN visible v ON v.org_id=e.org_id WHERE ${type} IN ('all','event')
     ), hits AS (
       SELECT *,strpos(lower(title),lower(${q})) AS title_pos,strpos(lower(body),lower(${q})) AS body_pos
       FROM records WHERE (${type}='all' OR type=${type})
@@ -74,7 +94,7 @@ export function registerGlobalSearch(app,db,user,fail){
         greatest(1,CASE WHEN body_pos>0 THEN body_pos ELSE title_pos END-48) AS start_pos
       FROM hits WHERE title_pos>0 OR body_pos>0
     )
-    SELECT id,type,title,org,day::text AS date,material_id AS "materialId",asset_id AS "assetId",source_url,
+    SELECT id,type,title,org,day::text AS date,material_id AS "materialId",asset_id AS "assetId",source_url,"knowledgeRef","eventId","legacyEvent",
       concat(CASE WHEN start_pos>1 THEN '…' END,substring(excerpt FROM start_pos FOR 240),
         CASE WHEN start_pos+239<char_length(excerpt) THEN '…' END) AS snippet
     FROM excerpts ORDER BY (lower(title)=lower(${q})) DESC,(title_pos>0) DESC,day DESC NULLS LAST,type,org,id

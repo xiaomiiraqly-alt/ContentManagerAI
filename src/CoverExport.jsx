@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react'
 
 const sizes={'Квадрат':[1080,1080],'Вертикальная карточка':[1080,1350],'Горизонтальная обложка':[1280,720]}
 
-export default function CoverExport({image,title,org,admin}) {
+export default function CoverExport({image,title,org,admin,brandColor}) {
   const [format,setFormat]=useState('Квадрат')
   const [position,setPosition]=useState(50)
   const [generated,setGenerated]=useState(false)
@@ -30,6 +30,7 @@ export default function CoverExport({image,title,org,admin}) {
       const w=photo.naturalWidth*scale,h=photo.naturalHeight*scale
       ctx.clearRect(0,0,width,height)
       ctx.drawImage(photo,(width-w)*position/100,(height-h)*position/100,w,h)
+      if(brandColor){ctx.fillStyle=brandColor;ctx.fillRect(0,height-Math.round(height*.013),width,Math.round(height*.013))}
       if(logo) {
         const inset=Math.round(width*.035)
         const scale=Math.min(width*.22/logo.naturalWidth,height*.14/logo.naturalHeight)
@@ -57,7 +58,7 @@ export default function CoverExport({image,title,org,admin}) {
     const sourceUrl=sourceFile ? URL.createObjectURL(sourceFile) : null
     photo.src=sourceUrl || image
     return ()=>{active=false;if(logoUrl) URL.revokeObjectURL(logoUrl);if(sourceUrl) URL.revokeObjectURL(sourceUrl)}
-  },[image,width,height,position,generated,logoFile,corner,sourceFile])
+  },[image,width,height,position,generated,logoFile,corner,sourceFile,brandColor])
   const filename=(title.trim().slice(0,70).replace(/[<>:"/\\|?*]/g,'-') || 'Обложка')+'-'+width+'x'+height
   function download() {
     canvas.current.toBlob(blob=>{

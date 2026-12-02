@@ -1,6 +1,7 @@
+import {activeDocument} from './knowledge-policy.mjs'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
-import {listFreeAiRoutes,reserveFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
+import {listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from './free-ai-providers.mjs'
 import {requestLocalEmbeddings} from './local-embeddings.mjs'
 
 const pageBatch=8
@@ -11,7 +12,7 @@ function fragments(org){
     JOIN knowledge_versions v ON v.document_id=d.id AND v.revision=d.revision
     JOIN assets a ON a.id=v.asset_id AND a.org_id=d.org_id AND a.state='clean' AND a.sha256=v.source_hash
     JOIN knowledge_chunks c ON c.document_id=d.id AND c.revision=d.revision AND c.page BETWEEN 1 AND v.page_count
-    WHERE d.org_id=${org}`
+    WHERE ${activeDocument(org)}`
 }
 
 function matchingCache(ctx,route,purpose){
@@ -41,7 +42,7 @@ async function queryVector(db,ctx,route,hash){
 async function embed(db,ctx,route,purpose,items,transport){
   const reserve=await db.transaction(async tx=>{
     if(ctx.background)await backgroundAccess(tx,ctx)
-    return reserveFreeAiRoute(tx,{...ctx,id:route.id,revision:route.revision,model:route.model})
+    return reserveFreeAiRoute(tx,{...ctx,id:route.id,revision:route.revision,model:route.model,tokens:items.reduce((sum,item)=>sum+(item.text?Buffer.byteLength(item.text):16000),0)})
   })
   if(!reserve.ok){
     if(reserve.reason==='quota')throw quota(reserve.retryAt)
@@ -76,7 +77,7 @@ async function embed(db,ctx,route,purpose,items,transport){
     await tx.execute(sql`INSERT INTO knowledge_embeddings(org_id,actor_id,provider_id,provider_revision,model,purpose,input_hash,embedding)
       VALUES ${sql.join(rows,sql`,`)} ON CONFLICT DO NOTHING`)
     return {status:200}
-  })
+  }).finally(()=>finishFreeAiRoute(db,reserve))
   if(reply.status===429)throw quota(await recordFreeAiRateLimit(db,{org:ctx.org,id:route.id,revision:route.revision,retryAfterSeconds:reply.retryAfterSeconds}))
   if(reply.status!==200)throw failure(reply.status,reply.error||'Локальная модель недоступна.')
 }
@@ -92,10 +93,10 @@ async function rank(db,ctx,route,hash){
     const rows=(await tx.execute(sql`WITH visible AS MATERIALIZED(
       SELECT d.id AS "documentId",d.title,d.revision,c.page,c.part,c.body,c.body_hash,lower(substring(a.name FROM '[.]([^.]+)$')) AS format,v.asset_id AS "assetId" ${fragments(ctx.org)}
     ),query AS (
-      SELECT e.embedding FROM knowledge_embeddings e WHERE ${matchingCache(ctx,route,'query')} AND e.input_hash=${hash}
+      SELECT e.embedding FROM knowledge_search_vectors e WHERE ${matchingCache(ctx,route,'query')} AND e.input_hash=${hash}
     ),scores AS MATERIALIZED(
-      SELECT e.input_hash,(SELECT sum(x::double precision*y::double precision) FROM unnest(e.embedding,q.embedding) AS dim(x,y)) AS score
-      FROM knowledge_embeddings e CROSS JOIN query q WHERE ${matchingCache(ctx,route,'passage')} AND e.input_hash IN (SELECT body_hash FROM visible)
+      SELECT e.input_hash,knowledge_inner_product(e.embedding,q.embedding) AS score
+      FROM knowledge_search_vectors e CROSS JOIN query q WHERE ${matchingCache(ctx,route,'passage')} AND e.input_hash IN (SELECT body_hash FROM visible)
     ),pages AS (
       SELECT DISTINCT ON ("documentId",page) "documentId",title,revision,page,left(body,500) AS snippet,"assetId",format,score
       FROM visible JOIN scores ON input_hash=body_hash ORDER BY "documentId",page,score DESC,part

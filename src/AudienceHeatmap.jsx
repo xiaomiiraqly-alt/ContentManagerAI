@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {platforms,weekdays} from './calendar'
-import {recommendedSlot} from './audience-response'
+import {comparableSlots,recommendedSlot} from './audience-response'
 
 const hours=Array.from({length:24},(_,i)=>String(i).padStart(2,'0')+':00')
 const fmt=new Intl.NumberFormat('ru',{maximumFractionDigits:2})
@@ -20,6 +20,7 @@ export function AudienceHeatmap({filters}){
   const cells=result?.query===query?result.cells:null
   const grid=new Map(cells?.map(c=>[c.day*24+c.hour,c]))
   const max=Math.max(0,...(cells ?? []).map(c=>c.average ?? 0))
+  const ranked=comparableSlots(cells ?? [],filters.age)
   const best=recommendedSlot(cells ?? [],filters.age)
   return <section className="analysis-panel mt-3" aria-labelledby="response-heading">
     <h2 id="response-heading">Отклик аудитории по времени публикации</h2>
@@ -39,6 +40,11 @@ export function AudienceHeatmap({filters}){
         </div>
         <p>Прочерк означает отсутствие измерения. Ноль означает, что при измерении реакций не было.</p>
         <p>Показатель доступен для {cells.reduce((n,c)=>n+c.measured,0)} из {cells.reduce((n,c)=>n+c.placements,0)} размещений.</p>
+        {ranked.length>0 && <details><summary>Сравнить интервалы с полными показателями ({ranked.length})</summary>
+          <table><thead><tr><th>Время МСК</th><th>Материалы</th><th>Размещения</th><th>Реакций в среднем</th></tr></thead>
+          <tbody>{ranked.map(c=><tr key={c.day*24+c.hour}><th scope="row">{weekdays[c.day]}, {hours[c.hour]}</th>
+            <td>{c.materials}</td><td>{c.measured}</td><td>{fmt.format(c.average)}</td></tr>)}</tbody></table>
+        </details>}
         {best?<p><strong>Лучшее время для {platforms[channel]} по среднему числу реакций</strong> · {weekdays[best.day]}, {hours[best.hour]} · {fmt.format(best.average)}</p>:
           <p>Для рекомендации нужны единое окно возраста и два интервала с полными показателями минимум по пяти материалам в каждом. При равном максимуме рекомендация скрыта.</p>}
       </>}

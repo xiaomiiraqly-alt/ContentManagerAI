@@ -9,8 +9,9 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
-import {chromium, expect} from '@playwright/test'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort() {
   const socket=createServer()
@@ -26,7 +27,7 @@ test('Администратор задаёт модель, редактор о�
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:true,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const httpPort=await localPort(),url='http://127.0.0.1:'+httpPort
   const server=spawn(process.execPath,['server/app.ts'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,
     DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(httpPort),
@@ -35,7 +36,7 @@ test('Администратор задаёт модель, редактор о�
   server.stderr.on('data',chunk=>{log=(log+chunk.toString()).slice(-4000)})
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
-    await pool.end();await pg.stop()
+    await closePool();await pg.stop()
     await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200})
   })
   let ready=false
@@ -44,7 +45,7 @@ test('Администратор задаёт модель, редактор о�
     if(!ready)await delay(150)
   }
   assert.ok(ready,log.replaceAll(password,'***'))
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   async function login(role) {
     const id=randomUUID(),token=randomUUID()
@@ -134,4 +135,17 @@ test('Администратор задаёт модель, редактор о�
   await expect(queue.locator('li')).toHaveCount(2)
   await queue.getByRole('button',{name:'К более новым запросам'}).click()
   await expect(queue.locator('li')).toHaveCount(100)
+  const reviewTitle='Отложенная рецензия'
+  const documentId=randomUUID(), quote='Точный фрагмент документа'
+  await pool.query(`INSERT INTO deferred_editor_ai(id,org_id,actor_id,request_hash,payload,state,result)
+    SELECT gen_random_uuid(),org_id,actor_id,'review-evidence',$2,'done',$3 FROM deferred_editor_ai WHERE id=$1`,
+    [second,{action:'review',title:reviewTitle,evidence:[{date:'2026-03-19',excerpt:quote,knowledgeRef:{documentId,revision:2,page:3}}]},
+      {findings:[{quote:text,comment:'Сверьте с документом',source:1}]}])
+  await queue.getByRole('button',{name:'Обновить очередь'}).click()
+  const review=queue.locator('li').filter({hasText:reviewTitle})
+  await review.getByRole('button',{name:'Открыть ответ'}).click()
+  await review.getByText('Источник № 1').click()
+  await expect(review.getByText(quote)).toBeVisible()
+  await expect(review.getByRole('link',{name:/^Открыть редакцию/})).toHaveAttribute('href','/api/organizations/parks/knowledge-documents/'+documentId+'/revisions/2/pages/3')
+
 })

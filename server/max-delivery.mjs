@@ -1,3 +1,4 @@
+import {maxMediaKey} from './delivery-receipt.mjs'
 function formattedHtml(source){
   const escaped=source.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
   return escaped.replace(/\*\*([^*\n]+)\*\*|_([^_\n]+)_/g,(_,bold,italic)=>
@@ -13,7 +14,7 @@ export function maxMessage(source){
 const uploadHosts=new Set(['iu.oneme.ru','fu.oneme.ru','omu.okcdn.ru','omub.okcdn.ru'])
 const maxTypes={photo:'image',video:'video',document:'file'}
 
-async function upload(item,token,request,signal){
+export async function uploadMaxMedia(item,token,request,signal){
   const type=maxTypes[item.kind]
   const ticket=await request('https://platform-api2.max.ru/uploads?type='+type,{
     method:'POST',redirect:'error',signal,headers:{Authorization:token}
@@ -43,7 +44,7 @@ export async function maxText(target,token,source,request=fetch,_jobId,files,can
   if(files?.length){
     const attachments=[],signal=AbortSignal.timeout(60000)
     try{
-      for(const file of files)attachments.push(await upload(file,token,request,signal))
+      for(const file of files)attachments.push(await uploadMaxMedia(file,token,request,signal))
 
     }catch{return {state:'failed',detail:'Не удалось подготовить вложения Макс. Сообщение не отправлено'}}
     payload.attachments=attachments
@@ -77,11 +78,11 @@ async function postMessage(target,token,payload,request,deadline){
       if(payload.attachments && (message.body.attachments?.length!==payload.attachments.length ||
         payload.attachments.some((file,i)=>message.body.attachments[i]?.type!==file.type)))
         return {state:'unknown',id:message.body.mid,detail:'Макс вернул ID сообщения. Сверьте состав вложений'}
-      return {state:'sent',id:message.body.mid,at:new Date(message.timestamp).toISOString()}
+      return {state:'sent',...(payload.attachments && message.body.attachments.every(a=>maxMediaKey(a))?{media:message.body.attachments.map(maxMediaKey)}:{}),...(/^https:\/\/max\.ru\/[^\s]+$/.test(message.url??'')?{url:message.url}:{}),id:message.body.mid,at:new Date(message.timestamp).toISOString()}
     }
     if(payload.attachments && response.status>=400 && response.status<500 && body.code==='attachment.not.ready')return {state:'processing'}
     if(response.status>=400 && response.status<500 && typeof body.code==='string' && body.code)
-      return {state:'failed',detail:'Макс отклонил запрос (код '+response.status+')'}
+      return {state:'failed',...(response.status===429?{retryAfter:60}:{}),detail:'Макс отклонил запрос (код '+response.status+')'}
   }catch{}
   return {state:'unknown',detail:'Проверьте канал перед повторной отправкой'}
 }

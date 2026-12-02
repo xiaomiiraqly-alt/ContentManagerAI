@@ -2,9 +2,10 @@ import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {unzipSync,strFromU8} from 'fflate'
-import {Client} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {scanPass} from '../server/scan-quarantine.mjs'
 
-export async function verifyChannelFiles(page,url,secret,original) {
+export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   const title='Итоги акции'
   const open=async()=>{
     await page.goto(url)
@@ -22,12 +23,13 @@ export async function verifyChannelFiles(page,url,secret,original) {
   await panel.getByRole('button',{name:'Скачать комплект для Telegram'}).click()
   await panel.getByRole('alert').getByText(/two.txt/).waitFor()
   await dialog.getByRole('button',{name:'Закрыть редактор'}).click()
+  await dialog.waitFor({state:'hidden'})
   await open()
   await dialog.getByRole('button',{name:'Telegram',exact:true}).click()
   await panel.locator(':scope > details > summary').click()
   assert.equal(await panel.getByLabel('Подпись к файлу 1').inputValue(),'Вторая иллюстрация')
   const preview=dialog.locator('.network-preview')
-  assert.deepEqual(await preview.locator('figure p').allTextContents(),['two.txt','one.txt'])
+  assert.deepEqual(await preview.locator('figure p').allTextContents(),['Скачать вложение · two.txt','Скачать вложение · one.txt'])
   assert.equal(await preview.locator('figcaption').textContent(),'Вторая иллюстрация')
   const posts=await (await page.request.get(url+'/api/posts')).json()
   const idea=posts.find(post=>post.title===title)
@@ -38,11 +40,13 @@ export async function verifyChannelFiles(page,url,secret,original) {
   assert.equal(await readClipboard(),'Вторая иллюстрация')
   const files=idea.channelFiles.telegram
   assert.deepEqual(files.map(f=>f.name),['two.txt','one.txt'])
-  const db=new Client({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
-  await db.connect()
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
   try {
-    await db.query("UPDATE assets SET state='clean' WHERE id=ANY($1::uuid[])",[files.map(f=>f.id)])
-  } finally {await db.end()}
+    await scanPass(pool,fileRoot,async path=>{
+      const bytes=await readFile(path)
+      return [Buffer.from('one'),Buffer.from('two')].some(expected=>expected.equals(bytes))?'clean':'rejected'
+    })
+  } finally {await closePool()}
   const download=async(platform)=>{
     const event=page.waitForEvent('download')
     await dialog.getByRole('button',{name:'Скачать комплект для '+platform,exact:true}).click()
@@ -60,7 +64,8 @@ export async function verifyChannelFiles(page,url,secret,original) {
   assert.equal(strFromU8(telegram['02-two.txt']),'two')
   assert.equal(strFromU8(telegram['captions.txt']),'02-two.txt\nВторая иллюстрация')
   await dialog.getByRole('button',{name:'VK',exact:true}).click()
-  assert.equal(await preview.locator('figure').count(),0)
+  assert.equal(await preview.locator('img').count(),1)
+  assert.equal(await preview.getByRole('link').filter({hasText:'Скачать вложение'}).count(),0)
   const vk=await download('VK')
   assert.deepEqual(Object.keys(vk),['post.txt','01-photo.png'])
   assert.equal(strFromU8(vk['post.txt']),idea.versions.vk)

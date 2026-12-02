@@ -3,16 +3,16 @@ import {promisify} from 'node:util'
 import {withMediaInput} from './media-input.mjs'
 
 const run=promisify(execFile)
-const maxPdf=20*1024*1024,maxText=4*1024*1024,maxPages=500
+const maxPdf=25*1024*1024,maxText=4*1024*1024,maxPages=500
 function fail(statusCode,message){return Object.assign(new Error(message),{statusCode})}
 
 export async function extractPdfPages(bytes,{execute=run}={}){
   if(!(bytes instanceof Uint8Array)||!bytes.length)throw fail(422,'Выберите файл PDF.')
-  if(bytes.length>maxPdf)throw fail(413,'Размер PDF превышает 20 МБ.')
+  if(bytes.length>maxPdf)throw fail(413,'Размер PDF превышает 25 МБ.')
   if(Buffer.from(bytes.buffer,bytes.byteOffset,Math.min(bytes.length,5)).toString('latin1')!=='%PDF-')throw fail(422,'Файл не содержит заголовок PDF.')
   const stdout=await withMediaInput(bytes,async path=>{
     try{
-      const result=await execute('pdftotext',['-enc','UTF-8','-f','1','-l',String(maxPages+1),path,'-'],
+      const result=await execute('pdftotext',['-enc','UTF-8','-f','1','-l',String(maxPages+1),'-layout',path,'-'],
         {encoding:'buffer',timeout:30000,maxBuffer:maxText,windowsHide:true})
       return result.stdout
     }catch(error){

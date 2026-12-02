@@ -9,8 +9,9 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
-import {chromium, expect} from '@playwright/test'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {expect} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort() {
   const socket=createServer()
@@ -26,7 +27,7 @@ test('Редактор ищет фотографии с согласия, выб
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const httpPort=await localPort(),url='http://127.0.0.1:'+httpPort
   const server=spawn(process.execPath,['server/app.ts'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,
     DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(httpPort),
@@ -35,7 +36,7 @@ test('Редактор ищет фотографии с согласия, выб
   server.stderr.on('data',chunk=>{log=(log+chunk.toString()).slice(-4000)})
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
-    await pool.end();await pg.stop()
+    await closePool();await pg.stop()
   })
   let ready=false
   for(let i=0;i<120 && !ready && server.exitCode===null;i++){
@@ -43,7 +44,7 @@ test('Редактор ищет фотографии с согласия, выб
     if(!ready)await delay(150)
   }
   assert.ok(ready,log.replaceAll(password,'***'))
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   t.after(()=>browser.close())
   async function login(role) {
     const id=randomUUID(),token=randomUUID()
@@ -75,6 +76,8 @@ test('Редактор ищет фотографии с согласия, выб
   const dialog=page.getByRole('dialog'),title='Черновик с фотоссылкой'
   await dialog.getByLabel('Заголовок',{exact:true}).fill(title)
   await dialog.getByLabel('Текст поста',{exact:true}).fill('Внутренний текст редакции')
+  await dialog.getByText('Допуск к обработке и публикации',{exact:true}).click()
+  await dialog.getByLabel('Допустимая обработка').selectOption('public')
   await dialog.getByText('Фотографии и права · 0',{exact:true}).click()
   const query=dialog.getByLabel('Фраза для поиска фотографий'),consent=dialog.getByLabel(/Эта поисковая фраза общедоступна/)
   const search=dialog.getByRole('button',{name:'Найти фотографии'})
@@ -205,6 +208,7 @@ test('Редактор ищет фотографии с согласия, выб
   const unchanged=await viewer.request.get(materialUrl)
   assert.equal(unchanged.status(),200)
   assert.equal((await unchanged.json()).title,title)
-  assert.deepEqual(requests,[{query:phrase,allowExternal:true},{query:phrase,allowExternal:true}])
+  const materialId=(await pool.query('SELECT id FROM materials WHERE title=$1',[title])).rows[0].id
+  assert.deepEqual(requests,[{query:phrase,allowExternal:true,materialId},{query:phrase,allowExternal:true,materialId}])
   assert.deepEqual(external,[])
 })

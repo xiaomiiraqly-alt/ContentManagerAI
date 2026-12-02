@@ -1,5 +1,5 @@
 import {createServer} from 'vite'
-import {chromium} from 'playwright'
+import {launchTestBrowser} from './test-browser.mjs'
 import {unzipSync} from 'fflate'
 import fs from 'node:fs/promises'
 import assert from 'node:assert/strict'
@@ -8,7 +8,7 @@ const server=await createServer({server:{host:'127.0.0.1',port:0}})
 let browser
 try {
   await server.listen()
-  browser=await chromium.launch()
+  browser=await launchTestBrowser()
   const page=await browser.newPage()
   await page.route('**/cover-test',route=>route.fulfill({contentType:'text/html',body:'<main></main>'}))
   await page.goto(new URL('/cover-test',server.resolvedUrls.local[0]).href)

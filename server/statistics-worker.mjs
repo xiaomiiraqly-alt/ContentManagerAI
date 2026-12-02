@@ -9,7 +9,7 @@ export async function collectStatistics(db,config,adapter,request=fetch){
   return db.transaction(async tx=>{
     const locked=await tx.execute(sql`SELECT pg_try_advisory_xact_lock(hashtext('placement-statistics'),hashtext(${config.channel})) AS ok`)
     if(!locked.rows[0].ok)return
-    const channel=(await tx.execute(sql`SELECT id FROM channels WHERE id=${config.channel} AND platform=${adapter.platform}
+    const channel=(await tx.execute(sql`SELECT id FROM channels WHERE id=${config.channel} AND network=${adapter.platform}
       AND external_id=${config.target} FOR SHARE`)).rows[0]
     if(!channel)return
     const candidates=(await tx.execute(sql`SELECT d.material_id,d.revision,d.external_id
@@ -23,6 +23,7 @@ export async function collectStatistics(db,config,adapter,request=fetch){
     if(!candidates.length)return
     const refs=[...new Set(candidates.map(row=>row.external_id))]
     let results=new Map()
+    if(config.authorized && !config.authorized())return
     try{results=await adapter.read(config,refs,request)}catch{}
     const at=new Date().toISOString()
     for(const row of candidates){
@@ -39,10 +40,9 @@ export async function collectStatistics(db,config,adapter,request=fetch){
 }
 
 export async function registerStatisticsWorker(boss,pool,adapter,env,request){
-  const configs=await channelConnections(pool,adapter.platform,env,'statistics')
-  if(!configs.length)return
+  // Read active channel credentials on each scheduled collection.
   const queue=adapter.platform+'-placement-statistics',db=drizzle(pool)
   await boss.createQueue(queue)
-  await boss.work(queue,{batchSize:1},async()=>{for(const cfg of configs)await collectStatistics(db,cfg,adapter,request)})
+  await boss.work(queue,{batchSize:1},async()=>{for(const cfg of await channelConnections(pool,adapter.platform,env,'statistics'))await collectStatistics(db,cfg,adapter,request)})
   await boss.schedule(queue,'*/5 * * * *')
 }

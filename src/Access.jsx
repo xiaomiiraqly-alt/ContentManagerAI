@@ -1,13 +1,19 @@
+import {recoveryKey} from './editor-recovery'
+import {RedeemAccount} from './AccountAccess'
 import React, { useEffect, useState } from 'react'
 
 export async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, {
     method, credentials: 'same-origin',
-    headers: { 'x-editor-request': '1', ...(data ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'x-editor-request': '1', ...(/\/(source-search|image-search)$/.test(path)?{Prefer:'respond-async'}:{}), ...(data ? { 'Content-Type': 'application/json' } : {}) },
     body: data ? JSON.stringify(data) : undefined,
   })
   const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw Object.assign(new Error(result.error || 'Сервер недоступен'), { status: response.status })
+  if (!response.ok) {
+    const details=Object.entries(result.fieldErrors??{}).map(([field,messages])=>field+' — '+messages.join(', ')).join('. ')
+    const message=result.message || result.error || 'Сервер недоступен'
+    throw Object.assign(new Error(details?message+'. '+details:message),{status:response.status,code:result.code,requestId:result.requestId})
+  }
   return result
 }
 
@@ -21,7 +27,14 @@ export function Access({ children }) {
     try {
       if ((await api('/setup')).required) return setMode('setup')
       const workspace = await api('/workspace')
-      setState({ workspace, initialPosts: await api('/posts') })
+      let pending
+      try{pending=JSON.parse(sessionStorage.getItem(recoveryKey(workspace.user.id)))}catch{}
+      const initialPosts=[]
+      if(pending?.id && /^[0-9a-f-]{36}$/i.test(pending.id)){
+        try{initialPosts.push(await api('/posts/'+pending.id))}
+        catch(e){if(e.status!==404)throw e}
+      }
+      setState({workspace,initialPosts})
       setMode('ready')
     } catch (e) {
       setMode(e.status === 401 ? 'login' : 'error')
@@ -47,6 +60,8 @@ export function Access({ children }) {
   async function logout() {
     await api('/session','DELETE'); setState(null); setMode('login')
   }
+  const accessToken=location.hash.match(/^#access\/([A-Za-z0-9_-]{43})$/)?.[1]
+  if(accessToken)return <RedeemAccount token={accessToken} onLogin={load}/>
   if (mode === 'ready' && !state.workspace.organizations.length) return <main className="shell page">
     <h1>Нет доступных организаций</h1>
     <p>Этой учётной записи пока не назначен доступ ни к одной организации.</p>

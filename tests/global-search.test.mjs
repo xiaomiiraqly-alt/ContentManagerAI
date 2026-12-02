@@ -5,7 +5,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import Fastify from 'fastify'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import EmbeddedPostgres from 'embedded-postgres'
@@ -20,13 +20,13 @@ test('поиск изолирует учреждения, файлы и подт
   const pg=new EmbeddedPostgres({databaseDir:await mkdtemp(join(tmpdir(),'global-search-')),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
-  t.after(async()=>{await app.close();await pool.end();await pg.stop()})
+  t.after(async()=>{await app.close();await closePool();await pg.stop()})
   async function migrate(name){await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))}
   await migrate('001')
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY,org_id text NOT NULL REFERENCES organizations,name text NOT NULL,bytes int NOT NULL,state text NOT NULL DEFAULT 'quarantine')")
-  for(const name of ['004','012','018','019','020','021','025','051','067'])await migrate(name)
+  for(const name of ['004','012','018','019','020','021','025','051','052','064','067','071','076'])await migrate(name)
   const user=randomUUID()
   await pool.query("INSERT INTO users (id,login,hash) VALUES ($1,'editor','fixture')",[user])
   await pool.query("INSERT INTO memberships VALUES($1,'parks','editor')",[user])

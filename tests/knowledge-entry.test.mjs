@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID,createHash} from 'node:crypto'
-import {mkdtemp,mkdir,writeFile} from 'node:fs/promises'
+import {mkdtemp,mkdir,writeFile,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
@@ -9,8 +9,8 @@ import {once} from 'node:events'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
-import {chromium} from '@playwright/test'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort(){
   const socket=createServer()
@@ -26,7 +26,7 @@ test('база знаний через меню индексирует файл�
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:false,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const httpPort=await localPort(),url='http://127.0.0.1:'+httpPort
   const server=spawn(process.execPath,['server/app.ts'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,
     DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(httpPort),
@@ -35,7 +35,7 @@ test('база знаний через меню индексирует файл�
   server.stderr.on('data',chunk=>{log=(log+chunk.toString()).slice(-4000)})
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
-    await pool.end();await pg.stop()
+    await closePool();await pg.stop()
   })
   let ready=false
   for(let i=0;i<120 && !ready && server.exitCode===null;i++){
@@ -57,7 +57,7 @@ test('база знаний через меню индексирует файл�
       [id,name,bytes.length,createHash('sha256').update(bytes).digest('hex')])
     await writeFile(join(files,id),bytes)
   }
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     const context=await browser.newContext()
     await context.addCookies([{name:'session',value:token,url,httpOnly:true,sameSite:'Lax'}])
@@ -100,6 +100,9 @@ test('база знаний через меню индексирует файл�
     await page.getByText('Совпадений не найдено.',{exact:true}).waitFor()
     assert.equal((await page.request.get(url+oldHref)).status(),404)
     assert.equal((await page.request.head(url+oldHref)).status(),404)
+    const original=await page.request.get(url+oldHref+'/original')
+    assert.equal(original.status(),200)
+    assert.deepEqual(await original.body(),await readFile(join(files,first)))
     const changed={...post,revision,body:'Обновлённый текст материала'}
     assert.equal((await save({...changed,sources:[{...source,id:randomUUID()}]})).status(),422)
     assert.equal((await save(changed)).status(),200)

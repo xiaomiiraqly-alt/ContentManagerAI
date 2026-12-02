@@ -1,12 +1,14 @@
 import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
 import {useEffect,useState} from 'react'
+import {SourceSearch} from './SourceSearch'
 import {api} from './Access'
 
 const statuses={pending:'На проверке',accepted:'В банке идей',dismissed:'Отклонённые'}
 const dateFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short'})
 
 function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}){
-  const [busy,setBusy]=useState(false)
+  const [busy,setBusy]=useState(false),[channels,setChannels]=useState([])
+  useEffect(()=>{let active=true;api(base+'/channels').then(v=>{if(active)setChannels(v)}).catch(e=>{if(active)onError(e.message)});return ()=>{active=false}},[base])
   const [sourceError,setSourceError]=useState(null)
   async function perform(action,sourceId){
     setBusy(true);setSourceError(null)
@@ -39,15 +41,40 @@ function FeedCatalog({base,editable,sources,onChanged,onImported,reload,onError}
         {editable && <><form className="fields" onSubmit={e=>save(e,row)}>
           <label>Название<input name="title" required defaultValue={row.title} maxLength="240"/></label>
           <label>Группа<input name="group" defaultValue={row.group_name} maxLength="120"/></label>
+          <label>Привязать источник к каналу<select name="channel" defaultValue={row.channel_id||''}><option value="">Общий источник</option>
+            {channels.map(c=><option key={c.id} value={c.id}>{c.platform}</option>)}</select></label>
+          <label>Период опроса<select name="pollMinutes" defaultValue={row.poll_minutes||0} disabled={!row.url.startsWith('https://')}>
+            {[[0,'Вручную'],[15,'15 минут'],[60,'Час'],[360,'6 часов'],[1440,'Сутки']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+          {row.poll_checked_at && <small>{dateFormat.format(new Date(row.poll_checked_at))} · {row.poll_result}</small>}
           <label><input type="checkbox" name="enabled" defaultChecked={row.enabled}/> Источник включён</label>
           <button className="secondary" disabled={busy}>Сохранить источник</button>
         </form>{row.enabled && row.url.startsWith('https://') && <button className="secondary" disabled={busy} onClick={()=>perform(async()=>{
-          const data=await api(base+'/sources/'+row.id+'/refresh','POST')
-          onImported(data)
+          const data=await api(base+'/sources/'+row.id+'/refresh','POST',{background:true})
+          if(data.deferred)onChanged('Опрос добавлен в фоновые задания');else onImported(data)
         },row.id)}>Получить свежие записи</button>}</>}
         {sourceError?.id===row.id && <p role="alert">{sourceError.text}</p>}
       </details>)}
     </section>)}
+  </details>
+}
+
+function CandidateResearch({row,base,organization}){
+  const [fields,setFields]=useState({url:'',date:'',excerpt:''}),[sources,setSources]=useState(row.research_sources||[])
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  async function save(event){
+    event.preventDefault();setBusy(true);setError('')
+    try{
+      const data=await api(base+'/'+row.id+'/research','POST',fields)
+      setSources(data.sources);setFields({url:'',date:'',excerpt:''})
+    }catch(cause){setError(cause.message)}finally{setBusy(false)}
+  }
+  return <details><summary>Исследовать тему и прикрепить источники</summary>
+    <SourceSearch organization={organization} onSelect={item=>setFields({url:item.url,date:item.date||'',excerpt:item.excerpt||''})} selectionBlocked={busy}/>
+    <form className="fields" onSubmit={save}><fieldset disabled={busy}>{[['url','Ссылка на источник','url'],['date','Проверенная дата публикации','date'],['excerpt','Проверенная выдержка','text']].map(([key,title,type])=>
+      <label key={key}>{title}<input type={type} required maxLength={key==='url'?2048:3500} value={fields[key]} onChange={event=>setFields({...fields,[key]:event.target.value})}/></label>)}
+      <button className="secondary">Прикрепить к кандидату</button></fieldset></form>
+    {error && <p role="alert">{error}</p>}
+    <ul>{sources.map(source=><li key={source.id}><a href={source.url} target="_blank" rel="noreferrer">{source.date}</a> · {source.excerpt}</li>)}</ul>
   </details>
 }
 
@@ -61,7 +88,7 @@ function CandidateReview({row,organizationId,busy,onReview,onQueued}){
     if(allowExternal && !confirmPublicAi('feed-topics','исходный заголовок, выдержка из записи ленты и площадка Telegram'))return
     setLoading(true);setNotice('')
     try{
-      const data=await api('/editor-ai','POST',{organization:organizationId,action:'feed-topics',title:row.title,
+      const data=await api('/editor-ai','POST',{organization:organizationId,action:'feed-topics',background:true,title:row.title,
         body:'',category:'',channels:['telegram'],candidateId:row.id,...(allowExternal?{allowExternal:true}:{})})
       if(data.deferred && data.id){onQueued({organization:organizationId,id:data.id});setNotice('Подбор тем отложен. Ответ появится в очереди.');return}
       const options=Array.isArray(data.suggestions)?data.suggestions.filter(option=>
@@ -127,6 +154,17 @@ function FeedQueue({organization,onAccepted}){
     }catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
+  async function addArticle(event){
+    event.preventDefault()
+    const form=event.currentTarget
+    const {source,publicationDate,...entry}=Object.fromEntries(new FormData(form))
+    setBusy(true);setMessage('')
+    try{
+      imported(await api(base+'/sources/'+source+'/articles','POST',{...entry,publicationDate:publicationDate||undefined}))
+      form.reset()
+    }catch(error){setMessage(error.message)}
+    finally{setBusy(false)}
+  }
   async function review(event,row,next){
     event.preventDefault()
     const fields=new FormData(event.currentTarget)
@@ -152,6 +190,17 @@ function FeedQueue({organization,onAccepted}){
       <label>Файл RSS или Atom<input type="file" required name="feed" accept=".xml,.rss,.atom,text/xml,application/xml,application/rss+xml,application/atom+xml"/></label>
       <button className="secondary" disabled={busy}>Импортировать кандидатов</button>
     </form>}
+    {editable && sources.some(row=>row.enabled) && <details><summary>Добавить публикацию сайта или канала</summary>
+      <form className="fields" onSubmit={addArticle}><fieldset disabled={busy} className="wide grid gap-2">
+        <label>Источник публикации<select name="source" required>{sources.filter(row=>row.enabled).map(row=>
+          <option key={row.id} value={row.id}>{row.title}</option>)}</select></label>
+        <label>Ссылка на публикацию<input name="url" type="url" required maxLength={2048}/></label>
+        <label>Исходный заголовок<input name="title" required maxLength={180}/></label>
+        <label>Выдержка из публикации<textarea name="excerpt" required maxLength={3500}/></label>
+        <label>Дата публикации, если известна<input type="date" name="publicationDate"/></label>
+        <button className="secondary">Добавить на проверку</button>
+      </fieldset></form>
+    </details>}
     <p role="status">{message}</p>
     <label>Кандидаты<select value={decision} onChange={event=>{setDecision(event.target.value);setPage(0)}}>
       {Object.entries(statuses).map(([key,title])=><option key={key} value={key}>{title}</option>)}
@@ -159,8 +208,9 @@ function FeedQueue({organization,onAccepted}){
     {result?.query!==query?<p>Загрузка…</p>:result.error?<p role="alert">{result.error}</p>:<>
       {result.rows.length?<ul>{result.rows.map(row=><li key={row.id} className="grid gap-1 my-3">
         <a href={row.article_url} target="_blank" rel="noopener noreferrer">{row.title}</a>
-        <small>Лента: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{sources.find(source=>source.url===row.feed_url)?.title || row.feed_url}</a></small>
+        <small>Источник: <a href={row.feed_url} target="_blank" rel="noopener noreferrer">{sources.find(source=>source.url===row.feed_url)?.title || row.feed_url}</a></small>
         <small>{row.published_at?'Опубликовано '+dateFormat.format(new Date(row.published_at)):'Дата публикации не указана'} · Обнаружено {dateFormat.format(new Date(row.discovered_at))}</small>
+        {editable && decision==='pending' && <CandidateResearch row={row} base={base} organization={organization.id}/>}
         {editable && decision==='pending' && <CandidateReview row={row} organizationId={organization.id} busy={busy} onReview={review} onQueued={setQueuedAi}/>}
       </li>)}</ul>:<p>Кандидатов с этим статусом нет.</p>}
       {(page>0||result.hasMore) && <nav aria-label="Страницы кандидатов">

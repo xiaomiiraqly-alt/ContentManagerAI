@@ -1,4 +1,5 @@
-export const platforms = { telegram: 'Telegram', instagram: 'Instagram', vk: 'VK', youtube: 'YouTube', tiktok: 'TikTok', max: 'Макс' }
+import {channelNetwork} from './channel-address.js'
+export const platforms = { telegram: 'Telegram', instagram: 'Instagram', vk: 'VK', youtube: 'YouTube', tiktok: 'TikTok', rutube: 'Rutube', ok: 'Одноклассники', max: 'Макс' }
 export const statuses = { draft: 'Черновик', review: 'На проверке', ready: 'Готов', published: 'Опубликован' }
 export const organizations = {
   parks: 'ГАУ ХО «Объединение ООПТ»',
@@ -61,4 +62,9 @@ export function examplePosts(today) {
     id: 'example-' + index, title, tag, status, organization, platform, time, body: '',
     date: day === null ? '' : keyFromDate(addDays(start, day)),
   }))
+}
+
+export function channelLabel(channel){
+  const platform=platforms[channelNetwork(channel.platform)] || channel.platform
+  return channel.display_name ? channel.display_name+' · '+platform : platform
 }

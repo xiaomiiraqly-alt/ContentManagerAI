@@ -3,10 +3,12 @@ import {verifyPlacementStatistics,verifyStatisticsReport} from './placement-stat
 import {verifyTelegramPhoto} from './telegram-photo.mjs'
 import {verifyTelegram} from './telegram-delivery.mjs'
 import {verifyDeliveries} from './deliveries.mjs'
+import {verifyEditorSaveReplay} from './editor-save-replay.mjs'
+import {verifyMobileUploads} from './mobile-uploads.mjs'
 import {verifyChannelFiles} from './channel-files.mjs'
 import {verifySeriesWeek} from './series-week.mjs'
 import EmbeddedPostgres from 'embedded-postgres'
-import { chromium } from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 import { mkdtemp, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname, resolve, basename } from 'node:path'
@@ -70,7 +72,7 @@ try {
  assert.equal(await fetch(probeUrl).then(r=>r.ok).catch(()=>false),false)
  assert.equal((await fetch(url+'/api/health')).status,200)
  assert.equal((await fetch(url+'/api/posts')).status,401)
- browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+ browser=await launchTestBrowser()
  const context=await browser.newContext(); const page=await context.newPage()
  await page.goto(url)
  await page.getByLabel('Ключ установки').fill(secret)
@@ -79,6 +81,7 @@ try {
  await page.getByRole('button',{name:'Создать администратора'}).click()
  await page.getByRole('heading',{name:'Контент-план'}).waitFor()
  assert.equal((await (await page.request.get(url+'/api/workspace')).json()).channels.length,6)
+ await verifyEditorSaveReplay(page,url)
  await page.getByRole('link',{name:'Настройки'}).click()
  const setup=page.getByRole('region',{name:'Первичная настройка каналов'})
  await setup.getByRole('button',{name:'Начать настройку'}).click()
@@ -283,6 +286,7 @@ try {
  await page.getByRole('button',{name:'Сохранить оформление организации'}).click()
  await page.getByText('Шаблон сохранён для организации',{exact:true}).waitFor()
  await page.getByRole('button',{name:'Закрыть редактор',exact:true}).click()
+ await page.getByRole('dialog').waitFor({state:'hidden'})
  await page.reload()
  await page.getByRole('button',{name:'Открыть пост «Проверка материала»'}).click()
  await page.getByText('Подготовить обложку',{exact:true}).click()
@@ -389,11 +393,16 @@ try {
  const updated=await page.request.put(endpoint,{...http,data:{...post,revision:post.revision+1,status:'review',platforms:['telegram','vk']}})
  assert.equal(updated.status(),200)
  await page.reload()
+ // The saved calendar filter still selects drafts. The API change moved this material to review.
+ assert.equal(await page.getByLabel('Фильтр по статусу').inputValue(),'draft')
+ await page.getByLabel('Фильтр по статусу').selectOption('')
  await page.getByRole('button',{name:'Открыть пост «Проверка материала»'}).click()
  await page.getByText('Вернуть на доработку',{exact:true}).click()
  assert.equal(await page.getByRole('button',{name:'Подтвердить возврат'}).isDisabled(),true)
  await page.getByLabel('Замечание редактору').fill('Уточнить подпись')
+ const returnResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url()===endpoint+'/workflow')
  await page.getByRole('button',{name:'Подтвердить возврат'}).click()
+ assert.equal((await returnResponse).status(),200)
  await page.getByText('История согласования и размещений',{exact:true}).click()
  await page.getByText('Уточнить подпись',{exact:true}).waitFor()
  const [returned]=await (await page.request.get(url+'/api/posts')).json()
@@ -405,7 +414,16 @@ try {
  await page.getByRole('dialog').waitFor({state:'hidden'})
  await page.reload()
  await page.getByRole('button',{name:cardName}).click()
+ const {scanPass}=await import('../server/scan-quarantine.mjs')
+ const {testDatabasePool:openScannerPool}=await import('./test-database-pool.mjs')
+ const earlyScanner=openScannerPool({connectionString:queueEnv.DATABASE_URL})
+ const expectedPhoto=Buffer.from(testPng,'base64')
+ const inspectFixture=async path=>(await readFile(path)).equals(expectedPhoto)?'clean':'rejected'
+ try{await scanPass(earlyScanner.pool,fileRoot,inspectFixture)}finally{await earlyScanner.closePool()}
+ const releaseResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/workflow'))
  await page.getByRole('button',{name:'Согласовать сохранённую версию'}).click()
+ const approvedResponse=await releaseResponse
+ assert.equal(approvedResponse.status(),200,await approvedResponse.text())
  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:url})
  await page.getByRole('button',{name:'Скопировать текст для Telegram'}).click()
  assert.equal((await page.evaluate(()=>navigator.clipboard.readText())).replaceAll('\r\n','\n'),[post.title,'Подпись уточнена после замечания <редактора>','#природа'].join('\n\n'))
@@ -462,7 +480,9 @@ try {
    async function planValues(end,platform,organization=post.organization){
      const result=await page.request.get(url+'/api/analytics/statistics?'+new URLSearchParams({start:'2026-02-02',end,platform,organization,view:'groups'}))
      assert.equal(result.status(),200)
-     return (await result.json()).plan.map(([,value])=>value)
+     const measures=new Map((await result.json()).plan)
+     return ['Подготовлено материалов (согласовано за период)','По текущему календарю, размещений',
+       'Подтверждено к концу периода по этому плану','Исполнение контент-плана'].map(label=>measures.get(label))
    }
    assert.deepEqual(await planValues('2026-02-02','all'),[1,2,1,'50 %'])
    assert.deepEqual(await planValues('2026-02-02','vk'),[1,1,0,'0 %'])
@@ -481,6 +501,7 @@ try {
  assert.equal((await page.request.put(endpoint,{...http,data:{...partial,status:'review',body:'Изменённый текст'}})).status(),200)
  for(const revision of [partial.revision,partial.revision+1]) assert.equal((await page.request.post(endpoint+'/workflow',{...http,data:{kind:'confirm',revision,channel:post.organization+'-vk'}})).status(),409)
  await page.getByRole('button',{name:'Закрыть',exact:true}).click()
+ await page.getByRole('dialog').waitFor({state:'hidden'})
  await page.reload()
  await page.getByRole('button',{name:'Открыть пост «Проверка материала»'}).click()
  await page.getByText('История согласования и размещений',{exact:true}).click()
@@ -513,6 +534,10 @@ try {
  await page.getByLabel('Текст поста',{exact:true}).fill('Первая вкладка')
  await page.getByText('Сохранено на сервере',{exact:true}).waitFor()
  await second.getByLabel('Текст поста',{exact:true}).fill('Вторая вкладка')
+ await second.getByRole('button',{name:'Сохранить отдельную копию'}).waitFor()
+ await second.reload()
+ await second.getByRole('button',{name:'Сохранить отдельную копию'}).waitFor()
+ assert.equal(await second.getByLabel('Текст поста',{exact:true}).inputValue(),'Вторая вкладка')
  await second.getByRole('button',{name:'Сохранить отдельную копию'}).click()
  await second.getByRole('dialog').waitFor({state:'hidden'})
  const copies=await (await page.request.get(url+'/api/posts')).json()
@@ -520,6 +545,7 @@ try {
  assert.equal(copies.find(p=>p.id!==post.id).body,'Вторая вкладка')
  await second.close()
  await page.getByRole('button',{name:'Закрыть редактор'}).click()
+ await page.getByRole('dialog').waitFor({state:'hidden'})
  await page.reload()
  const copy=copies.find(p=>p.id!==post.id)
  await page.getByRole('button',{name:'Открыть пост «'+copy.title+'»',exact:true}).filter({hasText:'Черновик'}).click()
@@ -532,6 +558,9 @@ try {
  assert.deepEqual(remaining.map(p=>p.id),[post.id])
  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
  await page.getByLabel('Текст поста',{exact:true}).fill('Пока без заголовка')
+ await page.reload()
+ await page.getByRole('dialog',{name:'Новый пост'}).waitFor()
+ assert.equal(await page.getByLabel('Текст поста',{exact:true}).inputValue(),'Пока без заголовка')
  await page.getByRole('button',{name:'Закрыть редактор'}).click()
  await page.getByRole('button',{name:'Продолжить правку'}).click()
  assert.equal(await page.getByLabel('Текст поста',{exact:true}).inputValue(),'Пока без заголовка')
@@ -636,20 +665,20 @@ try {
  try {
    const metadata=await inspection.query('SELECT name,bytes,state FROM assets WHERE id=$1',[asset.id])
    assert.deepEqual(metadata.rows,[{name:'sample.txt',bytes:bytes.length,state:'quarantine'}])
-   const download=url+'/api/assets/'+post.imageAssetId+'/download'
+   const download=url+'/api/assets/'+asset.id+'/download'
    await page.getByRole('button',{name:cardName}).click()
-   await page.getByText('photo.png · Оригинал в карантине',{exact:true}).waitFor()
+   await page.getByRole('link',{name:'Скачать оригинал · photo.png'}).waitFor()
    assert.equal((await page.request.get(download)).status(),409)
    const {scanPass,registerScanWorker}=await import('../server/scan-quarantine.mjs')
-   const {Pool}=await import('pg')
-   const scannerPool=new Pool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
+   const {testDatabasePool}=await import('./test-database-pool.mjs')
+   const {pool:scannerPool,closePool}=testDatabasePool({host:'127.0.0.1',port:55439,user:'postgres',database:'postgres',password:secret})
    try {
      await assert.rejects(scanPass(scannerPool,fileRoot,async()=>{throw new Error('Сканер недоступен')}),/непроверенные файлы/)
      assert.equal((await page.request.get(download)).status(),409)
      const {openQueue,quarantineQueue}=await import('../server/queue.mjs')
      const boss=await openQueue(queueEnv.DATABASE_URL)
      try {
-       await registerScanWorker(boss,scannerPool,fileRoot,async path=>basename(path)===post.imageAssetId?'clean':'rejected')
+       await registerScanWorker(boss,scannerPool,fileRoot,inspectFixture)
        const jobId=await boss.send(quarantineQueue,{})
        let state
        for(let attempt=0;attempt<80;attempt++){
@@ -660,7 +689,7 @@ try {
        assert.equal(state,'completed')
      } finally {await boss.stop()}
      assert.equal((await page.request.get(url+'/api/assets/'+asset.id+'/download')).status(),409)
-   } finally { await scannerPool.end() }
+   } finally { await closePool() }
    const link=page.getByRole('link',{name:'Скачать оригинал · photo.png'})
    await link.waitFor()
    const response=await page.request.get(new URL(await link.getAttribute('href'),url).href)
@@ -680,6 +709,9 @@ try {
  await renamed.getByRole('button',{name:'Добавить площадку'}).click()
  await renamed.getByRole('group',{name:'YouTube'}).waitFor()
  await page.getByRole('link',{name:'Календарь'}).click()
+ // The previous calendar session selected news photo reports. This fixture uses its own rubric.
+ await page.getByLabel('Фильтр по формату').selectOption('')
+ await page.getByLabel('Фильтр по рубрике').selectOption('')
  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
  const youtube=page.getByRole('checkbox',{name:'YouTube'})
  await youtube.check()
@@ -689,6 +721,7 @@ try {
  await page.getByLabel('Заголовок',{exact:true}).fill('Видеоновость')
  await page.getByText('Сохранено на сервере',{exact:true}).waitFor()
  await page.getByRole('button',{name:'Закрыть редактор'}).click()
+ await page.getByRole('dialog').waitFor({state:'hidden'})
  await page.reload()
  await page.getByRole('button',{name:'Открыть пост «Видеоновость»'}).getByText('YouTube',{exact:true}).waitFor()
  await page.getByRole('button',{name:'Открыть пост «Видеоновость»'}).click()
@@ -796,7 +829,9 @@ try {
      assert.equal((await received).action,'adapt')
      assert.equal(await reader.getByLabel('Текст поста',{exact:true}).isDisabled(),true)
      respond()
-     await reader.getByText('Обработка завершена.',{exact:false}).waitFor()
+     await reader.getByRole('heading',{name:'Сверка адаптации'}).waitFor()
+     await reader.getByText(/Версия помощника\./).waitFor()
+     await reader.getByRole('button',{name:'Подтверждаю соответствие исходным фактам и смыслу'}).click()
    }finally{respond();await reader.unroute(adaptation)}
    await reader.getByRole('checkbox',{name:'VK',exact:true}).check()
    await reader.getByRole('checkbox',{name:'Макс',exact:true}).check()
@@ -838,6 +873,8 @@ try {
    const changeDate={date:'2035-03-08',revision:1}
    assert.equal((await sendCalendar('put','/calendar-date',changeDate)).status(),409)
    await reader.goto(url)
+   await reader.getByLabel('Перейти к дате').fill(calendarBody.date)
+   await reader.getByRole('button',{name:'Открыть пост «'+calendarBody.title+'»',exact:true}).waitFor()
    await reader.getByRole('button',{name:'Перенести публикацию',exact:true}).click()
    const moveDialog=reader.getByRole('dialog',{name:'Перенос публикации'})
    await moveDialog.getByLabel('Материал',{exact:true}).selectOption(calendarMaterial.split('/').at(-1))
@@ -854,6 +891,8 @@ try {
    const [obsolete]=await (await reader.request.get(calendarMaterial+'/deliveries')).json()
    assert.equal(obsolete.cancel_reason,'version_changed')
    assert.equal((await (await reader.request.get(calendarMaterial+'/approvals/1')).json()).date,'2035-03-01')
+   await reader.getByLabel('Перейти к дате').fill(movedPost.date)
+   await reader.getByRole('button',{name:'Открыть пост «'+movedPost.title+'»',exact:true}).waitFor()
    await reader.getByRole('button',{name:'Перенести публикацию',exact:true}).click()
    await moveDialog.getByLabel('Материал',{exact:true}).selectOption(movedPost.id)
    await moveDialog.getByLabel('Новая дата').fill('2035-03-15')
@@ -874,7 +913,7 @@ try {
      assert.equal((await sendCalendar('post','/workflow',{...action,revision:nextRevision})).status(),200)
    assert.equal((await sendCalendar('put','/calendar-date',{date:'',revision:nextRevision,returnToDraft:true})).status(),409)
    await verifySeriesWeek(reader,url)
-   await verifyChannelFiles(reader,url,secret,Buffer.from(testPng,'base64'))
+   await verifyChannelFiles(reader,url,secret,Buffer.from(testPng,'base64'),fileRoot)
    await verifyDeliveries(reader,url)
    await verifyTelegram(reader,url,secret)
    await verifyTelegramPhoto(reader,url,secret,fileRoot,Buffer.from(testPng,'base64'))
@@ -962,7 +1001,7 @@ try {
  await ownerTab.locator('.org-select').selectOption('all')
  await ownerTab.reload()
  assert.equal(await ownerTab.locator('.org-select').inputValue(),'all')
- const bulkArchive=url+'/api/organizations/'+added.id+'/archive/import'
+ const bulkArchive=url+'/api/organizations/'+added.id+'/archive/import-jobs'
  const imported=Array.from({length:10000},(_,i)=>({externalId:String(i),url:'https://example.org/posts/'+i,
    text:'Archive fixture '+i,publishedAt:'2026-12-01T10:00:00+03:00'}))
  await ownerTab.locator('.org-select').selectOption(added.id)
@@ -973,19 +1012,48 @@ try {
  const fileInput=addedSettings.getByLabel('Файл архива')
  await channelInput.selectOption(added.id+'-vk')
  const archiveFile={name:'archive.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))}
+ const {openQueue}=await import('../server/queue.mjs')
+ const {registerArchiveImportWorker}=await import('../server/archive-imports.mjs')
+ const {testDatabasePool}=await import('./test-database-pool.mjs')
+ const {pool:archivePool,closePool:closeArchivePool}=testDatabasePool({connectionString:restoreUrl})
+ const importIds=new Set()
  const started=Date.now()
- for(const expected of [{added:10000,duplicates:0},{added:0,duplicates:10000}]){
-   await fileInput.setInputFiles(archiveFile)
-   const received=ownerTab.waitForResponse(response=>response.url()===bulkArchive && response.request().method()==='POST')
-   await addedSettings.getByRole('button',{name:'Импортировать публикации'}).click()
-   const reply=await received
-   assert.equal(reply.status(),200)
-   assert.deepEqual(await reply.json(),expected)
-   await addedSettings.getByText('Добавлено: '+expected.added+'. Уже в архиве: '+expected.duplicates+'.',{exact:true}).waitFor()
-   assert.equal(await channelInput.inputValue(),added.id+'-vk')
-   assert.equal(await fileInput.inputValue(),'')
- }
- console.log('PASS: browser archive import and replay, 10000 entries in '+(Date.now()-started)+' ms')
+ try{
+   const archiveQueue=await openQueue(restoreUrl)
+   try{
+     await registerArchiveImportWorker(archiveQueue,archivePool)
+     for(const expected of [{added:10000,duplicates:0},{added:0,duplicates:10000}]){
+       await fileInput.setInputFiles(archiveFile)
+       const received=ownerTab.waitForResponse(response=>response.url()===bulkArchive && response.request().method()==='POST')
+       await addedSettings.getByRole('button',{name:'Импортировать публикации'}).click()
+       const reply=await received
+       assert.equal(reply.status(),202)
+       const accepted=await reply.json()
+       assert.equal(accepted.total,imported.length)
+       assert.equal(accepted.channel_id,added.id+'-vk')
+       assert.ok(!importIds.has(accepted.id))
+       importIds.add(accepted.id)
+       // Wake the registered worker immediately instead of waiting for the minute schedule.
+       await archiveQueue.send('archive-import',{})
+       const counts='Добавлено: '+expected.added+'. Уже в архиве: '+expected.duplicates+'.'
+       const jobRow=addedSettings.getByRole('region',{name:'Фоновые импорты архива'}).getByRole('listitem')
+         .filter({has:ownerTab.getByText(counts,{exact:true})})
+       await jobRow.getByText('Завершено · обработано 10000 из 10000',{exact:true}).waitFor({timeout:120000})
+       const list=await ownerTab.request.get(bulkArchive)
+       assert.equal(list.status(),200)
+       const final=(await list.json()).find(job=>job.id===accepted.id)
+       assert.ok(final)
+       assert.deepEqual([final.state,final.processed,final.added,final.duplicates],['done',imported.length,expected.added,expected.duplicates])
+       assert.equal(await channelInput.inputValue(),added.id+'-vk')
+       assert.equal(await fileInput.inputValue(),'')
+     }
+     const {rows:stored}=await archivePool.query(`SELECT external_id,source_url,original_text,published_at FROM publication_archive
+       WHERE channel_id=$1 AND external_id=ANY($2::text[]) ORDER BY external_id::integer`,[added.id+'-vk',imported.map(row=>row.externalId)])
+     assert.deepEqual(stored.map(row=>[row.external_id,row.source_url,row.original_text,row.published_at.toISOString()]),
+       imported.map(row=>[row.externalId,row.url,row.text,new Date(row.publishedAt).toISOString()]))
+   }finally{await archiveQueue.stop()}
+ }finally{await closeArchivePool()}
+ console.log('PASS: queued browser archive import and replay, 10000 entries in '+(Date.now()-started)+' ms')
  const scaleOrgs=new Map()
  const scalePlatforms=['max','telegram','vk']
  for(let index=1;index<=20;index++){
@@ -1009,6 +1077,29 @@ try {
  await picker.selectOption(lastId)
  await ownerTab.reload()
  assert.equal(await picker.inputValue(),lastId)
+ if(process.env.MEASURE_OWNER_LOAD==='1'){
+   // Measure the seeded instance through the authenticated owner entry points.
+   const routes=['/workspace','/posts','/operations/overview?organization=all&section=week']
+   for(const route of routes){
+     const durations=[]
+     for(let i=0;i<20;i++){
+       const start=performance.now()
+       const response=await ownerTab.request.get(url+'/api'+route)
+       assert.equal(response.status(),200)
+       await response.body()
+       durations.push(performance.now()-start)
+       await response.dispose()
+     }
+     durations.sort((a,b)=>a-b)
+     console.log('MEASURE GET '+route+' p95='+Math.round(durations[18])+' ms (20 reads)')
+   }
+   await picker.selectOption('all')
+   const start=performance.now()
+   await ownerTab.goto(url+'/#calendar')
+   await ownerTab.locator('.calendar-toolbar').waitFor()
+   console.log('MEASURE owner calendar ready='+Math.round(performance.now()-start)+' ms')
+ }
+ await verifyMobileUploads(ownerTab,url,Buffer.from(testPng,'base64'),{databaseUrl:restoreUrl,fileRoot})
  console.log('PASS: one owner, 20 additional organizations, 60 channels and persistent selection')
  console.log('PASS: PostgreSQL, bootstrap, browser login, channels, draft persistence, conflict, revoked session')
 } finally {

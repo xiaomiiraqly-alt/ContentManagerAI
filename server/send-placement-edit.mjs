@@ -1,3 +1,5 @@
+import {assertCurrentPublication,detectSensitivity} from './data-policy.mjs'
+import {channelEdition} from './channel-edition.mjs'
 import {sql} from 'drizzle-orm'
 import {plainText} from '../src/editor-data.js'
 import {canEditTelegram,originalPlacementText,prepareTelegramEdit,editTelegramMessage} from './telegram-edits.mjs'
@@ -21,16 +23,19 @@ export async function sendPlacementEdit(db,id,data,actor,access,fail,env,request
   const key=sql`material_id=${id} AND revision=${data.revision} AND channel_id=${data.channel} AND edition=${data.edition}`
   const job=await db.transaction(async tx=>{
     await access(tx,id,actor,true)
-    const row=(await tx.execute(sql`SELECT p.*,c.org_id,c.platform,c.external_id AS target,a.snapshot,
+    const row=(await tx.execute(sql`SELECT p.*,c.org_id,c.network AS platform,c.platform AS channel_key,c.external_id AS target,a.snapshot,
       (${editReceipt}) AS message_id,(g.paused OR NOT EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL)) AS paused FROM confirmed_channel_placements p
       JOIN channels c ON c.id=p.channel_id JOIN materials m ON m.id=p.material_id AND m.org_id=c.org_id
       JOIN material_approvals a ON a.material_id=p.material_id AND a.revision=p.revision
       CROSS JOIN delivery_control g WHERE p.material_id=${id} AND p.channel_id=${data.channel}
       AND p.revision=${data.revision} FOR SHARE OF g,c`)).rows[0]
+    if(row)row.snapshot=channelEdition(row.snapshot,row.channel_key,row.platform)
     if(!row || !canSendEdit(row,env))fail(409,'Правка через API недоступна. Используйте ручное подтверждение.')
+    await assertCurrentPublication(tx,id,fail)
     const edit=(await tx.execute(sql`UPDATE placement_edits SET api_state='pending',api_started_at=now(),api_actor=${actor.id}
-      WHERE ${key} AND confirmed_at IS NULL AND api_state IS NULL RETURNING body`)).rows[0]
+      WHERE ${key} AND confirmed_at IS NULL AND api_state IS NULL RETURNING body,disclosure_reason`)).rows[0]
     if(!edit)fail(409,'Правка уже обработана или требует сверки')
+    if(detectSensitivity(edit.body).length&&!edit.disclosure_reason)fail(409,'Требуется допуск правки к публикации.')
     if(Object.hasOwn(wallAdapters,row.platform)){
       if(row.platform==='max' && Array.from(maxMessage(edit.body).text).length>4000)fail(422,'Сократите текст для Макс')
       if(row.platform==='vk' && Array.from(plainText(edit.body)).length>15895)fail(422,'Сократите текст для VK')

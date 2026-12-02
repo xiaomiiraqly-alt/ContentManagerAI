@@ -1,10 +1,14 @@
+import {compareSources} from './source-comparison'
+import {EditorialContext} from './EditorPrompts'
+import {taskLabels} from './editorial-tasks'
+import {knowledgePageUrl} from './KnowledgeSourcePicker'
 import {SourcePage} from './SourcePage'
 import {useEffect, useRef, useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
 
-const states = {waiting:'Ожидает', running:'Выполняется', done:'Готово', failed:'Ошибка', cancelled:'Отменён'}
-const actions = {generate:'Генерация текста', adapt:'Адаптация', revise:'Правка фрагмента', review:'Рецензия',
+const states = {waiting:'Ожидает', paused:'На паузе', running:'Выполняется', done:'Готово', failed:'Ошибка', cancelled:'Отменён'}
+const actions = {...taskLabels,generate:'Генерация текста', adapt:'Адаптация', revise:'Правка фрагмента', review:'Рецензия',
   'image-search':'Поиск фотографий', search:'Поиск источников', hashtags:'Подбор хештегов', 'feed-topics':'Подбор тем'}
 const date = value => new Date(value).toLocaleString('ru-RU')
 
@@ -29,9 +33,29 @@ function safeLink(value) {
 }
 
 export function SearchResults({organization, value, onSelect, selectionBlocked}) {
+  const [pages,setPages]=useState(null),[checking,setChecking]=useState(false),[notice,setNotice]=useState('')
+  async function comparePages(){
+    setChecking(true);setNotice('');const found=[],failed=[]
+    try{
+      for(const row of (value.results||[]).slice(0,10)){
+        if(!safeLink(row.url)?.startsWith('https://'))continue
+        try{
+          const source=await api('/organizations/'+encodeURIComponent(organization)+'/source-pages','POST',{url:row.url,allowExternal:true})
+          found.push({...row,excerpt:source.text,snapshotId:source.id})
+        }catch(e){failed.push(row.title+' — '+e.message)}
+      }
+      setPages({original:value,rows:found});setNotice('Сохранено первоисточников: '+found.length+(failed.length?'. Недоступны: '+failed.join(', '):''))
+    }finally{setChecking(false)}
+  }
+  const compared=pages?.original===value?pages.rows:value.results||[],conflicts=compareSources(compared)
   return <section aria-label="Результаты поиска источников">
     {value.provider && <p>Поставщик · {value.provider}</p>}
     {!value.results?.length && <p>Источников по этой фразе не найдено.</p>}
+    {value.results?.length>1 && <button type="button" className="secondary" disabled={checking} onClick={comparePages}>Открыть сайты всех результатов и сверить первоисточники</button>}
+    {notice && <p role="status">{notice}</p>}{pages?.original===value && !conflicts.length && <small>В сравниваемых фрагментах числовых расхождений и противоположных формулировок не найдено.</small>}
+    {conflicts.map((hit,i)=><details key={i}><summary>Возможное расхождение · {hit.reason}</summary>
+      <blockquote>{hit.left}</blockquote><a href={safeLink(compared[hit.first].url)} target="_blank" rel="noreferrer">Первый источник</a>
+      <blockquote>{hit.right}</blockquote><a href={safeLink(compared[hit.second].url)} target="_blank" rel="noreferrer">Второй источник</a></details>)}
     <ul>{value.results?.map((row, index) => {
       const href = safeLink(row.url)
       return <li key={String(row.url)+index} className="my-2">
@@ -64,18 +88,31 @@ export function ImageResults({value, onSelect, selectionBlocked}) {
   </section>
 }
 
+function ReviewEvidence({number,source,organization}) {
+  const ref=source?.knowledgeRef
+  const path=ref && knowledgePageUrl(organization,ref)
+  return <details>
+    <summary>Источник № {number}</summary>
+    {source ? <><time dateTime={source.date}>{source.date}</time><blockquote>{source.excerpt}</blockquote>
+      {path && <><a href={path} target="_blank" rel="noopener noreferrer">Открыть редакцию {ref.revision}, страницу или часть {ref.page}</a>{' · '}<a href={path+'/original'}>Скачать оригинал редакции {ref.revision}</a></>}</> :
+      <p>Выдержка отсутствует в сохранённом запросе.</p>}
+  </details>
+}
+
 function Result({organization, action, value, onSelect, selectionBlocked}) {
   if (!value) return <p>Результат пока недоступен.</p>
   if (action === 'image-search') return <ImageResults value={value} onSelect={onSelect} selectionBlocked={selectionBlocked}/>
   if (Array.isArray(value.results)) return <SearchResults organization={organization} value={value} onSelect={onSelect} selectionBlocked={selectionBlocked}/>
   return <div aria-label="Результат запроса" className="whitespace-pre-wrap">
+    <EditorialContext value={value.editorialContext}/>
+    {value.sections && Object.entries(value.sections).map(([label,body])=><section key={label}><strong>{label}</strong><p>{body}</p></section>)}
     {value.body && <><strong>Текст</strong><p>{value.body}</p></>}
     {Object.entries(value.versions || {}).map(([channel, body]) =>
       <div key={channel}><strong>{platforms[channel] || channel}</strong><p>{body}</p></div>)}
     {value.hashtags?.length > 0 && <p>{value.hashtags.join(' ')}</p>}
     {value.findings && (value.findings.length ? <ul>{value.findings.map((item, index) =>
       <li key={index}><blockquote>{item.quote}</blockquote><p>{item.comment}</p>
-        {item.source && <small>Источник № {item.source}</small>}</li>)}</ul> : <p>Замечаний нет.</p>)}
+        {item.source && <ReviewEvidence number={item.source} source={value.evidence?.[item.source-1]} organization={organization}/>}</li>)}</ul> : <p>Замечаний нет.</p>)}
     {value.suggestions && (value.suggestions.length ? <ul>{value.suggestions.map((item, index) =>
       <li key={index}><strong>{item.title}</strong><p>{item.angle}</p></li>)}</ul> : <p>Вариантов тем нет.</p>)}
   </div>
@@ -141,7 +178,7 @@ function Queue({organization, queued, searchOnly, filterAction, onSelect, select
       <strong>{row.title}</strong>{queued?.id === row.id && ' · Новый запрос'}
       <p>{actions[row.action] || row.action} · {states[row.state] || row.state} · {date(row.created_at)}</p>
       {row.detail && <p>{row.detail}</p>}
-      {row.state === 'waiting' && <>{row.next_at && <p>Следующая попытка — {date(row.next_at)}</p>}
+      {['waiting','paused','running'].includes(row.state) && <>{row.state==='running' && <p>При отмене ответ текущего запроса будет отброшен.</p>}{row.state==='waiting' && row.next_at && <p>Следующая попытка — {date(row.next_at)}</p>}
         <button type="button" className="secondary" disabled={busy} onClick={() => act(row, true)}>Отменить запрос</button></>}
       {row.state === 'done' && (detail?.id === row.id ? <>
         <Result action={row.action} organization={organization} value={detail.result} onSelect={onSelect} selectionBlocked={selectionBlocked}/><button type="button" className="secondary" onClick={() => setDetail(null)}>Скрыть ответ</button>

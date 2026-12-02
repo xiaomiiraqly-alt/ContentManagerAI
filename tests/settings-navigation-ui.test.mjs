@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
-import {chromium} from '@playwright/test'
+import {launchTestBrowser} from './test-browser.mjs'
 
 test('выбор организации открывает её незавершённый пакет и повторяет только его ошибочные этапы',async()=>{
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     const page=await browser.newPage({viewport:{width:390,height:844}})
     const organizations=['Первая организация','Вторая организация'].map((name,index)=>({id:'org'+index,name,role:'admin',revision:1}))
@@ -28,7 +28,7 @@ test('выбор организации открывает её незаверш
       let data
       if(pathname==='/api/setup')data={required:false}
       if(pathname==='/api/workspace')data={user:{id:'tester'},organizations,channels:[],rubrics:[],templates:[]}
-      if(pathname==='/api/posts'||pathname.includes('revision-tasks'))data=[]
+      if(pathname==='/api/posts'||pathname.includes('revision-tasks')||pathname.endsWith('/process-batches/inputs'))data=[]
       if(pathname.endsWith('/processes'))data={definitions:[],runs:[]}
       if(pathname.endsWith('/process-batches'))data={hasMore:false,batches:[batch]}
       return route.fulfill({status:data===undefined?503:200,json:data??{error:'Источник недоступен'}})

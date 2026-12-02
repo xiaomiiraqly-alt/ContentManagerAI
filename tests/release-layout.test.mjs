@@ -12,11 +12,16 @@ const channels=organizations.map(org=>({id:org.id+'-tg',org_id:org.id,platform:'
 const material={id:'fixture',organization:'parks',platforms:['telegram'],status:'draft',revision:1,
   title:'Учёт зимующих птиц на территории природного парка',body:'В декабре пройдёт учёт птиц.',date:'',tag:'Природа'}
 
-function responseFor(path,screen){
+function responseFor(url,screen){
+  const path=url.pathname
   if(path==='/api/setup')return {required:screen==='#setup'}
   if(path==='/api/workspace')return {user:{id:'fixture'},organizations:screen==='#access'?[]:organizations,channels,rubrics:[],templates:[]}
-  if(path==='/api/posts')return [material,{...material,id:'post-calendar',title:'Итоги полевого учёта',tag:'Наблюдения',
-    date:new Date().toISOString().slice(0,10),status:'published'}]
+  if(path==='/api/posts/window'){
+    const scope=url.searchParams.get('scope')
+    const planned={...material,id:'post-calendar',title:'Итоги полевого учёта',tag:'Наблюдения',
+    date:new Date().toISOString().slice(0,10),status:'published'}
+    return {items:scope==='bank'?[material]:scope==='calendar'?[planned]:[material,planned],next:null}
+  }
   if(path==='/api/analytics/placements')return {materials:1,revisions:1,placements:1,cells:[{day:1,hour:9,count:1}]}
   if(path==='/api/analytics/statistics')return {rows:[],cells:[],hasMore:false}
   if(path==='/api/operations/overview')return {counts:{working:1},rows:[],organizationStats:[]}
@@ -38,7 +43,7 @@ test('рабочие разделы помещаются в окно при дл
     const url=new URL(route.request().url())
     if(url.origin!=='https://planner.test')return route.abort()
     if(url.pathname.startsWith('/api/')){
-      const data=responseFor(url.pathname,screen)
+      const data=responseFor(url,screen)
       const status=screen==='#login' && url.pathname==='/api/workspace'?401:data===undefined?503:200
       return route.fulfill({status,json:data??{error:'Источник недоступен в тестовом окружении'}})
     }
@@ -65,7 +70,16 @@ test('рабочие разделы помещаются в окно при дл
       }
       await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))})
       const dimensions=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth])
-      if(dimensions[1]>width+1)problems.push([screen,...dimensions])
+      if(dimensions[1]>width+1){
+        const elements=await page.evaluate(()=>[...document.querySelectorAll('main *')].filter(el=>{
+          if(el.getBoundingClientRect().right<=innerWidth+1 || !el.getClientRects().length)return false
+          for(let parent=el.parentElement;parent && parent.tagName!=='MAIN';parent=parent.parentElement){
+            if(['auto','scroll','hidden','clip'].includes(getComputedStyle(parent).overflowX))return false
+          }
+          return true
+        }).slice(0,6).map(el=>[el.tagName,el.className,el.textContent.trim().slice(0,30)]))
+        problems.push([screen,...dimensions,elements])
+      }
     }
   }
   t.diagnostic(routes.size+' состояний × 4 ширины')

@@ -70,6 +70,9 @@ test('редирект не выполняется, 429 пригоден для 
     assert.ok(!JSON.stringify(res).includes('fixture-secret'))
   }
   assert.equal(calls,3)
+  const receipt=await requestFreeEditorial(input,{...model,kind:'openrouter',model:'fixture:free',baseUrl:'https://openrouter.ai/api/v1',allowedOrigin:'https://openrouter.ai'},{
+    lookup:async()=>[address],request:mockRequest(200,JSON.stringify({...completion,usage:{total_tokens:12,cost:0.01}}))})
+  assert.equal(receipt.reportedUsd,0.01)
   const bad=await requestFreeEditorial(input,model,{lookup:async()=>[address],request:mockRequest(200,'x'.repeat(1024*1024+1))})
   assert.equal(bad.status,502)
 })
@@ -87,4 +90,20 @@ test('private model service requires exact approved origin and exclusively priva
   assert.equal((await send({...config,localModelOrigin:'http://model:9999'},[privateIP])).status,503)
   assert.equal((await send(config,[privateIP,address])).status,503)
   assert.equal(calls,2)
+})
+
+test('llama.cpp получает схему запрошенных площадок, текстовый этап остаётся свободным',async()=>{
+  const provider={kind:'llama.cpp',baseUrl:'http://127.0.0.1:8009/v1',model:'fixture'}
+  const channels=['telegram','max']
+  const result={body:'Текст',versions:{telegram:'Версия 1',max:'Версия 2'},hashtags:['#Тема']}
+  const json=JSON.stringify({choices:[{message:{content:JSON.stringify(result)}}]})
+  let payload
+  const request=mockRequest(200,json,(_url,_options,body)=>{payload=body})
+  assert.equal((await requestFreeEditorial({...input,action:'generate',channels},provider,{request})).status,200)
+  assert.deepEqual(payload.response_format.json_schema.schema.properties.versions.required,channels)
+  assert.equal(payload.response_format.json_schema.schema.additionalProperties,false)
+  await requestFreeEditorial(input,provider,{request})
+  assert.equal(payload.response_format,undefined)
+  await requestFreeEditorial({...input,action:'generate',channels},model,{lookup:async()=>[address],request})
+  assert.equal(payload.response_format,undefined)
 })

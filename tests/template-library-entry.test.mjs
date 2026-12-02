@@ -9,8 +9,8 @@ import {once} from 'node:events'
 import {spawn} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
 import EmbeddedPostgres from 'embedded-postgres'
-import {Pool} from 'pg'
-import {chromium} from '@playwright/test'
+import {testDatabasePool} from './test-database-pool.mjs'
+import {launchTestBrowser} from './test-browser.mjs'
 
 async function localPort(){
   const socket=createServer()
@@ -26,7 +26,7 @@ test('библиотека шаблонов соблюдает роли и со�
   const pg=new EmbeddedPostgres({databaseDir:join(dir,'pg'),port,user:'postgres',password,persistent:true,initdbFlags:['--encoding=UTF8']})
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const httpPort=await localPort(),url='http://127.0.0.1:'+httpPort
   const server=spawn(process.execPath,['server/app.ts'],{windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,
     DATABASE_URL:'postgresql://postgres:'+password+'@127.0.0.1:'+port+'/postgres',HOST:'127.0.0.1',PORT:String(httpPort),
@@ -35,7 +35,7 @@ test('библиотека шаблонов соблюдает роли и со�
   server.stderr.on('data',chunk=>{log=(log+chunk.toString()).slice(-4000)})
   t.after(async()=>{
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}
-    await pool.end();await pg.stop()
+    await closePool();await pg.stop()
     await rm(dir,{recursive:true,force:true,maxRetries:8,retryDelay:200})
   })
   let ready=false
@@ -52,7 +52,7 @@ test('библиотека шаблонов соблюдает роли и со�
     await pool.query("INSERT INTO memberships VALUES($1,'parks',$2)",[id,role])
     await pool.query("INSERT INTO sessions VALUES($1,$2,now()+interval '1 hour')",[createHash('sha256').update(token).digest('hex'),id])
   }
-  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  const browser=await launchTestBrowser()
   try{
     async function open(token){
       const ctx=await browser.newContext()

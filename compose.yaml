@@ -1,5 +1,9 @@
+x-service-log: &service-log
+  driver: local
+  options: {max-size: "10m", max-file: "5"}
 services:
   db:
+    logging: *service-log
     image: pgvector/pgvector:pg19-bookworm
     environment:
       PGDATA: /var/lib/postgresql/19/docker
@@ -14,8 +18,12 @@ services:
       retries: 20
     restart: unless-stopped
   api:
+    logging: *service-log
     build: {context: ., target: api}
     environment:
+      CONTENT_SECRET_MASTER_KEY: ${CONTENT_SECRET_MASTER_KEY:-}
+      ROTATABLE_SECRET_ALIASES: ${ROTATABLE_SECRET_ALIASES:-}
+      EDITOR_AI_LOCAL_TIMEOUT_SECONDS: ${EDITOR_AI_LOCAL_TIMEOUT_SECONDS:-60}
       AI_GATEWAY_LOCAL_MODEL_ORIGINS: ${AI_GATEWAY_LOCAL_MODEL_ORIGINS:-}
       DATABASE_URL: ${DATABASE_URL:?set PostgreSQL URL for db service}
       BOOTSTRAP_KEY: ${BOOTSTRAP_KEY:?set setup key}
@@ -33,8 +41,12 @@ services:
     volumes: [media:/app/var/private]
     restart: unless-stopped
   worker:
+    logging: *service-log
     build: {context: ., target: worker}
     environment:
+      CONTENT_SECRET_MASTER_KEY: ${CONTENT_SECRET_MASTER_KEY:-}
+      ROTATABLE_SECRET_ALIASES: ${ROTATABLE_SECRET_ALIASES:-}
+      EDITOR_AI_LOCAL_TIMEOUT_SECONDS: ${EDITOR_AI_LOCAL_TIMEOUT_SECONDS:-60}
       AI_GATEWAY_LOCAL_MODEL_ORIGINS: ${AI_GATEWAY_LOCAL_MODEL_ORIGINS:-}
       DATABASE_URL: ${DATABASE_URL:?set PostgreSQL URL for db service}
       FILE_ROOT: /app/var/private
@@ -52,6 +64,7 @@ services:
       - signatures:/var/lib/clamav:ro
     restart: unless-stopped
   snapshot:
+    logging: *service-log
     profiles: ["maintenance"]
     image: pgvector/pgvector:pg19-bookworm
     network_mode: none
@@ -63,12 +76,14 @@ services:
       - database:/snapshot/pg:ro
       - media:/snapshot/files:ro
   signatures-update:
+    logging: *service-log
     profiles: ["maintenance"]
     build: {context: ., target: worker}
     user: clamav
     command: ["freshclam", "--stdout"]
     volumes: [signatures:/var/lib/clamav]
   proxy:
+    logging: *service-log
     profiles: ["https"]
     image: caddy:2-alpine
     command: ["caddy", "reverse-proxy", "--from", "${PUBLIC_HOST:-localhost}", "--to", "api:3000"]

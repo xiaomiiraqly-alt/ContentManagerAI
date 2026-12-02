@@ -1,0 +1,13 @@
+x-media-profiles: &media-profiles
+  environment:
+    MEDIA_MODEL_PROFILES: /opt/cm-models/profiles.json
+  volumes:
+    - type: bind
+      source: ${MEDIA_PROFILE_FILE:?set path to a local media model profile catalog}
+      target: /opt/cm-models/profiles.json
+      read_only: true
+      bind:
+        create_host_path: false
+services:
+  api: *media-profiles
+  worker: *media-profiles

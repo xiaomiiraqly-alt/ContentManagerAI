@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
-import {uploadOriginal} from './Editor'
+import {DocumentPolicy,ReferenceLibrary} from './KnowledgePolicy'
+import {uploadOriginal} from './original-upload'
 
 const editors=['editor','approver','admin']
 
-function Library({organization}){
+function Library({organization,organizations}){
   const base='/organizations/'+encodeURIComponent(organization.id)
   const [catalog,setCatalog]=useState(null)
   const [catalogError,setCatalogError]=useState('')
@@ -17,6 +18,7 @@ function Library({organization}){
   const [uploading,setUploading]=useState(false)
   const [uploaded,setUploaded]=useState(null)
   const [uploadError,setUploadError]=useState('')
+  const [uploadProgress,setUploadProgress]=useState('')
   const uploadedId=uploaded?.id
   const [uploadState,setUploadState]=useState('')
   async function upload(event){
@@ -24,12 +26,13 @@ function Library({organization}){
     event.target.value=''
     if(!file || uploading)return
     if(!/\.(?:pdf|docx|xlsx|txt|html?)$/i.test(file.name)){setUploadError('Выберите PDF, DOCX, XLSX, TXT или HTML.');return}
+    if(file.size>25*1024*1024){setUploadError('Для индексации выберите документ до 25 МБ.');return}
     setUploading(true);setUploadError('')
     try{
-      const data=await uploadOriginal(file,organization.id)
+      const data=await uploadOriginal(file,organization.id,setUploadProgress)
       setUploadState(data.state);setUploaded({id:data.id,name:file.name});setRefresh(n=>n+1)
     }catch(error){setUploadError(error.message)}
-    finally{setUploading(false)}
+    finally{setUploading(false);setUploadProgress('')}
   }
   useEffect(()=>{
     if(!uploadedId || uploadState!=='quarantine')return
@@ -99,12 +102,13 @@ function Library({organization}){
     {!catalog && !catalogError && <p role="status">Загрузка документов…</p>}
     <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button>
     {catalog && <>{catalog.documents.length===0?<p>Проиндексированных документов пока нет.</p>:<ul>
-      {catalog.documents.map(row=><li key={row.id}><a href={'/api/assets/'+encodeURIComponent(row.assetId)+'/download'}>{row.title}</a>
-        {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}</li>)}</ul>}
+      {catalog.documents.map(row=><li key={row.id}><a href={'/api'+base+'/knowledge-documents/'+row.id+'/revisions/'+row.revision+'/pages/1/original'}>{row.title}</a>
+        {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}{row.sourceDate && ' · Документ от '+row.sourceDate}{row.state==='archived'?' · В архиве':''}{row.validUntil && ' · По '+row.validUntil}{row.note && <p>{row.note}</p>}
+        {row.owner===organization.id && organization.role==='admin' && <DocumentPolicy key={row.policyRevision} document={row} organization={organization} organizations={organizations} onSaved={()=>setRefresh(n=>n+1)}/>}</li>)}</ul>}
       {editors.includes(organization.role) && <details><summary>Добавить документ или редакцию</summary>
         <div className="fields"><label>Загрузить файл на проверку<input type="file" accept=".pdf,.docx,.xlsx,.txt,.htm,.html" disabled={uploading}
-          onChange={upload}/><small>PDF, DOCX, XLSX, TXT или HTML, до 20 МБ</small></label>
-          {uploading && <p role="status">Загрузка файла…</p>}
+          onChange={upload}/><small>PDF, DOCX, XLSX, TXT или HTML, до 25 МБ</small></label>
+          {uploading && <p role="status">{uploadProgress || 'Загрузка файла…'}</p>}
           {uploaded && <p role="status">{uploaded.name} · {catalog.assets.some(row=>row.id===uploaded.id)?'Доступен для индексации':
             uploadState==='quarantine'?'На проверке':uploadState==='clean'?'Проверен, обновите список файлов':'Файл недоступен для индексации'}</p>}
           {uploaded && asset!==uploaded.id && catalog.assets.some(row=>row.id===uploaded.id) &&
@@ -116,7 +120,7 @@ function Library({organization}){
         </div>
         <form className="fields" onSubmit={indexDocument}><fieldset disabled={indexing}>
           <label>Документ<select value={documentId} onChange={event=>choose(event.target.value)}><option value="">Новый документ</option>
-            {catalog.documents.map(row=><option key={row.id} value={row.id}>{row.title} · ред. {row.revision}</option>)}</select></label>
+            {catalog.documents.filter(row=>row.owner===organization.id).map(row=><option key={row.id} value={row.id}>{row.title} · ред. {row.revision}</option>)}</select></label>
           <label>Название документа<input required maxLength={200} value={title} onChange={event=>setTitle(event.target.value)}/></label>
           <label>Проверенный файл<select required value={asset} onChange={event=>setAsset(event.target.value)}>
             <option value="">Выберите файл</option>{catalog.assets.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
@@ -125,6 +129,7 @@ function Library({organization}){
         </fieldset></form>
         {indexError && <p role="alert">{indexError}</p>}{notice && <p role="status">{notice}</p>}
       </details>}</>}
+    <ReferenceLibrary organization={organization}/>
     <form className="fields" onSubmit={search}>
       <label>Поиск по страницам документов<input maxLength={500} value={q} onChange={event=>{setQ(event.target.value);resetSearch()}}/></label>
       <label>Способ поиска<select value={mode} onChange={event=>{setMode(event.target.value);resetSearch()}}>
@@ -146,5 +151,5 @@ export function KnowledgeDocuments({organization,organizations=[]}){
   const active=key==='all'?(organizations.find(row=>row.id===selected)??organizations[0]):organizations.find(row=>row.id===key)
   return <>{key==='all' && organizations.length>0 && <label className="planning-scope">Организация базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
     {organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
-    {active?<Library key={active.id} organization={active}/>:<p>Нет доступной организации.</p>}</>
+    {active?<Library key={active.id} organization={active} organizations={organizations}/>:<p>Нет доступного организации.</p>}</>
 }

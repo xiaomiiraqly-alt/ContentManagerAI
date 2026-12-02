@@ -28,7 +28,7 @@ export async function verifyReportDownloads(page){
   assert.match(exportScope,/02\.02\.2026 — 05\.02\.2026/)
   assert.match(exportScope,/VK/)
   assert.match(exportScope,/от 24 до 48 часов/)
-  await panel.locator('tbody tr td').nth(1).filter({hasText:/^0$/}).waitFor()
+  await panel.getByLabel('Таблица показателей размещений',{exact:true}).locator('tbody tr td').nth(1).filter({hasText:/^0$/}).waitFor()
   await panel.getByText('Редакционная сводка по площадкам и рубрикам').click()
   const summary=panel.locator('details tbody tr').filter({hasText:'Площадка'})
   await summary.waitFor()

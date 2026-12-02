@@ -5,7 +5,7 @@ import {mkdtemp,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
-import {Pool} from 'pg'
+import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import Fastify from 'fastify'
 import EmbeddedPostgres from 'embedded-postgres'
@@ -23,11 +23,11 @@ test('архивная тема создаёт один черновик на д
   })
   await pg.initialise()
   await pg.start()
-  const pool=new Pool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
+  const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const app=Fastify()
   t.after(async()=>{
     await app.close()
-    await pool.end()
+    await closePool()
     await pg.stop()
   })
   for(const name of ['001','012','050']){

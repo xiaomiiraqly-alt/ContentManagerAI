@@ -1,6 +1,7 @@
 import {extname,posix} from 'node:path'
 import {inflateRawSync,crc32} from 'node:zlib'
 import sax from 'sax'
+import {recoverRuledPages} from './pdf-table-grid.mjs'
 import {extractPdfPages} from './pdf-pages.mjs'
 import {recognizePdfScans} from './knowledge-pdf-ocr.mjs'
 import {extractSourcePage} from './source-pages.mjs'
@@ -16,7 +17,7 @@ function decode(bytes){
 }
 
 // Inspect the ZIP directory first; inflate only the requested local XML part with a hard output cap.
-function archive(data){
+function archive(data,names){
   let end=data.length-22
   const earliest=Math.max(0,end-65535)
   while(end>=earliest && (data.readUInt32LE(end)!==0x06054b50 || end+22+data.readUInt16LE(end+20)!==data.length))end--
@@ -41,6 +42,7 @@ function archive(data){
     at=next
   }
   if(at!==end)invalid()
+  if(names)names.push(...entries.keys())
   return function part(name,optional=false){
     const row=entries.get(name)
     if(!row){if(optional)return null;invalid()}
@@ -85,18 +87,35 @@ function collector(){
 
 function word(part){
   const out=collector()
+  const tables={},stack=[]
   let section=false
   xml(part('word/document.xml'),(tag,attr,path)=>{
+    if(tag==='tbl'){const data={caption:'Таблица Word',rows:[]};(tables[out.pages.length+1]??=[]).push(data);stack.push({data,columns:new Map()})}
+    const table=stack.at(-1),value=attr['w:val']??attr.val
+    if(table && tag==='tr'){table.row=[];table.col=0;table.data.rows.push(table.row)}
+    if(table && tag==='tc')table.cell={text:'',colspan:1}
+    if(table?.cell && tag==='gridSpan')table.cell.colspan=Math.max(1,Math.min(16384,Number(value)||1))
+    if(table?.cell && tag==='vMerge')table.cell.merge=value||'continue'
     if(tag==='br'&&Object.entries(attr).some(([k,v])=>k.split(':').pop()==='type'&&v==='page'))out.finish()
     else if(tag==='br'||tag==='cr')out.add('\n')
     else if(tag==='tab')out.add('\t')
     if(tag==='sectPr'&&path.includes('pPr'))section=true
   },(tag,path)=>{
+    const table=stack.at(-1)
+    if(table?.cell && tag==='p')table.cell.text+=' '
+    if(table?.cell && tag==='tc'){
+      const cell=table.cell;cell.text=cell.text.trim()
+      if(cell.merge==='continue' && table.columns.has(table.col))table.columns.get(table.col).rowspan=(table.columns.get(table.col).rowspan||1)+1
+      else {table.row.push(cell);if(cell.merge==='restart')table.columns.set(table.col,cell);else table.columns.delete(table.col)}
+      table.col+=cell.colspan;delete cell.merge;table.cell=null
+    }
+    if(tag==='tbl')stack.pop()
     if(tag==='p'){out.add(path.includes('tc')?' ':'\n');if(section){out.finish();section=false}}
     if(tag==='tc')out.add('\t')
     if(tag==='tr')out.add('\n')
-  },(text,path)=>{if(path.at(-1)==='t')out.add(text)})
+  },(text,path)=>{if(path.at(-1)==='t'){out.add(text);if(stack.at(-1)?.cell)stack.at(-1).cell.text+=text}})
   out.finish()
+  Object.defineProperty(out.pages,'tables',{value:tables})
   return out.pages
 }
 
@@ -126,17 +145,22 @@ function spreadsheet(part){
       (text,path)=>{if(path.at(-1)==='t'&&!path.includes('rPh'))current.push(text)})
   }
   const out=collector()
+  const tables={}
+  let tableCells=0,mergeChecks=0
   for(const sheet of sheets){
     out.add((sheet.name||'')+'\n')
-    let cell=null,column=0
+    const rows=[],merges=[]
+    let cell=null,column=0,row=0,current
+    tables[out.pages.length+1]=[{caption:sheet.name,rows}]
     xml(part(sheet.path),(tag,a)=>{
-      if(tag==='row')column=0
+      if(tag==='row'){column=0;row=Number(a.r)||row+1;current=[];rows.push(current)}
+      if(tag==='mergeCell' && a.ref)merges.push(a.ref)
       if(tag!=='c')return
       const letters=a.r?.match(/^([A-Z]{1,3})[1-9]\d*$/)?.[1]
       const at=letters?[...letters].reduce((n,c)=>26*n+c.charCodeAt(0)-64,0):column+1
       if(at<=column||at>16384)invalid()
       out.add('\t'.repeat(at-column-(column?0:1)));column=at
-      cell={type:a.t,fragments:[]}
+      cell={type:a.t,fragments:[],address:a.r,col:column}
     },tag=>{
       if(tag==='c'&&cell){
         let value=cell.fragments.join('')
@@ -144,14 +168,30 @@ function spreadsheet(part){
           if(!/^\d+$/.test(value)||shared[Number(value)]===undefined)invalid()
           value=shared[Number(value)]
         }
+        if(current){tableCells+=Math.max(1,cell.col-current.length);if(tableCells>100000)limit();while(current.length<cell.col-1)current.push({text:''});current.push({text:value,address:cell.address,row,col:cell.col})}
         out.add(value);cell=null
       }
       if(tag==='row')out.add('\n')
     },(text,path)=>{
       if(cell && (path.at(-1)==='v'||(cell.type==='inlineStr'&&path.at(-1)==='t'&&!path.includes('rPh'))))cell.fragments.push(text)
     })
+    const points=new Map(rows.flat().filter(c=>c.address).map(c=>[c.address,c]))
+    for(const range of merges){
+      const [from,to]=range.split(':'),anchor=points.get(from),end=to?.match(/^([A-Z]+)([0-9]+)$/)
+      if(!anchor||!end)continue
+      const endCol=[...end[1]].reduce((n,c)=>26*n+c.charCodeAt(0)-64,0),endRow=Number(end[2])
+      anchor.colspan=endCol-anchor.col+1;anchor.rowspan=endRow-anchor.row+1
+      for(const line of rows){
+        if(++mergeChecks>1000000)limit()
+        const index=line.find(c=>c.row)?.row
+        if(index<anchor.row||index>endRow||!index)continue
+        for(let i=anchor.col-1;i<Math.min(line.length,endCol);i++)if(line[i]!==anchor)line[i].covered=true
+      }
+    }
+    tables[out.pages.length+1][0].rows=rows.map(line=>line.filter(c=>!c.covered).map(({text,colspan,rowspan})=>({text,colspan,rowspan})))
     out.finish()
   }
+  Object.defineProperty(out.pages,'tables',{value:tables})
   return out.pages
 }
 
@@ -173,11 +213,26 @@ function logicalParts(value,html){
 
 export async function extractKnowledgePages(bytes,name){
   if(!(bytes instanceof Uint8Array)||!bytes.length)invalid()
-  if(bytes.length>20*MiB)limit()
+  if(bytes.length>25*MiB)limit()
   const extension=extname(String(name)).toLowerCase(),data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)
   if(extension==='.pdf'){
     const pages=await extractPdfPages(data)
-    return pages.some(page=>!page.trim())?recognizePdfScans(data,pages):pages
+    const result=pages.some(page=>!page.trim())?await recognizePdfScans(data,pages):pages
+    const tables={}
+    for(const [index,text] of result.entries()){
+      let rows=[]
+      const flush=()=>{if(rows.length>=2)(tables[index+1]??=[]).push({caption:'Таблица по расположению колонок PDF',rows});rows=[]}
+      for(const line of text.split('\n')){
+        if(!line.trim())continue
+        const cells=line.trim().split(/\t+| {2,}/)
+        if(cells.length>=2 && cells.length<=100)rows.push(cells.map(text=>({text})));else flush()
+      }
+      flush()
+    }
+    Object.assign(tables,result.scanTables||{})
+    await recoverRuledPages(data,result,tables)
+    Object.defineProperty(result,'tables',{value:tables})
+    return result
   }
   if(extension==='.docx')return word(archive(data))
   if(extension==='.xlsx')return spreadsheet(archive(data))
@@ -190,4 +245,16 @@ export async function extractKnowledgePages(bytes,name){
     return logicalParts(text,true)
   }
   fail(422,'Поддерживаются PDF, DOCX, XLSX, TXT и HTML.')
+}
+
+export function intakeZipParts(bytes){
+  const names=[],part=archive(bytes,names)
+  if(names.length>100)limit()
+  const excerpts=[]
+  for(const name of names.filter(n=>/\.(?:txt|csv|tsv|md|html?)$/i.test(n)).slice(0,20)){
+    const value=part(name)
+    const text=/\.html?$/i.test(name)?extractSourcePage({raw:Buffer.from(value),contentType:'text/html'}).text:value
+    if(text.trim())excerpts.push({name,text:text.slice(0,8000)})
+  }
+  return excerpts
 }

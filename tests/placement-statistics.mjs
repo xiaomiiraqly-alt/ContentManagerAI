@@ -54,7 +54,7 @@ export async function verifyPlacementStatistics(page,path,revision,channel){
 }
 export async function verifyStatisticsReport(page,url,organization){
   const panel=page.getByRole('region',{name:'Показатели размещений',exact:true})
-  const row=panel.locator('tbody tr')
+  const row=panel.getByLabel('Таблица показателей размещений',{exact:true}).locator('tbody tr')
   await row.getByText('Нет снимка',{exact:true}).waitFor()
   const dates=page.locator('input[type=date]')
   await dates.nth(1).fill('2026-02-05')

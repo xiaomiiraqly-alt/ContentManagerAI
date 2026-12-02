@@ -30,6 +30,8 @@ export function registerEditorialProcesses(app,db,user,fail){
       }
       const runs=(await tx.execute(sql`SELECT id,definition_id,definition_revision,blueprint,input,state,paused,revision,
         to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+        (SELECT jsonb_agg(j ORDER BY j.id DESC) FROM (SELECT id,step,state,happened_at FROM process_step_events WHERE run_id=r.id ORDER BY id DESC LIMIT 200) j) AS journal,
+        (SELECT jsonb_agg(op ORDER BY op.started_at DESC) FROM (SELECT id,process_step_id,started_at,model,tokens,response_status FROM ai_operations WHERE process_run_id=r.id AND org_id=r.org_id ORDER BY started_at DESC LIMIT 200) op) AS usage,
         coalesce((SELECT jsonb_agg(jsonb_build_object('revision',h.revision,'input',h.input,'steps',h.steps,'changed_at',h.changed_at) ORDER BY h.revision DESC)
           FROM editorial_process_input_history h WHERE h.run_id=r.id),'[]'::jsonb) AS revisions FROM editorial_process_runs r
         WHERE org_id=${org} ${filter} ORDER BY r.created_at DESC,r.id LIMIT 51`)).rows
@@ -48,7 +50,8 @@ export function registerEditorialProcesses(app,db,user,fail){
     const error=validateProcess(input.blueprint)
     if(error)fail(422,error)
     return db.transaction(async tx=>{
-      await access(tx,req,actor,true)
+      const role=await access(tx,req,actor,true)
+      if(input.blueprint.trigger==='calendar' && role!=='admin')fail(403,'Для запуска по календарю требуются права администратора')
       const body=JSON.stringify(input.blueprint)
       const saved=input.revision===0?await tx.execute(sql`INSERT INTO editorial_processes(id,org_id,blueprint) VALUES(${input.id},${org},${body}::jsonb)
         ON CONFLICT DO NOTHING RETURNING revision`):await tx.execute(sql`UPDATE editorial_processes SET blueprint=${body}::jsonb,revision=revision+1,updated_at=now()
@@ -58,6 +61,7 @@ export function registerEditorialProcesses(app,db,user,fail){
         if(same)return {id:input.id,revision:same.revision}
         fail(409,'Сценарий изменён. Обновите список.')
       }
+      await tx.execute(sql`UPDATE editorial_processes SET trigger_owner=${input.blueprint.trigger==='calendar'?actor.id:null} WHERE id=${input.id}`)
       return {id:input.id,revision:saved.rows[0].revision}
     })
   })
@@ -83,21 +87,23 @@ export function registerEditorialProcesses(app,db,user,fail){
   })
   app.post(base+'/runs/:run',async req=>{
     const actor=await user(req),org=req.params.id,id=uuid.parse(req.params.run)
-    const action=z.object({revision,action:z.enum(['approve','retry','pause','resume','change-input']),input:z.string().max(8000).optional(),step:z.string().max(80).optional(),result:z.string().max(8000).optional()}).parse(req.body)
+    const action=z.object({revision,action:z.enum(['approve','retry','pause','resume','hold-step','release-step','change-input']),input:z.string().max(8000).optional(),step:z.string().max(80).optional(),result:z.string().max(8000).optional()}).parse(req.body)
     return db.transaction(async tx=>{
       const role=await access(tx,req,actor,true)
       const run=(await tx.execute(sql`SELECT * FROM editorial_process_runs WHERE id=${id} AND org_id=${org} FOR UPDATE`)).rows[0]
       if(!run)fail(404,'Запуск недоступен')
+      if(run.cancelled)fail(409,'Сценарий отменён. Для повтора откройте очередь работ')
       if(run.batch_id){
-        const batch=(await tx.execute(sql`SELECT cancelled FROM editorial_process_batches WHERE id=${run.batch_id}`)).rows[0]
+        const batch=(await tx.execute(sql`SELECT cancelled,paused FROM editorial_process_batches WHERE id=${run.batch_id}`)).rows[0]
         if(!batch || batch.cancelled)fail(409,'Пакет отменён')
+        if(batch.paused)fail(409,'Сначала продолжите пакет')
       }
       if(run.revision!==action.revision)fail(409,'Состояние запуска изменилось')
       let state=run.state,paused=run.paused
       if(action.action==='pause'){
         paused=true
         for(const [key,step] of Object.entries(state)){
-          if(step.status==='running')state[key]={status:'queued',prompt:step.prompt,model:step.model,promptVersion:step.promptVersion}
+          if(step.status==='running')state[key]={...step,status:'queued',leaseToken:null}
         }
       }
       else if(action.action==='resume')paused=false
@@ -113,7 +119,7 @@ export function registerEditorialProcesses(app,db,user,fail){
         const replaced={}
         for(const key of affected){
           if(state[key])replaced[key]=state[key]
-          state[key]={status:'pending'}
+          state[key]=state[key]?.held?{status:'pending',held:true}:{status:'pending'}
         }
         await tx.execute(sql`INSERT INTO editorial_process_input_history(run_id,revision,input,steps,changed_by)
           VALUES(${id},${run.revision},${run.input},${JSON.stringify(replaced)}::jsonb,${actor.id})`)
@@ -122,10 +128,24 @@ export function registerEditorialProcesses(app,db,user,fail){
         const step=run.blueprint.steps.find(step=>step.id===action.step)
         if(paused||!step)fail(409,'Этап недоступен')
         const previous=state[step.id]
-        if(action.action==='approve'){
+        if(action.action==='hold-step'){
+          if(['done','skipped'].includes(previous.status))fail(409,'Этап уже завершён')
+          previous.held=true
+        }else if(action.action==='release-step'){
+          if(!previous.held)fail(409,'Этап уже выполняется без паузы')
+          delete previous.held
+        }else if(previous.held)fail(409,'Сначала продолжите ветвь')
+        else if(action.action==='approve'){
           if(!['approver','admin'].includes(role))fail(403,'Нужны права согласования')
           if(step.kind!=='approval'||previous?.status!=='waiting'||!action.result?.trim())fail(409,'Этап не готов к подтверждению')
-          state[step.id]={status:'done',result:action.result,approvedBy:actor.id,approvedAt:new Date().toISOString()}
+          let approvedMaterialRevision=null
+          if(run.blueprint.steps.some(s=>s.kind==='delivery' && s.needs.includes(step.id))){
+            const approved=(await tx.execute(sql`SELECT m.revision FROM materials m JOIN material_approvals h ON h.material_id=m.id AND h.revision=m.revision
+              WHERE m.id=${run.source_material_id} AND m.org_id=${org} AND m.content->>'status'='ready' FOR SHARE OF m,h`)).rows[0]
+            if(!approved)fail(409,'Сначала согласуйте текущую версию материала в карточке')
+            approvedMaterialRevision=approved.revision
+          }
+          state[step.id]={status:'done',result:action.result,approvedBy:actor.id,approvedAt:new Date().toISOString(),approvedMaterialRevision}
         }else{
           if(previous?.status!=='failed')fail(409,'Повтор доступен для этапа с ошибкой')
           state[step.id]={status:'pending'}

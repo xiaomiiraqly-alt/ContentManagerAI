@@ -1,19 +1,34 @@
+import {inspectFreeModels} from './free-ai-transport.mjs'
 import {createHash,randomUUID} from 'node:crypto'
+import {readManagedSecret} from './managed-secrets.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
-const kinds=['openai-compatible','groq','zai','openrouter','gemini','cloudflare','ollama','llama.cpp','searxng','tavily','exa']
-const localKinds=new Set(['ollama','llama.cpp','searxng'])
+const kinds=['openai-compatible','groq','zai','openrouter','gemini','cloudflare','ollama','llama.cpp','searxng','tavily','exa','comfyui','local-cli']
+const localKinds=new Set(['ollama','llama.cpp','searxng','comfyui','local-cli'])
 const searchKinds=new Set(['searxng','tavily','exa'])
 const imageSearchKinds=new Set(['searxng','tavily'])
 const uuid=z.uuid().transform(id=>id.toLowerCase())
 const operation=z.string().regex(/^[a-z][a-z0-9-]{0,63}$/)
 const routeSchema=z.strictObject({operation,model:z.string().trim().min(1).max(200),priority:z.number().int().min(0).max(10000),
   allowExternal:z.boolean(),freeConfirmed:z.boolean()})
+const controlFields={
+  temperature:z.number().min(0).max(2).optional(),contextTokens:z.number().int().min(128).max(2000000).optional(),
+  outputTokens:z.number().int().positive().max(131072).optional(),concurrency:z.number().int().positive().max(1000).optional(),
+  requestsMinute:z.number().int().nonnegative().optional(),requestsDay:z.number().int().nonnegative().optional(),
+  tokensMinute:z.number().int().nonnegative().optional(),tokensDay:z.number().int().nonnegative().optional()
+}
+const validContext=v=>!v.outputTokens || !v.contextTokens || v.outputTokens<v.contextTokens
+const modelControls=z.strictObject(controlFields).refine(validContext)
+const modelOptions=z.strictObject({...controlFields,quotaAccount:z.string().trim().max(80).optional(),
+  tariffSource:z.url({protocol:/^https$/}).max(2048).optional(),checkedOn:z.iso.date().optional(),
+  remainingUsd:z.number().nonnegative().finite().optional(),
+  byModel:z.record(z.string().trim().min(1).max(200),modelControls).optional()
+}).refine(v=>validContext(v)&&Object.entries(v.byModel||{}).length<=100&&Object.values(v.byModel||{}).every(m=>validContext({...v,...m})))
 const providerSchema=z.strictObject({revision:z.number().int().min(0),name:z.string().trim().min(1).max(160),kind:z.enum(kinds),
   baseUrl:z.string().trim().min(1).max(2048),local:z.boolean(),enabled:z.boolean(),freeConfirmed:z.boolean(),
   keyAlias:z.string().regex(/^(?:[A-Z][A-Z0-9_]{0,39})?$/).default(''),
-  requestLimit:z.number().int().min(0).max(1000000000),windowSeconds:z.number().int().min(1).max(31536000),routes:z.array(routeSchema).max(100)})
+  modelOptions:modelOptions.optional(),requestLimit:z.number().int().min(0).max(1000000000),windowSeconds:z.number().int().min(1).max(31536000),routes:z.array(routeSchema).max(100)})
 
 function reject(statusCode,message){throw Object.assign(new Error(message),{statusCode})}
 const mark=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0,32).toUpperCase()
@@ -30,7 +45,7 @@ function privateEndpoint(url,kind,env){
   if(host==='127.0.0.1'||host==='[::1]')return true
   if(kind!=='searxng'){
     const allowed=String(env.AI_GATEWAY_LOCAL_MODEL_ORIGINS??'').split(/[\s,]+/).map(safeOrigin)
-    return ['llama.cpp','ollama'].includes(kind) && allowed.includes(url.origin)
+    return ['llama.cpp','ollama','comfyui'].includes(kind) && allowed.includes(url.origin)
   }
   if(host==='localhost'||/^127\.\d+\.\d+\.\d+$/.test(host))return true
   const allowed=String(env.AI_GATEWAY_LOCAL_ORIGINS??'').split(/[\s,]+/).map(safeOrigin)
@@ -43,7 +58,7 @@ function cleanUrl(input){
   if(url.username||url.password||url.search||url.hash||!['https:','http:'].includes(url.protocol))reject(422,'Адрес API должен быть без ключей, паролей, query и фрагмента')
   if(!input.local && url.protocol!=='https:')reject(422,'Внешний API требует HTTPS')
   if(input.local && (!localKinds.has(input.kind)||input.keyAlias))reject(422,'Для локального маршрута выберите локальный обработчик без внешнего ключа')
-  if(!input.local && ['ollama','llama.cpp'].includes(input.kind))reject(422,'Укажите локальное подключение модели')
+  if(!input.local && ['ollama','llama.cpp','local-cli','comfyui'].includes(input.kind))reject(422,'Укажите локальное подключение модели')
   return url.href.replace(/\/+$/,'')
 }
 
@@ -53,7 +68,7 @@ function bindings(provider,env){
   const origin=new URL(provider.base_url).origin
   const allowedOrigin=safeOrigin(env[originRef])
   return {originRef,keyRef,allowedOrigin,originApproved:allowedOrigin===origin,
-    keyConfigured:Boolean(keyRef && Object.hasOwn(env,keyRef) && typeof env[keyRef]==='string' && env[keyRef].trim())}
+    keyConfigured:Boolean(keyRef && readManagedSecret(env,keyRef)?.trim())}
 }
 
 async function member(tx,org,actor,admin){
@@ -87,8 +102,17 @@ async function reviewerConflict(tx,org,model,op,except=null){
 
 function policy(provider,route,env){
   if(!provider.enabled)return 'disabled'
+  const mediaKinds={vision:['ollama','llama.cpp'],ocr:['local-cli','ollama','llama.cpp'],asr:['local-cli'],'image-generation':['local-cli','comfyui'],'video-generation':['comfyui']}
+  if(mediaKinds[route.operation] && (!provider.local || !mediaKinds[route.operation].includes(provider.kind)))return 'policy'
+  if(['comfyui','local-cli'].includes(provider.kind) && !mediaKinds[route.operation])return 'policy'
   if(route.operation==='embeddings' && (!provider.local || !['ollama','llama.cpp'].includes(provider.kind)))return 'policy'
   if(route.operation==='image-search'&&!imageSearchKinds.has(provider.kind))return 'policy'
+  const verified=provider.account_snapshot
+  if(!provider.local && verified?.revision===provider.revision){
+    if(verified.positiveChargeUsd>0)return 'policy'
+    const price=verified.modelPrices?.find(p=>p.model===route.model)
+    if(price && (price.inputUsdPerToken>0 || price.outputUsdPerToken>0))return 'policy'
+  }
   const bound=bindings(provider,env)
   if(provider.local){
     if(!localKinds.has(provider.kind)||!privateEndpoint(new URL(provider.base_url),provider.kind,env)||provider.key_alias)return 'policy'
@@ -104,8 +128,8 @@ function policy(provider,route,env){
 
 function descriptor(p,r,env){
   const bound=bindings(p,env)
-  return {id:p.id,revision:p.revision,name:p.name,kind:p.kind,baseUrl:p.base_url,local:p.local,model:r.model,
-    localModelOrigin:p.local && ['ollama','llama.cpp'].includes(p.kind) && privateEndpoint(new URL(p.base_url),p.kind,env) ? new URL(p.base_url).origin : '',
+  return {id:p.id,revision:p.revision,name:p.name,kind:p.kind,baseUrl:p.base_url,local:p.local,model:r.model,modelOptions:{...p.model_options,...p.model_options?.byModel?.[r.model]},
+    localModelOrigin:p.local && ['ollama','llama.cpp','comfyui'].includes(p.kind) && privateEndpoint(new URL(p.base_url),p.kind,env) ? new URL(p.base_url).origin : '',
     priority:r.priority,operation:r.operation,freeConfirmed:p.local||(p.free_confirmed&&r.freeConfirmed),
     allowExternal:r.allowExternal,allowedOrigin:bound.originApproved?bound.allowedOrigin:''}
 }
@@ -131,7 +155,7 @@ export async function listFreeAiRoutes(db,{org,actor,operation:op,model='',env=p
   })
 }
 
-export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,model,env=process.env}){
+export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,model,tokens=0,env=process.env}){
   return db.transaction(async tx=>{
     await member(tx,org,actor,false)
     // Keep changing operation assignments and reserving a reviewer mutually consistent.
@@ -145,15 +169,68 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
     if(await reviewerConflict(tx,org,model,op))return {ok:false,reason:'policy'}
     const window=await usage(tx,p)
     if(window.exhausted)return {ok:false,reason:'quota',retryAt:window.resetsAt}
+    if(!Number.isSafeInteger(tokens)||tokens<0)reject(422,'Некорректный резерв токенов')
+    const group=p.model_options?.quotaAccount
+    let members=[p]
+    if(group){
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${org}),hashtext(${group}))`)
+      members=(await tx.execute(sql`SELECT * FROM free_ai_providers WHERE org_id=${org} AND model_options->>'quotaAccount'=${group}`)).rows
+    }
+    const ids=sql.join(members.map(m=>sql`${m.id}::uuid`),sql`,`)
+    const counters=async onlyModel=>(await tx.execute(sql`SELECT count(*) FILTER(WHERE completed_at IS NULL AND reserved_at>now()-interval '30 minutes') AS concurrency,
+      count(*) FILTER(WHERE reserved_at>now()-interval '1 minute') AS "requestsMinute",count(*) AS "requestsDay",
+      coalesce(sum(reserved_tokens) FILTER(WHERE reserved_at>now()-interval '1 minute'),0) AS "tokensMinute",
+      coalesce(sum(reserved_tokens),0) AS "tokensDay" FROM free_ai_reservations
+      WHERE provider_id IN (${ids}) AND (${onlyModel}::text IS NULL OR model=${onlyModel}) AND reserved_at>now()-interval '1 day'`)).rows[0]
+    for(const onlyModel of [null,model]){
+      const controls=members.map(member=>onlyModel?member.model_options?.byModel?.[onlyModel]:member.model_options).filter(Boolean)
+      const keys=['concurrency','requestsMinute','requestsDay','tokensMinute','tokensDay']
+      if(!controls.some(c=>keys.some(k=>c[k]!=null)))continue
+      const used=await counters(onlyModel)
+      let retry=0
+      for(const key of keys){
+        const limits=controls.map(c=>c[key]).filter(n=>n!=null)
+        if(!limits.length)continue
+        const cap=Math.min(...limits),weight=key.startsWith('tokens')?tokens:1
+        const shortage=Number(used[key])+weight-cap
+        if(shortage<=0)continue
+        // Determine when enough reservations leave this sliding window to admit the request.
+        const seconds=key.endsWith('Day')?86400:key==='concurrency'?1800:60
+        const amount=key.startsWith('tokens')?sql`reserved_tokens`:sql`1`
+        const released=(await tx.execute(sql`SELECT reserved_at+${seconds}*interval '1 second' AS available FROM (
+          SELECT reserved_at,id,sum(${amount}) OVER(ORDER BY reserved_at,id) AS freed FROM free_ai_reservations
+          WHERE provider_id IN (${ids}) AND (${onlyModel}::text IS NULL OR model=${onlyModel}) AND reserved_at>now()-${seconds}*interval '1 second'
+            AND (${key}!='concurrency' OR completed_at IS NULL)
+        ) slots WHERE freed>=${shortage} ORDER BY reserved_at,id LIMIT 1`)).rows[0]
+        const next=key==='concurrency'?Date.now()+60000:released?new Date(released.available).getTime():Date.now()+seconds*1000
+        retry=Math.max(retry,next)
+      }
+      if(retry)return {ok:false,reason:'quota',retryAt:new Date(retry)}
+    }
     const requestId=randomUUID()
     await tx.execute(sql`INSERT INTO free_ai_reservations(id,provider_id,provider_revision,actor_id,operation,model) VALUES(
       ${requestId},${id},${revision},${actor},${op},${model})`)
+    if(tokens)await tx.execute(sql`UPDATE free_ai_reservations SET reserved_tokens=${tokens} WHERE id=${requestId}`)
     await tx.execute(sql`UPDATE free_ai_providers SET last_reserved_at=clock_timestamp() WHERE id=${id}`)
     const bound=bindings(p,env)
-    return {ok:true,requestId,route:{...descriptor(p,r,env),apiKey:p.local||!bound.keyRef?'':env[bound.keyRef]}}
+    return {ok:true,requestId,route:{...descriptor(p,r,env),apiKey:p.local||!bound.keyRef?'':readManagedSecret(env,bound.keyRef)}}
   })
 }
 
+export async function finishFreeAiRoute(db,reservation,tokens,limits,reportedUsd){
+  if(!reservation?.requestId)return
+  const actual=Number.isSafeInteger(tokens)&&tokens>=0?tokens:null
+  await db.execute(sql`UPDATE free_ai_reservations SET completed_at=now(),reserved_tokens=coalesce(${actual}::bigint,reserved_tokens)
+    WHERE id=${reservation.requestId} AND completed_at IS NULL`)
+  const hasCost=Number.isFinite(reportedUsd)&&reportedUsd>=0
+  if((limits||hasCost) && reservation.route){
+    const checkedAt=new Date().toISOString()
+    const snapshot=JSON.stringify({revision:reservation.route.revision,...(limits?{limits,limitsCheckedAt:checkedAt}:{}),
+      ...(hasCost?{lastChargeUsd:reportedUsd,chargeCheckedAt:checkedAt}:{}),...(reportedUsd>0?{positiveChargeUsd:reportedUsd}:{})})
+    await db.execute(sql`UPDATE free_ai_providers SET account_snapshot=coalesce(account_snapshot,'{}'::jsonb)||${snapshot}::jsonb
+      WHERE id=${reservation.route.id} AND revision=${reservation.route.revision}`)
+  }
+}
 export async function recordFreeAiRateLimit(db,{org,id,revision,retryAfterSeconds}){
   const seconds=Number.isFinite(retryAfterSeconds)&&retryAfterSeconds>0?Math.min(31536000,Math.ceil(retryAfterSeconds)):null
   const result=await db.execute(sql`UPDATE free_ai_providers SET cooldown_until=greatest(cooldown_until,
@@ -175,10 +252,29 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
         const routes=(await tx.execute(sql`SELECT ${routeFields} FROM free_ai_routes r WHERE provider_id=${row.id} ORDER BY operation,priority,model`)).rows
         providers.push({id:row.id,name:row.name,kind:row.kind,baseUrl:row.base_url,local:row.local,enabled:row.enabled,
           freeConfirmed:row.free_confirmed,keyAlias:row.key_alias,keyRef,keyConfigured,originRef,originApproved,revision:row.revision,
-          requestLimit:row.request_limit,windowSeconds:row.window_seconds,...await usage(tx,row),routes})
+          accountSnapshot:row.account_snapshot?.revision===row.revision?row.account_snapshot:null,modelOptions:row.model_options||{},requestLimit:row.request_limit,windowSeconds:row.window_seconds,...await usage(tx,row),routes})
       }
       return {freeOnly:true,providers}
     })
+  })
+  app.post(base+'/:provider/models',async req=>{
+    const actor=await user(req),org=req.params.id,id=uuid.parse(req.params.provider)
+    const result=await db.transaction(async tx=>{
+      await member(tx,org,actor.id,true)
+      const p=(await tx.execute(sql`SELECT * FROM free_ai_providers WHERE id=${id} AND org_id=${org} FOR SHARE`)).rows[0]
+      if(!p)fail(404,'Поставщик недоступен')
+      const routes=(await tx.execute(sql`SELECT ${routeFields} FROM free_ai_routes r WHERE provider_id=${id} ORDER BY priority,model`)).rows
+      const route=routes.find(r=>!policy({...p,account_snapshot:null},r,env))
+      if(!route)fail(409,'Включите разрешённый бесплатный маршрут.')
+      const binding=bindings(p,env)
+      return {config:{...descriptor(p,route,env),apiKey:p.local||!binding.keyRef?'':readManagedSecret(env,binding.keyRef)},configured:routes.map(r=>r.model)}
+    })
+    const answer=await inspectFreeModels(result.config)
+    if(answer.status!==200)fail(answer.status,answer.error)
+    const snapshot={revision:result.config.revision,account:answer.data.account,modelPrices:answer.data.modelPrices.filter(p=>result.configured.includes(p.model)),
+      checkedAt:answer.data.checkedAt,...(answer.data.limits?{limits:answer.data.limits,limitsCheckedAt:answer.data.checkedAt}:{})}
+    await db.execute(sql`UPDATE free_ai_providers SET account_snapshot=coalesce(account_snapshot,'{}'::jsonb)||${JSON.stringify(snapshot)}::jsonb WHERE id=${id} AND org_id=${org} AND revision=${result.config.revision}`)
+    return {...answer.data,modelPrices:snapshot.modelPrices,missing:result.configured.filter(m=>!answer.data.models.includes(m))}
   })
   app.put(base+'/:provider',async req=>{
     const actor=await user(req),org=req.params.id,id=uuid.parse(req.params.provider),input=providerSchema.safeParse(req.body)
@@ -208,13 +304,14 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
           VALUES(${id},${org},${data.name},${data.kind},${url},${data.local},${data.enabled},${data.freeConfirmed},${data.keyAlias},${data.requestLimit},${data.windowSeconds},${actor.id})
           ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,base_url=excluded.base_url,local=excluded.local,
           enabled=excluded.enabled,free_confirmed=excluded.free_confirmed,key_alias=excluded.key_alias,request_limit=excluded.request_limit,
-          window_seconds=excluded.window_seconds,updated_by=excluded.updated_by,updated_at=now(),revision=free_ai_providers.revision+1
+          window_seconds=excluded.window_seconds,account_snapshot=NULL,updated_by=excluded.updated_by,updated_at=now(),revision=free_ai_providers.revision+1
           WHERE free_ai_providers.org_id=excluded.org_id AND free_ai_providers.revision=${data.revision} RETURNING *`)
       }catch(error){
         if(error.code==='23505'||error.cause?.code==='23505')fail(409,'Это подключение уже зарегистрировано')
         throw error
       }
       if(!saved.rowCount)fail(409,'Идентификатор подключения недоступен')
+      if(data.modelOptions!==undefined)await tx.execute(sql`UPDATE free_ai_providers SET model_options=${JSON.stringify(data.modelOptions)}::jsonb WHERE id=${id}`)
       await tx.execute(sql`DELETE FROM free_ai_routes WHERE provider_id=${id}`)
       if(data.routes.length)await tx.execute(sql`INSERT INTO free_ai_routes(provider_id,operation,model,priority,allow_external,free_confirmed)
         SELECT ${id},r.operation,r.model,r.priority,r."allowExternal",r."freeConfirmed" FROM jsonb_to_recordset(${JSON.stringify(data.routes)}::jsonb)

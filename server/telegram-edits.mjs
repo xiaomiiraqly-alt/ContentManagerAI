@@ -1,3 +1,5 @@
+import {readManagedSecret} from './managed-secrets.mjs'
+import {channelEnvironment} from '../src/channel-address.js'
 import {publicationText,telegramCaption,effectivePlatformFiles} from '../src/editor-data.js'
 import {telegramMessage} from './telegram-delivery.mjs'
 
@@ -15,12 +17,12 @@ export function originalPlacementText(post,platform){
 }
 
 function editConfig(row,env){
-  const suffix=row.org_id.toUpperCase()
+  const suffix=channelEnvironment(row.org_id,row.channel_key??row.platform)
   if(row.platform!=='telegram' || env['EDIT_TELEGRAM_ENABLED_'+suffix]!=='true' ||
     env['TELEGRAM_TARGET_'+suffix]!==row.target || !/^-100\d+$/.test(row.target) ||
     !/^[1-9]\d*$/.test(row.message_id) || !Number.isSafeInteger(Number(row.message_id)) ||
     telegramEditMode(row.snapshot)==='manual')return null
-  return env['TELEGRAM_TOKEN_'+suffix] || null
+  return readManagedSecret(env,'TELEGRAM_TOKEN_'+suffix) || null
 }
 
 export function canEditTelegram(row,env){

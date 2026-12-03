@@ -58,6 +58,15 @@ async function claim(pool){
       ) ORDER BY r.priority DESC,r.created_at,r.id,step.key LIMIT 1 FOR UPDATE OF r SKIP LOCKED`,[gate.revision])
     if(!run)return null
     const stepId=run.step_id,previous=run.state[stepId]
+    // A concurrent claimant can change the row after the lateral scan read its step.
+    const claimable=previous && previous.held!==true && (
+      previous.status==='queued' ||
+      (previous.status==='deferred' && Date.parse(previous.retryAt)<=run.db_now.getTime()) ||
+      (previous.status==='running' && (
+        previous.controlRevision!==gate.revision || Date.parse(previous.leaseUntil)<=run.db_now.getTime()
+      ))
+    )
+    if(!claimable)return {retryClaim:true}
     if(!await authorized(client,run)){
       run.state[stepId]={status:'failed',error:'Автор запуска больше не имеет прав на выполнение сценария'}
       await writeState(client,run.id,advanceProcess(run.blueprint,run.state,run.input))
@@ -137,6 +146,7 @@ export async function runProcessPass(pool,execute,{maxSteps=12,concurrency=3}={}
       remaining--
       const job=await claim(pool)
       if(!job)return
+      if(job.retryClaim)continue
       if(job.outcome){totals[job.outcome]=(totals[job.outcome]||0)+1;continue}
       let response,timer
       try{

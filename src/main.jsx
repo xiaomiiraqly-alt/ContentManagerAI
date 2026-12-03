@@ -539,12 +539,12 @@ function App({ workspace: initialWorkspace, initialPosts, logout }) {
       </main>}
       </div>
       <div className="toast" role="status">{notice && <span>{notice}</span>}</div>
-      {editor && <Editor recovery={recovery?.post === editor ? recovery : null} revisionTask={tasks.find(task=>task.material_id===editor.id)} materials={posts} key={editor.id + ":" + editor.revision + ":" + editor.status + ":" + editor.placed?.length} onWorkflow={async action => {
-        const result = await api("/posts/"+editor.id+"/workflow","POST",{...action,revision:editor.revision})
+      {editor && <Editor recovery={recovery?.post === editor ? recovery : null} revisionTask={tasks.find(task=>task.material_id===editor.id)} materials={posts} key={editor.id + ":" + editor.revision + ":" + editor.status + ":" + editor.placed?.length} onWorkflow={async (action,material=editor) => {
+        const result = await api("/posts/"+material.id+"/workflow","POST",{...action,revision:material.revision})
         window.dispatchEvent(new Event('revision-tasks-changed'))
-        const updated = {...editor,...result}
-        setPosts(items => items.map(item => item.id === updated.id ? updated : item))
-        setEditor(updated)
+        const updated = {...material,...result}
+        setPosts(items => items.map(item => item.id === updated.id && item.revision<=updated.revision ? updated : item))
+        setEditor(open=>open===editor ? updated : open)
       }} workspace={workspace} onTemplateSaved={templateSaved} post={editor} onClose={() => setEditor(null)} onSave={savePost}
         onDelete={async (id,revision) => { await api("/posts/"+id+"?revision="+revision,"DELETE"); setPosts((items) => items.filter((post) => post.id !== id)); setEditor(null); setNotice('Пост удалён') }} />}
     </div>

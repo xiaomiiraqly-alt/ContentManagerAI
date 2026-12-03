@@ -149,7 +149,7 @@ function Reconcile({externalId,onSave}){
     {error && <small role="alert">{error}</small>}
   </details>
 }
-export function ManualPlacement({channel,placed,disabled,workflow}){
+export function ManualPlacement({channel,placed,disabled,workflow,primary}){
   const [publishedAt,setPublishedAt]=useState('')
   const [externalId,setExternalId]=useState('')
   const [url,setUrl]=useState('')
@@ -161,14 +161,14 @@ export function ManualPlacement({channel,placed,disabled,workflow}){
     if(url.trim())action.publicationUrl=url.trim()
     workflow(action)
   }
-  return <div>
+  return <div className="manual-channel">
+    <button type="button" className={primary && !placed?'primary':'secondary'} disabled={disabled || placed} onClick={confirm}>
+      {placed?'Размещение подтверждено':'Подтвердить ручное размещение'} · {label}
+    </button>
     {!placed && <details><summary>Реквизиты ручной публикации · {label}</summary>
       <label>Фактическое время (МСК)<input type="datetime-local" value={publishedAt} onChange={e=>setPublishedAt(e.target.value)}/></label>
       <label>ID публикации<input maxLength={250} value={externalId} onChange={e=>setExternalId(e.target.value)}/></label>
       <label>Ссылка на публикацию<input type="url" maxLength={2048} value={url} onChange={e=>setUrl(e.target.value)}/></label>
     </details>}
-    <button type="button" className="secondary" disabled={disabled || placed} onClick={confirm}>
-      {placed?'Размещение подтверждено':'Подтвердить ручное размещение'} · {label}
-    </button>
   </div>
 }

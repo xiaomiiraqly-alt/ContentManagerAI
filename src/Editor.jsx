@@ -401,7 +401,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const names={...platforms,...channelNames(workspace.channels,draft.organization,platforms)}
   const latestDraft = useRef(draft)
   const initialDraft = useRef(original)
-  const storage = useRef({ id: recovery?.id ?? post.id ?? crypto.randomUUID(), revision: recovery ? recovery.revision : post.revision, snapshot: JSON.stringify(original), attempt:replaySave(recovery), tail: Promise.resolve(), pending: 0 })
+  const workflowPending=useRef(false)
+  const storage = useRef({ material:post, id: recovery?.id ?? post.id ?? crypto.randomUUID(), revision: recovery ? recovery.revision : post.revision, snapshot: JSON.stringify(original), attempt:replaySave(recovery), tail: Promise.resolve(), pending: 0 })
   const [saveState, setSaveState] = useState('')
   const [conflict, setConflict] = useState(recovery?.conflict ?? false)
   const [recoveryUnavailable, setRecoveryUnavailable] = useState(false)
@@ -440,6 +441,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         }
         throw error
       }
+      record.material={...item,id:record.id,...saved}
       record.revision=saved.revision
       record.snapshot=JSON.stringify(item)
       record.attempt=null
@@ -524,13 +526,21 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       onClose()
     } catch (error) { tell(error.message,true) } finally { closing.current = false; setBusy('') }
   }
-  const role=workspace.organizations.find(org=>org.id===post.organization)?.role
+  const role=workspace.organizations.find(org=>org.id===draft.organization)?.role
   const canApprove=['admin','approver'].includes(role)
-  const personalDraft=role==='admin' && post.status==='draft'
+  const personalDraft=role==='admin' && draft.status==='draft' && (!post.id || post.status==='draft')
   const dirty = JSON.stringify(initialDraft.current) !== JSON.stringify(draft)
   async function workflow(action) {
-    setBusy("workflow")
-    try { await onWorkflow(action) } catch (error) { tell(error.message,true) } finally { setBusy("") }
+    if(workflowPending.current || closing.current || uploading || busy)return
+    workflowPending.current=true
+    setBusy('workflow')
+    try{
+      if(action.kind==='mark_ready'){
+        await persist(draft,true)
+        await onWorkflow(action,storage.current.material)
+      }else await onWorkflow(action)
+    }catch(error){tell(error.message,true)}
+    finally{workflowPending.current=false;setBusy('')}
   }
   const [legacyTemplates] = useState(readTemplates)
   const templates={...legacyTemplates}
@@ -804,7 +814,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   return (
     <dialog ref={dialog} className="editor post-editor" aria-labelledby="editor-title"
       onCancel={(event) => { event.preventDefault(); closeEditor() }}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} inert={busy==='workflow' || undefined}>
         <header className="flex items-center justify-between gap-3">
           <div className="editor-heading"><span className="editor-mark"><BookOpen size={20} aria-hidden="true"/></span><h2 id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h2></div>
           <div className="editor-header-actions"><label className="editor-index">
@@ -1046,11 +1056,22 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               </div>
             </article> : <p>Выберите площадку для предпросмотра.</p>}
             </div>
+            {current && <section className="manual-publication" aria-labelledby="manual-publication-title">
+              <h4 id="manual-publication-title">Ручная публикация</h4>
             {current && <div className="preview-copy-actions" role="group" aria-label={'Копирование для '+names[current]}>
               <button type="button" aria-label={'Скопировать текст для '+names[current]} disabled={!copyText.trim()} onClick={()=>copyForPublication(copyText,false)}>
                 <Copy size={15} aria-hidden="true"/>Скопировать текст</button>
               <button type="button" aria-label={'Скопировать с оформлением для '+names[current]} disabled={!copyText.trim()} onClick={()=>copyForPublication(copyText,true)}>С оформлением</button>
             </div>}
+              {personalDraft && <button type="button" className="primary" disabled={!draft.title.trim() || !current || conflict || needsLogin || uploading || Boolean(busy)}
+                onClick={()=>workflow({kind:'mark_ready'})}>Отметить готовым к размещению</button>}
+              {canApprove && post.id && ['ready','published'].includes(post.status) && post.platforms.some(key=>
+                workspace.channels.some(ch=>ch.org_id===post.organization && ch.platform===key && !post.placed?.includes(ch.id))) &&
+                <p>Опубликуйте текст в канале, затем подтвердите размещение.</p>}
+              {canApprove && ['ready','published'].includes(post.status) && workspace.channels.filter(channel=>channel.org_id===post.organization && post.platforms.includes(channel.platform)).map(channel=>
+                <ManualPlacement key={channel.id} channel={channel} placed={post.placed?.includes(channel.id)}
+                  disabled={dirty || uploading || Boolean(busy)} workflow={workflow} primary={channel.platform===current}/>)}
+            </section>}
             {current && <PreviewChecks post={post} dirty={dirty} draft={draft} platform={current} data={catalog} rubric={orgRubrics.find(r=>r.name===draft.tag)?.details}/>}
             {current && <ChannelFiles savePackageDraft={savePackageDraft} onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} upload={uploadOriginal}
               uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
@@ -1078,17 +1099,12 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 <strong>Редактор отметил расхождение в сохранённой версии</strong><br/>{post.sourceConflict}
               </p>}
               {(personalDraft || (canApprove && post.status==='review')) && <FactSummary material={post} title="Факты сохранённой версии"/>}
-              {personalDraft && <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy)}
-                onClick={()=>workflow({kind:'mark_ready'})}>Отметить готовым к размещению</button>}
               {canApprove && post.status==='review' && <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy)} onClick={()=>workflow({kind:'approve'})}>Согласовать сохранённую версию</button>}
               {canApprove && post.status==='review' && <details><summary>Вернуть на доработку</summary>
                 <AssignmentFields optional org={post.organization} assignee={assignee} due={due} onAssignee={setAssignee} onDue={setDue}/>
                 <label>Замечание редактору<textarea maxLength={2000} value={returnReason} onChange={event=>setReturnReason(event.target.value)}/></label>
                 <button type="button" className="secondary" disabled={dirty || uploading || Boolean(busy) || !returnReason.trim() || Boolean(assignee && !due)} onClick={()=>workflow({kind:'return',reason:returnReason,...(assignee?{assignment:{assignee,due}}:{})})}>Подтвердить возврат</button>
               </details>}
-              {canApprove && ['ready','published'].includes(post.status) && workspace.channels.filter(channel=>channel.org_id===post.organization && post.platforms.includes(channel.platform)).map(channel=>
-                <ManualPlacement key={channel.id} channel={channel} placed={post.placed?.includes(channel.id)}
-                  disabled={dirty || uploading || Boolean(busy)} workflow={workflow}/>)}
               {canApprove && <PostDeliveries post={post} channels={workspace.channels} disabled={dirty || uploading || Boolean(busy)}/>}
               {revisionTask && <RevisionTask key={revisionTask.revision} task={revisionTask} org={post.organization} canApprove={canApprove}/>}
               <PlacementStatistics key={'statistics-'+post.id} post={post}/>

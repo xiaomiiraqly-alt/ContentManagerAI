@@ -136,3 +136,11 @@
   .post-editor .editor-mark { display: none; }
   .post-editor header h2 { font-size: 16px; }
 }
+
+.manual-publication { display:grid; gap:8px; margin-block:12px; }
+.manual-publication h4 { margin:0; font-weight:650; }
+.manual-publication p { margin:0; font-size:.875rem; }
+.manual-publication .preview-copy-actions { margin:0; }
+.manual-publication > button, .manual-channel > button { justify-self:start; max-width:100%; white-space:normal; }
+.manual-channel { display:grid; gap:4px; }
+.manual-channel summary { font-size:.8125rem; }

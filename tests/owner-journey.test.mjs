@@ -153,6 +153,22 @@ test('сквозной путь владельца: мобильное влож�
     await dialog.getByRole('button',{name:'Назначить выбранный маршрут'}).click()
     await dialog.getByRole('button',{name:'Согласовать шаг'}).click()
     await dialog.getByText(/Проверить оригиналы.*Согласовано/).waitFor()
+    await button('Закрыть редактор').click()
+    await page.goto(url+'/#calendar')
+    await page.getByRole('button',{name:'Новый пост',exact:true}).click()
+    await dialog.getByLabel('Заголовок',{exact:true}).fill('Оперативная заметка')
+    await dialog.getByLabel('Текст поста',{exact:true}).fill('Сохранённая версия для ручного размещения.')
+    const manual=dialog.getByRole('region',{name:'Ручная публикация'})
+    await manual.getByRole('button',{name:'Отметить готовым к размещению'}).click()
+    await manual.getByRole('button',{name:'Подтвердить ручное размещение · Telegram'}).click()
+    await manual.getByRole('button',{name:'Размещение подтверждено · Telegram'}).waitFor()
+    const quick=(await posts()).filter(item=>item.title==='Оперативная заметка')
+    assert.equal(quick.length,1)
+    assert.equal(quick[0].body,'Сохранённая версия для ручного размещения.')
+    assert.equal(quick[0].status,'published')
+    assert.equal(quick[0].placed.length,1)
+    assert.deepEqual(await (await page.request.get(url+'/api/posts/'+quick[0].id+'/deliveries')).json(),[])
+
   }finally{
     await browser?.close()
     if(server.exitCode===null && server.signalCode===null){const exited=once(server,'exit');server.kill();await exited}

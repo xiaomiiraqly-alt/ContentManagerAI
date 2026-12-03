@@ -17,9 +17,12 @@
 .planner-content.editor-page-host { padding: clamp(16px,2.4vw,36px) clamp(12px,2.5vw,40px) 32px; }
 .editor-page > form { display: block; max-height: none; }
 .post-editor.editor-page form > .editor-page-header {
-  position: static; display: flex; align-items: flex-end; justify-content: space-between;
-  gap: 12px; padding: 0 0 24px; background: transparent; border: 0;
+  position:static; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end;
+  gap:var(--space-8) var(--space-12); padding:0 0 var(--space-16); background:transparent; border:0;
 }
+.editor-current-context { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-4) var(--space-8); color:var(--text-secondary); font:var(--type-meta); }
+.editor-current-context > span { min-width:0; overflow-wrap:anywhere; }
+.editor-current-context > span + span::before { content:"·" / ""; margin-inline-end:var(--space-8); }
 .editor-page-title { min-width: 0; }
 .editor-page-title h1 { margin: 6px 0 0; font-size: clamp(28px, 3.1vw, 44px); font-weight: 660; letter-spacing: -.035em; line-height: 1.15; }
 .editor-page-title h1:focus:not(:focus-visible) { outline: 0; }
@@ -52,13 +55,22 @@
 .editor-page .editor-title-field input { border-radius: 6px; padding: 10px 12px; font-size: 19px; font-weight: 570; line-height: 1.3; }
 .editor-page .text-edit textarea { min-height: 172px; padding: 12px; font-size: 16px; line-height: 1.55; }
 .editor-page .editor-writing-tools > .fields { padding: 16px 0 0; }
+.editor-outline .outline-fields { display:grid; gap:12px; padding:14px 0 4px; }
+.editor-outline .outline-fields > p { font-size:.875rem; color:var(--muted); }
+.editor-outline .outline-fields > button { justify-self:start; }
+.editor-outline .outline-check { display:flex; align-items:center; gap:8px; }
+.editor-outline .outline-preview { border-inline-start:3px solid var(--line); padding:4px 12px; }
+.outline-preview h3 { font-size:.875rem; font-weight:600; margin:0 0 6px; }
+.outline-preview pre { font:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+.outline-actions { display:flex; gap:8px; flex-wrap:wrap; }
 .editor-page .fields [type=checkbox] { width: 16px; height: 16px; }
 .editor-page .editor-summary { border-left: 2px solid var(--line,#d4dbd4); padding: 2px 0 0 18px; }
 .editor-summary h2 { margin: 0 0 15px; font-size: 17px; font-weight: 620; }
 .editor-summary dl { display: grid; gap: 12px; }
 .editor-summary dt { color: var(--muted,#536258); font-size: 12px; }
 .editor-summary dd { margin: 2px 0 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 520; }
-.editor-summary .editor-next { margin-top: 14px; }
+.editor-summary .editor-next { min-height:2.75rem; margin-top:var(--space-8); }
+.editor-summary a.editor-next { display:flex; width:fit-content; text-decoration:underline; text-underline-offset:.18em; }
 .editor-publication-view { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); align-items: start; gap: 20px; }
 .editor-page .preview-pane { position: static; max-height: none; background: #edf1ed; }
 .editor-page .preview-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }

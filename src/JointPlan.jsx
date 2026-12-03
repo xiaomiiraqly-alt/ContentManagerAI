@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {api} from './Access'
+import {planningDate} from './planning-date'
 
 export function JointPlan({organizations,from,to,onApplied}){
   const [scope,setScope]=useState(organizations.map(o=>o.id)),[rows,setRows]=useState(null)
@@ -32,7 +33,7 @@ export function JointPlan({organizations,from,to,onApplied}){
     {organizations.map(o=><label key={o.id}><input type="checkbox" checked={scope.includes(o.id)} onChange={()=>{setScope(toggle(scope,o.id));setRows(null)}}/>{o.name}</label>)}
     <button disabled={!scope.length} type="button" onClick={()=>submit(false)}>Подобрать идеи учреждений</button>
     {rows?.map(row=><label key={row.id}><input type="checkbox" checked={selected.includes(row.id)} onChange={()=>setSelected(toggle(selected,row.id))}/>
-      {row.date} · {organizations.find(o=>o.id===row.org)?.name} · {row.title} <button type="button" onClick={e=>{e.preventDefault();replace(row)}}>Заменить эту тему</button></label>)}
+      <time dateTime={row.date}>{planningDate(row.date)}</time> · {organizations.find(o=>o.id===row.org)?.name} · {row.title} <button type="button" onClick={e=>{e.preventDefault();replace(row)}}>Заменить эту тему</button></label>)}
     {rows?.length>0 && <button type="button" disabled={!selected.length} onClick={()=>submit(true)}>Внести выбранные строки общего плана</button>}
     {message && <p role="status">{message}</p>}
   </fieldset></details>

@@ -12,6 +12,7 @@ import {registerEcologyPlanning} from './ecology-planning.mjs'
 import {randomUUID} from 'node:crypto'
 import {registerProductionTasks} from './production-tasks.mjs'
 import {registerIntakeProduction} from './intake-production.mjs'
+import {intakeCategories} from '../src/intake-categories.js'
 import {createHash} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -54,7 +55,7 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
   registerApprovalPaths(app,db,user,access,fail)
   registerEvidence(app,db,user,access,fail,env,read)
   registerFactNotices(app,db,user,access,fail)
-  registerBotSettings(app,db,user,access,fail,env)
+  registerBotSettings(app,db,user,fail,env)
   registerQuestions(app,db,user,access,fail,env,transport)
   registerIntakeBots(app,db,fail,env,transport)
   registerIdeaRanking(app,db,user,access,fail,generate)
@@ -182,21 +183,38 @@ export function registerProductionEvents(app,db,user,fail,{env=process.env,trans
   })
   app.get(intake,async req=>{
     const actor=await user(req),org=req.params.org
-    const {q,offset,status,owner}=list.extend({
+    const {q,offset,status,owner,category}=list.extend({
       status:z.enum(['all','new','processing','waiting','processed']).default('all'),
+      category:z.enum(['all','unsorted',...Object.keys(intakeCategories)]).default('all'),
       owner:z.enum(['all','mine','unassigned']).default('all')
     }).parse(req.query)
     return db.transaction(async tx=>{
       await access(tx,actor,org)
       const rows=await tx.execute(sql`SELECT m.id,m.title,m.body,m.content->'intakeOrigin' AS origin,coalesce(t.status,'new') AS status,t.assignee,
+        s.state AS "sortingState",s.category,s.detail AS "sortingDetail",s.model AS "sortingModel",
+        EXISTS(SELECT 1 FROM intake_bot_questions b WHERE b.material_id=m.id) AS "hasCorrespondence",
         coalesce(t.requested_details,'') AS "requestedDetails",coalesce(t.revision,0) AS revision
-        FROM materials m LEFT JOIN intake_tracking t ON t.material_id=m.id WHERE m.org_id=${org} AND m.content->>'intake'='true' AND NOT EXISTS(SELECT 1 FROM intake_merges g WHERE g.child_id=m.id)
+        FROM materials m LEFT JOIN intake_tracking t ON t.material_id=m.id LEFT JOIN intake_sorting s ON s.material_id=m.id
+        WHERE m.org_id=${org} AND m.content->>'intake'='true' AND NOT EXISTS(SELECT 1 FROM intake_merges g WHERE g.child_id=m.id)
+        AND ${category==='all'?sql`true`:category==='unsorted'?sql`s.category IS NULL`:sql`s.category=${category}`}
         AND ${status==='all'?sql`true`:sql`coalesce(t.status,'new')=${status}`}
         AND ${owner==='mine'?sql`t.assignee=${actor.id}`:owner==='unassigned'?sql`t.assignee IS NULL`:sql`true`}
         AND strpos(lower(m.title),lower(${q}))>0 ORDER BY m.title,m.id LIMIT 50 OFFSET ${offset}`)
       const people=await tx.execute(sql`SELECT u.id,u.login FROM memberships m JOIN users u ON u.id=m.user_id
         WHERE m.org_id=${org} AND NOT u.disabled ORDER BY u.login`)
       return {rows:rows.rows,people:people.rows}
+    })
+  })
+  app.post(intake+'/:id/sort',async req=>{
+    const actor=await user(req),org=req.params.org,id=z.uuid().parse(req.params.id)
+    return db.transaction(async tx=>{
+      await access(tx,actor,org,true)
+      if(!(await tx.execute(sql`SELECT 1 FROM materials WHERE org_id=${org} AND id=${id} AND content->>'intake'='true' FOR SHARE`)).rowCount)
+        fail(404,'Входящий материал недоступен.')
+      await tx.execute(sql`INSERT INTO intake_sorting(material_id) VALUES(${id}) ON CONFLICT(material_id) DO UPDATE SET
+        state='queued',category=NULL,model=NULL,detail=NULL,failures=0,lease=NULL,next_at=now()
+        WHERE intake_sorting.state NOT IN ('queued','running')`)
+      return {queued:true}
     })
   })
   app.put(intake+'/:id',async req=>{

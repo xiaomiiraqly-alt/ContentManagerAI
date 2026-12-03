@@ -1,4 +1,5 @@
 import {controlFeed,controlProcess} from './managed-process-jobs.mjs'
+import {requireOrganizationOwner} from './owner-access.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
@@ -14,7 +15,7 @@ export function registerJobCommands(app,db,user,fail,member,path){
       kind==='delivery'?sql`j.channel_id IN (SELECT id FROM channels WHERE org_id=${org})`:
       sql`j.org_id=${org} AND j.actor_id=${actor.id}`
     return db.transaction(async tx=>{
-      const role=await member(tx,actor,org,true)
+      const {role}=await member(tx,actor,org,true)
       if(action==='priority' && priority==null)fail(422,'Укажите приоритет')
       if(kind==='process')return controlProcess(tx,{org,id,action,priority},fail)
       if(kind==='monitor')return controlFeed(tx,{org,id,actor,action,priority},fail)
@@ -39,7 +40,8 @@ export function registerJobCommands(app,db,user,fail,member,path){
     const actor=await user(req),org=req.params.id
     const {view,page}=z.object({view:z.enum(['tasks','decisions','blocks','usage']),page:z.coerce.number().int().min(0).max(100000).default(0)}).parse(req.query)
     return db.transaction(async tx=>{
-      await member(tx,actor,org)
+      if(view==='usage'||view==='blocks')await requireOrganizationOwner(tx,actor,org,fail)
+      else await member(tx,actor,org)
       const sections={
         tasks:sql`SELECT id::text,title,state AS detail,material_id AS material FROM production_tasks WHERE org_id=${org} AND state<>'done' ORDER BY due_on,id`,
         decisions:sql`SELECT r.id::text||'/'||s.key AS id,r.blueprint->>'name' AS title,s.key AS detail,r.source_material_id AS material FROM editorial_process_runs r
@@ -58,9 +60,9 @@ export function registerJobCommands(app,db,user,fail,member,path){
   app.get(path+'/events',async req=>{
     const actor=await user(req),org=req.params.id,page=z.coerce.number().int().min(0).max(100000).default(0).parse(req.query.page)
     return db.transaction(async tx=>{
-      const role=await member(tx,actor,org)
+      await requireOrganizationOwner(tx,actor,org,fail)
       const rows=(await tx.execute(sql`SELECT id,kind,job_id,state,happened_at FROM operations_job_events
-        WHERE org_id=${org} AND (NOT private OR (actor_id=${actor.id} AND ${role!=='viewer'}))
+        WHERE org_id=${org} AND (NOT private OR actor_id=${actor.id})
         ORDER BY id DESC LIMIT 41 OFFSET ${40*page}`)).rows
       return {rows:rows.slice(0,40),hasMore:rows.length>40}
     })
@@ -68,7 +70,7 @@ export function registerJobCommands(app,db,user,fail,member,path){
   app.put(path+'/retention',async req=>{
     const actor=await user(req),org=req.params.id,days=z.number().int().min(7).max(730).parse(req.body.days)
     return db.transaction(async tx=>{
-      if(await member(tx,actor,org,true)!=='admin')fail(403,'Требуются права администратора учреждения')
+      await requireOrganizationOwner(tx,actor,org,fail)
       await tx.execute(sql`INSERT INTO job_retention_rules VALUES(${org},${days}) ON CONFLICT(org_id) DO UPDATE SET days=excluded.days`)
       return {days}
     })

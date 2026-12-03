@@ -13,17 +13,17 @@ const query=z.object({
 export function registerJobOverview(app,db,user,fail){
   const path='/api/organizations/:id/jobs'
   async function member(tx,actor,org,writing=false){
-    const row=(await tx.execute(sql`SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
+    const row=(await tx.execute(sql`SELECT m.role,m.role='admin' AND NOT m.delegated_admin AS owner FROM memberships m JOIN users u ON u.id=m.user_id
       WHERE u.id=${actor.id} AND m.org_id=${org} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
     if(!row)fail(403,'Нет доступа к заданиям организации.')
     if(writing && !['admin','editor','approver'].includes(row.role))fail(403,'Недостаточно прав для изменения задания.')
-    return row.role
+    return row
   }
   registerJobCommands(app,db,user,fail,member,path)
   app.get(path,async req=>{
     const actor=await user(req),org=req.params.id,q=query.parse(req.query)
     return db.transaction(async tx=>{
-      const role=await member(tx,actor,org)
+      const {role,owner}=await member(tx,actor,org)
       const canEdit=['admin','approver','editor'].includes(role)
       const {rows}=await tx.execute(sql`WITH jobs AS (
         SELECT 'ai' AS type,j.id,CASE WHEN j.on_hold THEN 'paused' ELSE j.state END AS state,coalesce(j.payload->>'title',j.payload->>'query',j.payload->>'action') AS title,
@@ -73,12 +73,12 @@ export function registerJobOverview(app,db,user,fail){
         WHEN 'attention' THEN state IN ('unknown','manual','failed','continued')
         WHEN 'complete' THEN state IN ('done','ready','sent','cancelled') ELSE true END
         ORDER BY coalesce(updated,scheduled) DESC NULLS LAST,type,id LIMIT ${pageSize+1} OFFSET ${q.page*pageSize}`)
-      const overview=(await tx.execute(sql`SELECT (SELECT sum(tokens) FROM ai_operations WHERE org_id=${org})::text AS tokens,
+      const overview=owner?(await tx.execute(sql`SELECT (SELECT sum(tokens) FROM ai_operations WHERE org_id=${org})::text AS tokens,
         (SELECT count(*) FROM ai_operations WHERE org_id=${org} AND tokens IS NULL)::int AS unknown_usage,
         (SELECT count(*) FROM production_tasks WHERE org_id=${org} AND state<>'done')::int AS open_tasks,
         (SELECT count(*) FROM editorial_process_runs r CROSS JOIN LATERAL jsonb_each(r.state) step WHERE r.org_id=${org} AND step.value->>'status'='waiting')::int AS approvals,
         (SELECT count(*) FROM automation_switches s WHERE NOT s.enabled AND (s.scope_type='global' OR (s.scope_type='organization' AND s.scope_id=${org}) OR (s.scope_type='channel' AND s.scope_id IN (SELECT id FROM channels WHERE org_id=${org})) OR (s.scope_type='scenario' AND s.scope_id IN (SELECT id::text FROM editorial_processes WHERE org_id=${org}))))::int AS blocks,
-        (SELECT days FROM job_retention_rules WHERE org_id=${org}) AS retention`)).rows[0]
+        (SELECT days FROM job_retention_rules WHERE org_id=${org}) AS retention`)).rows[0]:null
       return {overview,role,rows:rows.slice(0,pageSize),hasMore:rows.length>pageSize}
     })
   })

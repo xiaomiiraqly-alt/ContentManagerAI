@@ -101,4 +101,22 @@ GET /api/posts/:id/deliveries включает message_ids: для полног�
 
 - `GET /api/posts/window` возвращает `items` и `next`. Область `calendar` использует параметры `from` и `to`, `bank` выбирает карточки без даты, `search` принимает `q`. Учреждение задаёт `org`, ключ следующей страницы передаётся как `cursor`. Для открытия карточки вне окна служит `GET /api/posts/:id`.
 - `GET /api/posts/:id/disclosure` возвращает признаки чувствительности, результат проверки, ревизию и отпечаток выпуска. `POST` на том же пути сохраняет решение согласующего с полями `revision`, `digest` и `reason`. Вложения используют `GET` и `PUT /api/assets/:id/policy`.
-- `GET /api/organizations/:id/managed-credentials` показывает псевдонимы, версии и историю ротации. `PUT /api/organizations/:id/managed-credentials/:alias` принимает `stage`, `activate` или `revoke` с текущей ревизией. Значение секрета принимается только при подготовке версии. Чтение и запись требуют администратора всех организаций.
+- `GET /api/organizations/:id/managed-credentials` показывает псевдонимы, версии и историю ротации. `PUT /api/organizations/:id/managed-credentials/:alias` принимает `stage`, `activate` или `revoke` с текущей ревизией. Значение секрета принимается только при подготовке версии. Чтение и запись требуют прав владельца всего рабочего пространства.
+
+### Публичные ссылки Яндекс Диска
+
+`GET /api/organizations/:id/media-library/yandex-disk` возвращает список подключений организации. `POST` на тот же адрес с полем `url` сохраняет подключение и возвращает содержимое первого уровня. `GET /:source` относительно этого адреса принимает `path` и `offset` для просмотра вложенных папок. `POST /:source/import` с полем `path` импортирует выбранный файл. `DELETE /:source` отключает ссылку.
+
+### Входящие материалы Telegram
+
+Telegram отправляет обновления на `POST /api/intake-bots/telegram` с заголовком `X-Telegram-Bot-Api-Secret-Token`. Настройки разрешённых чатов находятся в `/api/organizations/:org/intake-bot-settings`. Список `GET /api/organizations/:org/intake-tracking` принимает фильтр `category`. Карточка показывает состояние сортировки, категорию и причину отсрочки. `POST /api/organizations/:org/intake-tracking/:id/sort` запрашивает повторную обработку.
+
+### Сотрудники и внешние подключения
+
+Ответ `GET /api/workspace` содержит `organizations[].isOwner` и `isWorkspaceOwner`. В списке сотрудников значение `admin` обозначает владельца, `administrator` — назначенного администратора. Сотрудникам можно выдавать роли `administrator`, `editor` и `approver` в пределах прав вызывающего. Установка роли через раздел сотрудников учитывает прежнее значение, чтобы одновременные правки не перезаписывали друг друга.
+
+Внешними подключениями управляет владелец всего пространства. Значения ключей отсутствуют в ответах.
+
+- `PUT /api/ai/providers/:id` принимает `apiAccess: {origin, key?}` для внешнего поставщика общего каталога и `disconnectApi: true` для отключения. При сохранении прежнего подключения без нового ключа действующий ключ сохраняется. Для нового адреса требуется заново привязать доступ.
+- `GET /api/connections/telegram` возвращает комплекты бота приёма и адрес регистрации. `PUT /api/connections/telegram/:alias` принимает `{revision, token}`, `DELETE` — `{revision}`. Явная регистрация в Telegram выполняется по `POST /api/connections/telegram/:alias/webhook` с `{revision,url}` с публичного адреса панели.
+- `GET /api/connections/publication-channels` перечисляет каналы Telegram, ВКонтакте и Макс. `PUT /api/connections/publication-channels/:id` принимает `{revision,target,token}`, `DELETE` — `{revision}`. Адресат сверяется с текущим идентификатором канала.

@@ -1,3 +1,4 @@
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {FactNotices} from './FactNotices'
 import {ProductionTasks} from './ProductionTasks'
 import {TaskNavigation} from './TaskNavigation'
@@ -46,7 +47,7 @@ function NotificationList({organization,onMaterial}){
     {current?.error && <p role="alert">{current.error}</p>}
     {!current && <p role="status">Загрузка…</p>}
     {current?.rows && (current.rows.length?<ul className="notice-list">{current.rows.map(row=><li key={row.material+'/'+row.kind}>
-      <div className="notice-copy"><button type="button" onClick={()=>onMaterial(row.material)}>{row.title || 'Открыть материал'}</button>
+      <div className="notice-copy"><OpenMaterialButton id={row.material} onOpen={onMaterial}>{row.title || 'Открыть материал'}</OpenMaterialButton>
         <p>{labels[row.kind]} · {row.organizationName}{row.due && <> · <time dateTime={row.due}>{row.due}</time></>}</p>
       </div>
       <button type="button" className="secondary" disabled={busy} onClick={()=>mark(row)}>Отметить прочитанным</button>

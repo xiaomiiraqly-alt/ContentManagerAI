@@ -1,0 +1,15 @@
+.api-connections { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--group-gap); width: 100%; max-width: 60rem; min-width: 0; }
+.api-connections > section { min-width: 0; }
+.api-connections .setting-form > label { display: grid; gap: var(--label-gap); }
+.api-connections .setting-form select { width: 100%; min-width: 0; }
+.connection-menu, .connection-actions, .connection-revoke { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap); }
+.connection-menu { border-bottom: 1px solid var(--divider); gap: .25rem; }
+.connection-menu a { padding: .7rem 1rem; color: inherit; text-decoration: none; border-bottom: 3px solid transparent; }
+.connection-menu a[aria-current] { border-color: var(--action-primary); font-weight: var(--weight-semibold); }
+.connection-telegram { display: grid; gap: var(--field-gap); justify-items: start; min-width: 0; }
+.connection-telegram > :is(h3,h4,p), .api-connections > section > h3 { margin: 0; }
+.connection-telegram h4 { margin-top: .75rem; }
+.connection-telegram .fields { width: min(100%, 32rem); }
+.connection-target { display: block; max-width: 100%; padding: .65rem; overflow-wrap: anywhere; background: var(--surface-inset); }
+.api-connections :is(code,p) { overflow-wrap: anywhere; }
+.connection-revoke p { flex-basis: 100%; }

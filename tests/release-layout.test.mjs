@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url'
 import {chromium} from '@playwright/test'
 
 const organizations=['parks','ministry'].map((id,i)=>({
-  id, role:'admin', revision:1,
+  id, role:'admin', isOwner:true, revision:1,
   name:i?'Тестовая организация охраняемых природных территорий':'Тестовый природный парк'
 }))
 const channels=organizations.map(org=>({id:org.id+'-tg',org_id:org.id,platform:'telegram',revision:1}))
@@ -15,8 +15,11 @@ const material={id:'fixture',organization:'parks',platforms:['telegram'],status:
 function responseFor(url,screen){
   const path=url.pathname
   if(path==='/api/setup')return {required:screen==='#setup'}
-  if(path==='/api/workspace')return {user:{id:'fixture'},canManageAiCatalog:screen!=='#access',organizations:screen==='#access'?[]:organizations,channels,rubrics:[],templates:[]}
+  if(path==='/api/workspace')return {user:{id:'fixture'},canManageAiCatalog:screen!=='#access',isWorkspaceOwner:screen!=='#access',organizations:screen==='#access'?[]:organizations,channels,rubrics:[],templates:[]}
   if(path==='/api/ai/providers')return {freeOnly:true,providers:[]}
+  if(path==='/api/connections/publication-channels')return channels.map((c,i)=>({...c,organization:organizations[i].name,network:'telegram',target:'-10012345678',configured:true,matched:true}))
+  if(path==='/api/connections/telegram')return {target:'https://planner.test/api/intake-bots/telegram',accounts:[{alias:'telegram',revision:1,configured:true,webhookUrl:''}]}
+  if(path.endsWith('/members'))return [{id:'member',login:'Редактор отдела особо охраняемых природных территорий',role:'editor',canManageRole:true,canManageAccount:true}]
   if(path.endsWith('/ai-channel-routes'))return {channels:[],providers:[],assignments:[]}
   if(path==='/api/posts/window'){
     const scope=url.searchParams.get('scope')
@@ -54,7 +57,7 @@ test('рабочие разделы помещаются в окно при дл
   })
   const menu=await readFile(new URL('../src/WorkspaceMenu.jsx',import.meta.url),'utf8')
   const routes=new Set(['#setup','#login','#access','#editor','#sections','#search','#search/document','#overview/overdue','#overview/review',
-    '#intake/chats','#templates/history','#templates/structures','#jobs/automation','#jobs/journal','#notifications/tasks','#notifications/facts',
+    '#intake/chats','#templates/history','#templates/structures','#jobs/automation','#jobs/journal','#notifications/tasks','#notifications/facts','#settings/connections/telegram','#settings/connections/channels',
     '#settings/create','#settings/name/parks','#settings/organization/parks','#settings/channel/parks-tg','#settings/add-channel/parks','#knowledge/add/parks','#knowledge/references/parks',
     ...Array.from(menu.matchAll(/'(#[-a-z/]+)'/g),match=>match[1])])
   for(const width of [320,390,768,1440]){

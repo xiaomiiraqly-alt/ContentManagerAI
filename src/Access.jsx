@@ -14,7 +14,7 @@ export async function api(path, method = 'GET', data) {
   if (!response.ok) {
     const details=Object.entries(result.fieldErrors??{}).map(([field,messages])=>field+' — '+messages.join(', ')).join('. ')
     const message=result.message || result.error || 'Сервер недоступен'
-    throw Object.assign(new Error(details?message+'. '+details:message),{status:response.status,code:result.code,requestId:result.requestId})
+    throw Object.assign(new Error(details?message+'. '+details:message),{status:response.status,code:result.code,requestId:result.requestId,fieldErrors:result.fieldErrors??{}})
   }
   return result
 }
@@ -84,7 +84,7 @@ export function Access({ children }) {
       <button className="secondary" onClick={logout}>Выйти</button></div>
   </AccessPage>
   if (mode === 'ready') return children({ ...state, logout })
-  const titles={setup:'Создание администратора',login:'Вход',error:'Ошибка подключения',loading:'Загрузка'}
+  const titles={setup:'Создание учётной записи владельца',login:'Вход',error:'Ошибка подключения',loading:'Загрузка'}
   return <AccessPage title={titles[mode]}>
     {mode === 'loading' ? <p>Открываем рабочее пространство…</p> :
       mode === 'error' ? <button className="secondary" onClick={load}>Повторить подключение</button> :
@@ -93,7 +93,7 @@ export function Access({ children }) {
           <label className="wide">Ключ установки<input required type="password" name="key" /></label></>}
         <label className="wide">Логин<input required autoComplete="username" name="login" /></label>
         <label className="wide">Пароль<input required minLength={12} type="password" name="password" autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} /></label>
-        <button className="primary wide" disabled={submitting}>{submitting?(mode==='setup'?'Создаём учётную запись…':'Входим…'):mode === 'setup' ? 'Создать администратора' : 'Войти'}<ArrowRight size={17} aria-hidden="true"/></button>
+        <button className="primary wide" disabled={submitting}>{submitting?(mode==='setup'?'Создаём учётную запись…':'Входим…'):mode === 'setup' ? 'Создать владельца' : 'Войти'}<ArrowRight size={17} aria-hidden="true"/></button>
       </form>}
     {error && <p role="alert">{error}</p>}
   </AccessPage>

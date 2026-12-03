@@ -1,5 +1,9 @@
 const labor='https://www.consultant.ru/document/cons_doc_LAW_34683/'
 export const observances=[
+ ['Всемирный день водно-болотных угодий','02-02','2021-08-30','https://www.un.org/en/observances/world-wetlands-day/background','2 February as World Wetlands Day','Международная экологическая дата','Все регионы','Биоразнообразие'],
+ ['Всемирный день водных ресурсов','03-22','1992-12-22','https://digitallibrary.un.org/record/159180','22 March of each year as World Day for Water','Международная экологическая дата','Все регионы','Охрана водных ресурсов'],
+ ['Всемирный день почв','12-05','2013-12-20','https://digitallibrary.un.org/record/765786','5 December as World Soil Day','Международная экологическая дата','Все регионы','Экологическое просвещение'],
+ ['Международный день гор','12-11','2002-12-20','https://digitallibrary.un.org/record/482195','11 December as International Mountain Day','Международная экологическая дата','Все регионы','Биоразнообразие'],
  ['Всемирный день дикой природы','03-03','2013-12-20','https://www.un.org/en/observances/world-wildlife-day','3 March, World Wildlife Day','Международная экологическая дата','Все регионы','Экологическое просвещение'],
  ['Международный день биологического разнообразия','05-22','2000-12-20','https://www.un.org/en/observances/biological-diversity-day','22 May, International Day for Biological Diversity','Международная экологическая дата','Все регионы','Биоразнообразие'],
  ['Всемирный день окружающей среды','06-05','1972-12-15','https://www.un.org/en/observances/environment-day','5 June, World Environment Day','Международная экологическая дата','Все регионы','Экологическое просвещение'],
@@ -8,6 +12,11 @@ export const observances=[
  ['День Победы','05-09','2001-12-30',labor,'9 мая — День Победы','Памятная дата','Россия','Памятные даты'],
  ['День народного единства','11-04','2004-12-29',labor,'4 ноября — День народного единства','Государственный праздник','Россия','Памятные даты']
 ]
+
+export function nextObservance(day, today) {
+  const year = Number(today.slice(0,4))
+  return (day < today.slice(5) ? year + 1 : year) + '-' + day
+}
 export const ecologyPatterns=[
  ['День работника леса','Профессиональный праздник','Лесное хозяйство'],
  ['Федеральная акция по очистке берегов','Федеральная экологическая акция','Экологические акции'],['Начало фенологической весны','Сезонное природное явление','Фенология'],

@@ -1,4 +1,5 @@
-import {trialEvidence} from './editorial-policy.mjs'
+import {organizationProfile,trialEvidence} from './editorial-policy.mjs'
+import {requireOrganizationOwner,requireWorkspaceOwner} from './owner-access.mjs'
 import {publicationText,plainText} from '../src/editor-data.js'
 import {registerIdeaRegister} from './idea-register.mjs'
 import {sql} from 'drizzle-orm'
@@ -59,7 +60,13 @@ export function registerEditorialCatalog(app,db,user,fail,runModel=editorialMode
     const {org}=await access(db,req)
     return {settings:await latest(db,org),structures:(await db.execute(sql`SELECT title,sections FROM editorial_structures ORDER BY title`)).rows}
   })
-  app.get(base+'/trials',async req=>{const {org}=await access(db,req,true);const type=z.enum(['generation','placement']).parse(req.query.type);return trialEvidence(db,org,type)})
+  app.get(base+'/trials',async req=>{
+    const actor=await user(req),org=req.params.id,type=z.enum(['generation','placement']).parse(req.query.type)
+    return db.transaction(async tx=>{
+      await requireOrganizationOwner(tx,actor,org,fail)
+      return trialEvidence(tx,org,type)
+    })
+  })
   app.post(base+'/structure-fill',async(req,res)=>{
     const {org,actor}=await access(db,req)
     const input=z.strictObject({title:z.string().min(1).max(180),structure:z.string().max(180),
@@ -82,15 +89,23 @@ export function registerEditorialCatalog(app,db,user,fail,runModel=editorialMode
     const {org,actor}=await access(tx,req,true)
     const {kind,scope}=locator.parse(req.query),{revision,value:raw}=write.parse(req.body)
     const value=schemas[kind].parse(raw)
-    if(kind==='setup')for(const type of ['generation','placement']){
-      const proof=type+'Proof'
-      if(value[type]!=='done'){delete value[proof];continue}
-      if(!value[proof]||!(await trialEvidence(tx,org,type,value[proof])).length)fail(422,'Выберите подтверждённый результат пробной операции этой организации.')
+    if(kind==='profile'){
+      const previous=(await organizationProfile(tx,org)).value.externalSearch
+      if(Object.hasOwn(value,'externalSearch')){
+        if(value.externalSearch!==(previous||''))await requireOrganizationOwner(tx,actor,org,fail)
+      }else if(previous)value.externalSearch=previous
+    }
+    if(kind==='setup'){
+      await requireOrganizationOwner(tx,actor,org,fail)
+      for(const type of ['generation','placement']){
+        const proof=type+'Proof'
+        if(value[type]!=='done'){delete value[proof];continue}
+        if(!value[proof]||!(await trialEvidence(tx,org,type,value[proof])).length)fail(422,'Выберите подтверждённый результат пробной операции этой организации.')
+      }
     }
     const global=kind==='layer' && scope==='workspace'
     if(global){
-      const other=await tx.execute(sql`SELECT 1 FROM organizations o WHERE NOT EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin') LIMIT 1`)
-      if(other.rowCount)fail(403,'Общие правила доступны администратору всех организаций.')
+      await requireWorkspaceOwner(tx,actor,fail)
     }else if(kind==='channel'||kind==='layer'&&scope.startsWith('channel:')){
       const channel=kind==='channel'?scope:scope.slice(8)
       if(!(await tx.execute(sql`SELECT 1 FROM channels WHERE org_id=${org} AND platform=${channel}`)).rowCount)fail(422,'Выберите канал организации.')

@@ -2,6 +2,7 @@ import {registerPublicationCopies} from './publication-copy.mjs'
 import {registerPhotoAnalysis} from './photo-analysis.mjs'
 import {registerVisualLayouts} from './visual-layout.mjs'
 import {registerMediaPreview} from './media-preview.mjs'
+import {registerYandexDisk} from './yandex-disk.mjs'
 import {resolve} from 'node:path'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
@@ -14,11 +15,11 @@ const filters=z.object({q:z.string().trim().max(200).default(''),folder:z.string
   origin:z.enum(['external','generated','documentary','unspecified']).optional(),collection:label.optional(),tag:label.optional(),page:z.coerce.number().int().nonnegative().max(100000).default(0)})
 const pageSize=30
 
-export function registerMediaLibrary(app,db,user,fail){
-  registerPublicationCopies(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
-  registerPhotoAnalysis(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
-  registerVisualLayouts(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
-  registerMediaPreview(app,db,user,fail,resolve(process.env.FILE_ROOT || './var/private'))
+export function registerMediaLibrary(app,db,user,fail,{root=resolve(process.env.FILE_ROOT || './var/private'),fetcher=fetch}={}){
+  registerPublicationCopies(app,db,user,fail,root)
+  registerPhotoAnalysis(app,db,user,fail,root)
+  registerVisualLayouts(app,db,user,fail,root)
+  registerMediaPreview(app,db,user,fail,root)
   const base='/api/organizations/:id/media-library'
   async function member(tx,org,actor,write=false){
     const row=(await tx.execute(sql`SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
@@ -28,6 +29,7 @@ export function registerMediaLibrary(app,db,user,fail){
     if(write && !editable)fail(403,'Недостаточно прав для изменения медиатеки.')
     return editable
   }
+  registerYandexDisk(app,db,user,member,root,fetcher)
   app.get(base,async req=>{
     const org=req.params.id, actor=await user(req), query=filters.parse(req.query)
     return db.transaction(async tx=>{

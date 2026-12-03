@@ -1,9 +1,11 @@
 import {JointPlan} from './JointPlan'
 import {seriesBody} from './series-body'
 import RecurrenceFields,{scheduleLabel} from './RecurrenceFields'
-import {useEffect,useState} from 'react'
+import {useEffect,useId,useRef,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
+import {planningDate,planningPeriod} from './planning-date'
+import './planning-forms.css'
 
 
 const key=row=>row.id+'/'+row.date
@@ -11,7 +13,7 @@ const key=row=>row.id+'/'+row.date
 function SelectionSummary({rows,from,to}){
   if(!rows.length)return null
   const channelNames=[...new Set(rows.flatMap(row=>row.platforms))].map(id=>platforms[id] || id)
-  return <p role="status">{from} — {to} · {channelNames.join(', ')} · Выбрано: {rows.length}</p>
+  return <p role="status">{planningPeriod(from,to)} · {channelNames.join(', ')} · Выбрано: {rows.length}</p>
 }
 
 function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
@@ -121,7 +123,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
       await onApplied()
     }catch(e){setMessage(e.message);if(e.status===409)setRefresh(r=>r+1)}finally{setBusy(false)}
   }
-  return <div className="grid gap-3">
+  return <div className="series-work">
     {rules.map(rule=><div key={rule.id}><strong>{rule.title}</strong> · {scheduleLabel(rule)} · {rule.platforms.map(p=>platforms[p]).join(', ')}{!rule.enabled && ' · приостановлена'}{rule.automation_owner && ' · автосоздание черновиков'}
       {admin && <button type="button" className="secondary" onClick={()=>setDraft({...rule,automatic:Boolean(rule.automation_owner)})}>Изменить правило</button>}</div>)}
     {admin && !draft && channels.length>0 && <button type="button" className="secondary" onClick={()=>setDraft({id:crypto.randomUUID(),title:'',tag:'',platform:channels[0].platform,platforms:[channels[0].platform],revision:0,enabled:true,weekday:5})}>Новая регулярная серия</button>}
@@ -178,17 +180,17 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
         </select></label>
         <button className="secondary" disabled={busy || !platform}>Зарезервировать дату</button>
       </form>
-      {reserves.map(slot=><div key={slot.id}><time>{slot.day}</time> · {platforms[slot.platform]}{' '}
+      {reserves.map(slot=><div key={slot.id}><time dateTime={slot.day}>{planningDate(slot.day)}</time> · {platforms[slot.platform]}{' '}
         <button type="button" className="secondary" disabled={busy} onClick={()=>changeReserve(slot.id)}>Снять резерв</button></div>)}
     </details>
-    <strong>Предложения на {from} — {to}</strong>
+    <h2 className="series-proposals">Предложения на {planningPeriod(from,to)}</h2>
     {loaded && offers.length===0 && <small>Новых выпусков на этот период нет.</small>}
     {loaded && offers.length>1 && <button className="secondary" type="button" disabled={busy}
       onClick={()=>setSelected(selected.length===offers.length?[]:offers.map(key))}>
       {selected.length===offers.length?'Снять выбор выпусков':'Выбрать все выпуски'}
     </button>}
     {loaded && offers.map(row=><label key={key(row)}><input type="checkbox" checked={selected.includes(key(row))} onChange={e=>setSelected(prev=>e.target.checked?[...prev,key(row)]:prev.filter(v=>v!==key(row)))}/>
-      {' '}{row.date} {row.post_time} · {row.title}{row.part && ' · '+row.part} · {row.platforms.map(p=>platforms[p]).join(', ')}
+      {' '}<time dateTime={row.date}>{planningDate(row.date)}</time> {row.post_time} · {row.title}{row.part && ' · '+row.part} · {row.platforms.map(p=>platforms[p]).join(', ')}
       {row.idea_title && <strong className="block">Из банка идей · {row.idea_title}</strong>}
       {row.body_template && <span className="block whitespace-pre-wrap">{seriesBody(row,row.date)}</span>}</label>)}
     {loaded && <SelectionSummary rows={offers.filter(row=>selected.includes(key(row)))} from={from} to={to}/>}
@@ -215,9 +217,9 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
     </button>}
     {ideas?.map(row=><label key={row.id} className="block">
         <input type="checkbox" checked={chosen.includes(row.id)} onChange={e=>setChosen(prev=>e.target.checked?[...prev,row.id]:prev.filter(id=>id!==row.id))}/>
-        {' '+(row.previousDay?row.previousDay+' → ':'')+row.date+(row.time?' '+row.time+' МСК':'')+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
+        {' '+(row.previousDay?planningDate(row.previousDay)+' → ':'')+planningDate(row.date)+(row.time?' '+row.time+' МСК':'')+' · '+row.title+' · '+row.tag+' · '+row.platforms.map(p=>platforms[p]).join(', ')}
         {[['eventDate','Событие'],['preparationDue','Срок подготовки'],['approvalDue','Срок согласования'],['taskDue','Срок задачи по замечанию']].map(([field,label])=>
-          row[field] && <small className="block" key={field}>{label} · <time dateTime={row[field]}>{row[field]}</time></small>)}
+          row[field] && <small className="block" key={field}>{label} · <time dateTime={row[field]}>{planningDate(row[field])}</time></small>)}
         <button type="button" className="secondary" disabled={busy || excluded.length>=499} onClick={e=>{e.preventDefault();findIdeas([...excluded,row.id])}}>Предложить вместо этой темы другую</button>
         {row.reasons.map(r=><small className="block" key={r.platform}>{platforms[r.platform]} · {r.group}: в плане {r.count} из {r.total}, цель {r.target}%</small>)}
       </label>)}
@@ -226,7 +228,7 @@ function SeriesPeriod({org,admin,channels,templates,from,to,onApplied}) {
     </section>
     {batches.length>0 && <details><summary>История заполнения за период</summary>
       <ul>{batches.map(batch=><li key={batch.id} className="my-2">
-        <strong>{batch.first_day}{batch.first_day!==batch.last_day?' — '+batch.last_day:''}</strong>
+        <strong>{planningPeriod(batch.first_day,batch.last_day)}</strong>
         {' · '+batch.login+' · черновиков: '+batch.created_count}
         {batch.undone_at?<small> · Отменено. Удалено: {batch.removed_count}, сохранено: {batch.kept_count}{batch.restored_count>0 && ' · Восстановлено прежних дат или мест в банке: '+batch.restored_count}</small>
           : batch.can_undo && (confirmBatch===batch.id?<div>
@@ -248,6 +250,7 @@ export default function WeeklySeries({workspace,organization,from,to,onApplied})
   const [custom,setCustom]=useState(null)
   const [rangeError,setRangeError]=useState('')
   const [editingRange,setEditingRange]=useState(false)
+  const rangeId=useId(),rangeButton=useRef(null)
   const start=custom?.from || from,end=custom?.to || to
   function applyRange(event) {
     event.preventDefault()
@@ -256,25 +259,28 @@ export default function WeeklySeries({workspace,organization,from,to,onApplied})
       setRangeError('Выберите период до года с окончанием после начала или в тот же день.')
       return
     }
-    setCustom(values);setEditingRange(false);setRangeError('')
+    setCustom(values);setEditingRange(false);setRangeError('');rangeButton.current?.focus()
   }
   return <details className="analysis-panel mb-3" onToggle={e=>setOpen(e.currentTarget.open)}>
     <summary>Регулярные серии</summary>
     {open && <>
+      <div className="series-settings">
       <label className="planning-scope">Организация серии<select disabled={organization!=='all'} value={org} onChange={e=>setSelected(e.target.value)}>
         {workspace.organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
       </select></label>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="secondary" onClick={()=>{setRangeError('');setEditingRange(!editingRange)}}>{editingRange?'Закрыть выбор периода':'Выбрать период планирования'}</button>
-        {custom && <button type="button" className="secondary" onClick={()=>{setCustom(null);setEditingRange(false);setRangeError('')}}>Использовать период календаря</button>}
+        <button type="button" className="secondary series-period-toggle" ref={rangeButton} aria-controls={rangeId} aria-expanded={editingRange}
+          onClick={()=>{setRangeError('');setEditingRange(!editingRange)}}>{editingRange?'Закрыть выбор периода':'Выбрать период планирования'}</button>
+        {custom && <button type="button" className="secondary" onClick={()=>{setCustom(null);setEditingRange(false);setRangeError('');rangeButton.current?.focus()}}>Использовать период календаря</button>}
       </div>
-      {editingRange && <form className="fields" onSubmit={applyRange}>
+      <div id={rangeId} hidden={!editingRange}>{editingRange && <form className="fields" onSubmit={applyRange}>
         <label>Начало периода планирования<input type="date" name="from" required defaultValue={start}/></label>
         <label>Конец периода планирования<input type="date" name="to" required defaultValue={end}/></label>
         <button className="secondary">Показать период</button>
         {rangeError && <small role="alert">{rangeError}</small>}
-      </form>}
+      </form>}</div>
       {workspace.organizations.length>1 && <JointPlan key={start+end} organizations={workspace.organizations.filter(o=>['admin','editor','approver'].includes(o.role))} from={start} to={end} onApplied={onApplied}/>}
+      </div>
       <SeriesPeriod key={[org,start,end].join('/')} org={org} admin={workspace.organizations.find(o=>o.id===org)?.role==='admin'}
         templates={workspace.templates.filter(t=>t.org_id===org)} channels={workspace.channels.filter(c=>c.org_id===org)} from={start} to={end} onApplied={onApplied}/>
     </>}

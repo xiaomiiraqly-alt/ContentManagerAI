@@ -1,4 +1,4 @@
-import {readManagedSecret} from './managed-secrets.mjs'
+import {readChannelConnection} from './managed-secrets.mjs'
 import {channelEnvironment} from '../src/channel-address.js'
 import {z} from 'zod'
 import {sql} from 'drizzle-orm'
@@ -42,8 +42,8 @@ export function registerSocialArchive(app,db,user,editor,fail,env=process.env,re
       return (await tx.execute(sql`SELECT network,platform,external_id FROM channels WHERE id=${channel} AND org_id=${org} FOR SHARE`)).rows[0]
     }
     const cfg=await db.transaction(access)
-    const prefix=cfg?.network.toUpperCase(),suffix=channelEnvironment(org,cfg?.platform),token=readManagedSecret(env,prefix+'_TOKEN_'+suffix)
-    if(!cfg || !['vk','max'].includes(cfg.network) || !/^-?[1-9]\d*$/.test(cfg.external_id) || env[prefix+'_TARGET_'+suffix]!==cfg.external_id ||
+    const prefix=cfg?.network.toUpperCase(),suffix=channelEnvironment(org,cfg?.platform),{token,target}=readChannelConnection(env,prefix,suffix)
+    if(!cfg || !['vk','max'].includes(cfg.network) || !/^-?[1-9]\d*$/.test(cfg.external_id) || target!==cfg.external_id ||
        !token || env['ARCHIVE_'+prefix+'_ENABLED_'+suffix]!=='true')fail(409,'Чтение архива канала не настроено. Используйте импорт файла.')
     if(ids && cfg.network!=='max')fail(422,'Запрос по ID доступен для каналов Макс.')
     let page

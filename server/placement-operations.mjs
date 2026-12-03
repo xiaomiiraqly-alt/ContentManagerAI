@@ -1,4 +1,4 @@
-import {readManagedSecret} from './managed-secrets.mjs'
+import {readChannelConnection} from './managed-secrets.mjs'
 import {channelEdition} from './channel-edition.mjs'
 import {channelEnvironment} from '../src/channel-address.js'
 import {replacePlacementMedia} from './replace-placement-media.mjs'
@@ -18,11 +18,12 @@ import {mediaDigest,maxMediaKey} from './delivery-receipt.mjs'
 const options={redirect:'error'}
 function config(row,operation,env){
   const p=row.platform.toUpperCase(),s=channelEnvironment(row.org_id,row.channel_key??row.platform)
-  if(env[operation+'_'+p+'_ENABLED_'+s]!=='true' || env[p+'_TARGET_'+s]!==row.target || !row.receipt)return null
+  const {token,target}=readChannelConnection(env,p,s)
+  if(env[operation+'_'+p+'_ENABLED_'+s]!=='true' || target!==row.target || !row.receipt)return null
   if(row.platform==='telegram' && (!/^-100\d+$/.test(row.target)||!/^\d+$/.test(row.receipt)))return null
   if(row.platform==='max' && (!/^-?[1-9]\d*$/.test(row.target)||!/^[\w.-]+$/.test(row.receipt)))return null
   if(row.platform==='vk' && (!/^-?[1-9]\d*$/.test(row.target)||!new RegExp('^-'+row.target.replace(/^-/,'')+'_[1-9][0-9]*$').test(row.receipt)))return null
-  return readManagedSecret(env,p+'_TOKEN_'+s)
+  return token
 }
 export async function inspectPlacement(row,token,request=fetch){
   const text=plainText(row.latest??originalPlacementText(channelEdition(row.snapshot,row.channel_key,row.platform),row.platform))
@@ -169,7 +170,8 @@ export async function registerSyncWorker(boss,pool,env=process.env,request=fetch
   await boss.work(queue,{batchSize:1},async()=>{
     for(const c of (await db.execute(sql`SELECT * FROM channels WHERE network IN ('vk','max')`)).rows){
       const p=c.network.toUpperCase(),s=channelEnvironment(c.org_id,c.platform)
-      if(env['SYNC_'+p+'_ENABLED_'+s]!=='true' || !readManagedSecret(env,p+'_TOKEN_'+s) || c.external_id!==env[p+'_TARGET_'+s])continue
+      const {token,target}=readChannelConnection(env,p,s)
+      if(env['SYNC_'+p+'_ENABLED_'+s]!=='true' || !token || c.external_id!==target)continue
       const rows=(await db.execute(sql`${selection} WHERE c.id=${c.id} AND d.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM placement_operations op WHERE
         op.material_id=p.material_id AND op.revision=p.revision AND op.channel_id=c.id AND ((op.kind='compare' AND op.created_at>now()-interval '24 hours') OR (op.kind='withdraw' AND op.state='confirmed')))
         ORDER BY p.confirmed_at LIMIT 20`)).rows

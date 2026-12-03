@@ -48,7 +48,7 @@ export function registerHttpContract(app,fail,columns=[]){
       if(!['GET','HEAD'].includes(method) && !route.config?.telegramObservation && !route.config?.intakeBot)parameters.push({name:'x-editor-request',in:'header',required:true,schema:{const:'1'}})
       if(['/api/setup','/api/session','/api/health','/api/openapi.json','/api/account/redeem'].includes(path)||route.config?.telegramObservation||route.config?.intakeBot)op.security=[]
       if(route.config?.telegramObservation)op.security=[{telegramWebhook:[]}]
-      if(route.config?.intakeBot)op.security=[{telegramWebhook:[]},{maxWebhook:[]}]
+      if(route.config?.intakeBot)op.security=[{telegramWebhook:[]}]
       if(body && !['GET','HEAD'].includes(method))op.requestBody={required:true,content:{'application/json':{schema:body}}}
       if(path==='/api/asset-uploads/{id}/chunks' && method==='PUT')
         op.requestBody={required:true,content:{'application/octet-stream':{schema:{type:'string',format:'binary'}}}}

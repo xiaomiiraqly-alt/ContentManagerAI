@@ -10,8 +10,8 @@ try{
   await client.connect()
   await client.query('BEGIN')
   const target=(await client.query(`SELECT u.id FROM users u WHERE u.login=$1 AND NOT u.disabled
-    AND EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.role='admin') FOR UPDATE`,[login])).rows[0]
-  if(!target)throw Error('Действующий администратор с таким логином не найден.')
+    AND EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.role='admin' AND NOT m.delegated_admin) FOR UPDATE`,[login])).rows[0]
+  if(!target)throw Error('Действующий владелец с таким логином не найден.')
   const temporary=randomBytes(24).toString('base64url')
   await client.query('UPDATE users SET hash=$1 WHERE id=$2',[await hashPassword(temporary),target.id])
   await client.query('DELETE FROM sessions WHERE user_id=$1',[target.id])

@@ -1,5 +1,6 @@
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
+import {requireWorkspaceOwner,requireOrganizationOwner} from './owner-access.mjs'
 
 export function registerSecurityLog(app,db,user,fail){
   const readOnly=['GET','HEAD','OPTIONS']
@@ -22,11 +23,8 @@ export function registerSecurityLog(app,db,user,fail){
     const actor=await user(req),org=req.params.id
     const {before,global,errors}=z.object({before:z.string().regex(/^\d{1,19}$/).optional(),global:z.enum(['1','0']).default('0'),errors:z.enum(['1','0']).default('0')}).parse(req.query)
     return db.transaction(async tx=>{
-      const admin=await tx.execute(sql`SELECT 1 FROM memberships WHERE org_id=${org} AND role='admin' AND user_id=${actor.id} FOR SHARE`)
-      if(!admin.rowCount)fail(403,'Требуются права администратора.')
-      if(global==='1' && (await tx.execute(sql`SELECT 1 FROM organizations o WHERE NOT EXISTS(
-        SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin') LIMIT 1`)).rowCount)
-        fail(403,'Системный журнал доступен администратору всех организаций.')
+      await requireOrganizationOwner(tx,actor,org,fail)
+      if(global==='1')await requireWorkspaceOwner(tx,actor,fail)
       const rows=(await tx.execute(sql`SELECT e.id,e.happened_at,e.action,e.resource,e.details,e.http_status,e.request_id,u.login
         FROM security_events e LEFT JOIN users u ON u.id=e.actor
         WHERE ${global==='1'?sql`true`:sql`e.org_id=${org}`} AND ${before?sql`e.id<${before}::bigint`:sql`true`}

@@ -1,10 +1,12 @@
 import {inspectFreeModels} from './free-ai-transport.mjs'
 import {createHash,randomUUID} from 'node:crypto'
 import {readManagedSecret} from './managed-secrets.mjs'
+import {decryptConnection,encryptConnection} from './connection-encryption.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 
-import {channelSelection,requireAiCatalogAdmin} from './ai-channel-routes.mjs'
+import {channelSelection} from './ai-channel-routes.mjs'
+import {requireOrganizationOwner,requireWorkspaceOwner} from './owner-access.mjs'
 
 const kinds=['openai-compatible','groq','zai','openrouter','gemini','cloudflare','ollama','llama.cpp','searxng','tavily','exa','comfyui','local-cli']
 const localKinds=new Set(['ollama','llama.cpp','searxng','comfyui','local-cli'])
@@ -30,7 +32,9 @@ const modelOptions=z.strictObject({...controlFields,quotaAccount:z.string().trim
 const providerSchema=z.strictObject({revision:z.number().int().min(0),name:z.string().trim().min(1).max(160),kind:z.enum(kinds),
   baseUrl:z.string().trim().min(1).max(2048),local:z.boolean(),enabled:z.boolean(),freeConfirmed:z.boolean(),
   keyAlias:z.string().regex(/^(?:[A-Z][A-Z0-9_]{0,39})?$/).default(''),
-  modelOptions:modelOptions.optional(),requestLimit:z.number().int().min(0).max(1000000000),windowSeconds:z.number().int().min(1).max(31536000),routes:z.array(routeSchema).max(100)})
+  modelOptions:modelOptions.optional(),requestLimit:z.number().int().min(0).max(1000000000),windowSeconds:z.number().int().min(1).max(31536000),routes:z.array(routeSchema).max(100),
+  apiAccess:z.strictObject({origin:z.string().max(2048),key:z.string().trim().min(1).max(4096).optional()}).optional(),
+  disconnectApi:z.literal(true).optional()})
 
 function reject(statusCode,message){throw Object.assign(new Error(message),{statusCode})}
 const mark=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0,32).toUpperCase()
@@ -68,15 +72,26 @@ function bindings(provider,env){
   const originRef='AI_GATEWAY_ORIGIN_'+mark([provider.org_id,provider.id])
   const keyRef=provider.key_alias ? 'AI_GATEWAY_KEY_'+mark([provider.org_id,provider.id,provider.kind,provider.base_url])+'_'+provider.key_alias : ''
   const origin=new URL(provider.base_url).origin
-  const allowedOrigin=safeOrigin(env[originRef])
+  const access=provider.api_access
+  const allowedOrigin=access?safeOrigin(access.origin):safeOrigin(env[originRef])
   return {originRef,keyRef,allowedOrigin,originApproved:allowedOrigin===origin,
-    keyConfigured:Boolean(keyRef && readManagedSecret(env,keyRef)?.trim())}
+    keyConfigured:access?.off?false:Boolean(access?.encrypted || (keyRef && readManagedSecret(env,keyRef)?.trim()))}
 }
 
-async function member(tx,org,actor,admin){
+function connectionBinding(provider){
+  return JSON.stringify(['provider',provider.org_id,provider.id,provider.kind,provider.base_url,provider.key_alias])
+}
+
+function providerKey(provider,binding,env){
+  if(provider.local || provider.api_access?.off)return ''
+  if(provider.api_access?.encrypted)return decryptConnection(env,connectionBinding(provider),provider.api_access.encrypted)
+  return binding.keyRef?readManagedSecret(env,binding.keyRef):''
+}
+
+async function member(tx,org,actor){
   const row=(await tx.execute(sql`SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id
     WHERE m.org_id=${org} AND u.id=${actor} AND NOT u.disabled FOR SHARE OF m,u`)).rows[0]
-  if(!row || (admin?row.role!=='admin':!['editor','admin','approver'].includes(row.role)))reject(403,'Недостаточно прав для ИИ-маршрута')
+  if(!row || !['editor','admin','approver'].includes(row.role))reject(403,'Недостаточно прав для ИИ-маршрута')
 }
 
 async function usage(tx,provider){
@@ -103,7 +118,7 @@ async function reviewerConflict(tx,org,model,op,except=null){
 }
 
 function policy(provider,route,env){
-  if(!provider.enabled)return 'disabled'
+  if(!provider.enabled || provider.api_access?.off)return 'disabled'
   const mediaKinds={vision:['ollama','llama.cpp'],ocr:['local-cli','ollama','llama.cpp'],asr:['local-cli'],'image-generation':['local-cli','comfyui'],'video-generation':['comfyui']}
   if(mediaKinds[route.operation] && (!provider.local || !mediaKinds[route.operation].includes(provider.kind)))return 'policy'
   if(['comfyui','local-cli'].includes(provider.kind) && !mediaKinds[route.operation])return 'policy'
@@ -121,7 +136,7 @@ function policy(provider,route,env){
     if(provider.kind==='searxng'&&!route.allowExternal)return 'policy'
   }else{
     if(!provider.free_confirmed || !route.freeConfirmed || !route.allowExternal)return 'policy'
-    if((provider.kind==='openai-compatible'||provider.key_alias) && !bound.originApproved)return 'policy'
+    if((provider.kind==='openai-compatible'||provider.key_alias||provider.api_access?.encrypted) && !bound.originApproved)return 'policy'
     if(provider.key_alias&&!bound.keyConfigured)return 'key'
     if(provider.kind==='openrouter'&&route.model!=='openrouter/free'&&!route.model.endsWith(':free'))return 'policy'
   }
@@ -138,7 +153,7 @@ function descriptor(p,r,env){
 
 export async function listFreeAiRoutes(db,{org,actor,operation:op,model='',channels=[],env=process.env}){
   return db.transaction(async tx=>{
-    await member(tx,org,actor,false)
+    await member(tx,org,actor)
     const assignment=await channelSelection(tx,{org,channels,operation:op})
     if(assignment===null)reject(422,'Для выбранных каналов настроены разные модели. Запустите операцию для каждого канала отдельно.')
     const providers=(await tx.execute(sql`SELECT * FROM free_ai_providers WHERE (org_id=${org} OR shared) AND removed_at IS NULL`)).rows
@@ -161,7 +176,7 @@ export async function listFreeAiRoutes(db,{org,actor,operation:op,model='',chann
 
 export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,model,tokens=0,channels=[],env=process.env}){
   return db.transaction(async tx=>{
-    await member(tx,org,actor,false)
+    await member(tx,org,actor)
     // Keep changing operation assignments and reserving a reviewer mutually consistent.
     await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR SHARE`)
     const p=(await tx.execute(sql`SELECT * FROM free_ai_providers WHERE id=${id} AND (org_id=${org} OR shared) AND removed_at IS NULL FOR UPDATE`)).rows[0]
@@ -221,7 +236,7 @@ export async function reserveFreeAiRoute(db,{org,actor,operation:op,id,revision,
     if(tokens)await tx.execute(sql`UPDATE free_ai_reservations SET reserved_tokens=${tokens} WHERE id=${requestId}`)
     await tx.execute(sql`UPDATE free_ai_providers SET last_reserved_at=clock_timestamp() WHERE id=${id}`)
     const bound=bindings(p,env)
-    return {ok:true,requestId,route:{...descriptor(p,r,env),apiKey:p.local||!bound.keyRef?'':readManagedSecret(env,bound.keyRef)}}
+    return {ok:true,requestId,route:{...descriptor(p,r,env),apiKey:providerKey(p,bound,env)}}
   })
 }
 
@@ -251,12 +266,12 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
   for(const base of ['/api/organizations/:id/free-ai-providers','/api/ai/providers']){
   const shared=base==='/api/ai/providers'
   const scope=org=>shared?sql`shared`:sql`org_id=${org} AND NOT shared`
-  const authorize=(tx,org,actor)=>shared?requireAiCatalogAdmin(tx,actor):member(tx,org,actor,true)
+  const authorize=(tx,org,actor)=>shared?requireWorkspaceOwner(tx,actor,fail):requireOrganizationOwner(tx,actor,org,fail)
   if(shared)app.delete(base+'/:provider',async req=>{
     const actor=await user(req),id=uuid.parse(req.params.provider)
     const {revision}=z.strictObject({revision:z.number().int().positive()}).parse(req.body)
     return db.transaction(async tx=>{
-      await requireAiCatalogAdmin(tx,actor.id)
+      await requireWorkspaceOwner(tx,actor,fail)
       const removed=await tx.execute(sql`UPDATE free_ai_providers
         SET removed_at=now(),enabled=false,revision=revision+1,updated_by=${actor.id},updated_at=now()
         WHERE id=${id} AND shared AND removed_at IS NULL AND revision=${revision}`)
@@ -274,7 +289,7 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
         const {originRef,originApproved,keyRef,keyConfigured}=bindings(row,env)
         const routes=(await tx.execute(sql`SELECT ${routeFields} FROM free_ai_routes r WHERE provider_id=${row.id} ORDER BY operation,priority,model`)).rows
         providers.push({id:row.id,name:row.name,kind:row.kind,baseUrl:row.base_url,local:row.local,enabled:row.enabled,
-          freeConfirmed:row.free_confirmed,keyAlias:row.key_alias,keyRef,keyConfigured,originRef,originApproved,revision:row.revision,
+          freeConfirmed:row.free_confirmed,keyAlias:row.key_alias,keyRef,keyConfigured,originRef,originApproved,apiDisconnected:row.api_access?.off===true,revision:row.revision,
           accountSnapshot:row.account_snapshot?.revision===row.revision?row.account_snapshot:null,modelOptions:row.model_options||{},requestLimit:row.request_limit,windowSeconds:row.window_seconds,...await usage(tx,row),routes})
       }
       return {freeOnly:true,providers}
@@ -290,7 +305,7 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
       const route=routes.find(r=>!policy({...p,account_snapshot:null},r,env))
       if(!route)fail(409,'Включите разрешённый бесплатный маршрут.')
       const binding=bindings(p,env)
-      return {config:{...descriptor(p,route,env),apiKey:p.local||!binding.keyRef?'':readManagedSecret(env,binding.keyRef)},configured:routes.map(r=>r.model)}
+      return {config:{...descriptor(p,route,env),apiKey:providerKey(p,binding,env)},configured:routes.map(r=>r.model)}
     })
     const answer=await inspectFreeModels(result.config)
     if(answer.status!==200)fail(answer.status,answer.error)
@@ -311,6 +326,10 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
     if(!imageSearchKinds.has(data.kind)&&data.routes.some(r=>r.operation==='image-search'))fail(422,'Для поиска изображений выберите SearXNG или Tavily')
     return db.transaction(async tx=>{
       await authorize(tx,org,actor.id)
+      if(data.apiAccess || data.disconnectApi){
+        if(!shared || data.local || (data.apiAccess && data.disconnectApi))fail(422,'Выберите внешнее подключение общего каталога.')
+        if(data.apiAccess && data.apiAccess.origin!==new URL(url).origin)fail(422,'Проверьте адрес сервиса для передачи ключа.')
+      }
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('ai-provider-settings'))`)
       const existing=(await tx.execute(sql`SELECT org_id,revision FROM free_ai_providers WHERE ${scope(org)} AND removed_at IS NULL AND id=${id} FOR UPDATE`)).rows[0]
       const anchor=org??existing?.org_id??(await tx.execute(sql`SELECT id FROM organizations ORDER BY id LIMIT 1`)).rows[0]?.id
@@ -336,6 +355,12 @@ export function registerFreeAiProviders(app,db,user,fail,env=process.env){
         throw error
       }
       if(!saved.rowCount)fail(409,'Идентификатор подключения недоступен')
+      if(data.apiAccess || data.disconnectApi){
+        const provider=saved.rows[0]
+        const access=data.disconnectApi?{off:true}:{origin:data.apiAccess.origin,
+          encrypted:data.apiAccess.key?encryptConnection(env,connectionBinding(provider),data.apiAccess.key):provider.api_access?.encrypted}
+        await tx.execute(sql`UPDATE free_ai_providers SET api_access=${JSON.stringify(access)}::jsonb WHERE id=${id}`)
+      }
       if(data.modelOptions!==undefined)await tx.execute(sql`UPDATE free_ai_providers SET model_options=${JSON.stringify(data.modelOptions)}::jsonb WHERE id=${id}`)
       await tx.execute(sql`DELETE FROM free_ai_routes WHERE provider_id=${id}`)
       if(data.routes.length)await tx.execute(sql`INSERT INTO free_ai_routes(provider_id,operation,model,priority,allow_external,free_confirmed)

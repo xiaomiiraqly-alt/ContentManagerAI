@@ -1,9 +1,11 @@
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {useEffect,useState} from 'react'
 import {ArrowLeft,ChevronRight,FileUp} from 'lucide-react'
 import {api} from './Access'
 import {AssetPolicy} from './DisclosurePolicy'
 import {AssetRights} from './AssetRights'
 import {uploadOriginal,originalSizeHint} from './original-upload'
+import {YandexDisk} from './YandexDisk'
 
 const states={clean:'Проверен',quarantine:'В карантине',rejected:'Отклонён'}
 const kinds={attached:'Добавлен',removed:'Убран',approved:'В согласованной версии',existing:'При переносе каталога'}
@@ -99,7 +101,7 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
     <details onToggle={e=>setHistory(e.currentTarget.open)}><summary>История использования</summary>
       {history && (uses.error?<p role="alert">{uses.error}</p>:!uses.data?<p role="status">Загрузка…</p>:<>
         {uses.data.rows.length===0?<p>Файл пока не прикреплён к материалам.</p>:<ul>{uses.data.rows.map(item=><li key={[item.materialId,item.revision,item.kind].join('/')}>
-          {item.accessible && onMaterial?<button type="button" className="secondary" onClick={()=>onMaterial(item.materialId)}>{item.title}</button>:item.title}
+          {item.accessible && onMaterial?<OpenMaterialButton className="secondary" id={item.materialId} onOpen={onMaterial}>{item.title}</OpenMaterialButton>:item.title}
           {' · '+kinds[item.kind]+' · версия '+item.revision}
           {item.recordedAt && ' · '+stamp.format(new Date(item.recordedAt))+' МСК'}
         </li>)}</ul>}
@@ -155,6 +157,7 @@ function Catalog({org,onMaterial,onSelect,fileId}){
       {filtered && <button type="button" className="secondary" onClick={()=>{setDraft(initialFilters);setFilters(initialFilters);setPage(0)}}>Сбросить поиск и фильтры</button>}
     </form>
     {(data?.editable || uploading) && <label className="catalog-upload"><span><FileUp size={17} aria-hidden="true"/>Загрузить оригинал</span><input type="file" disabled={uploading} onChange={upload}/><small>{originalSizeHint}</small></label>}</div>
+    <YandexDisk base={base+'/yandex-disk'} org={org} onImported={()=>{setPage(0);refresh()}}/>
     <div className="catalog-list-heading"><h2>Файлы</h2><button type="button" className="secondary" onClick={refresh}>Обновить список</button></div>
     {message && <p role="status">{message}</p>}
     {error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка…</p>:<>

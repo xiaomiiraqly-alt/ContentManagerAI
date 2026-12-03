@@ -6,7 +6,7 @@ export const suggested=z.object({date:z.union([z.literal(''),z.iso.date()]).defa
   versions:z.array(z.string().trim().min(1).max(180)).max(8).default([])})
 export async function intakeChoices(db,org,actor){
  const channels=(await db.execute(sql`SELECT DISTINCT platform FROM channels WHERE org_id=${org} ORDER BY platform`)).rows.map(c=>c.platform)
- const rubrics=(await db.execute(sql`SELECT name FROM editorial_rubrics WHERE org_id=${org} ORDER BY name`)).rows.map(c=>c.name)
+ const rubrics=(await db.execute(sql`SELECT name FROM editorial_rubrics WHERE org_id=${org} AND state='active' ORDER BY name`)).rows.map(c=>c.name)
  const organizations=(await db.execute(sql`SELECT o.id,o.name FROM organizations o JOIN memberships m ON m.org_id=o.id WHERE m.user_id=${actor.id} ORDER BY o.id`)).rows
  return {channels,rubrics,organizations}
 }

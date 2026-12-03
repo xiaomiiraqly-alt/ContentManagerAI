@@ -119,7 +119,7 @@ test('общая библиотека ИИ и выбор модели канал
   const browser=await launchTestBrowser()
   try{
     const page=await browser.newPage({viewport:{width:390,height:844}})
-    const organizations=['Первая организация','Вторая организация'].map((name,index)=>({id:'org'+index,name,role:'admin',revision:1}))
+    const organizations=['Первая организация','Вторая организация'].map((name,index)=>({id:'org'+index,name,role:'admin',isOwner:true,revision:1}))
     const provider={id:crypto.randomUUID(),revision:1,name:'Groq Free',kind:'groq',local:false,enabled:true,
       baseUrl:'https://api.groq.com/openai/v1',keyAlias:'GROQ',windowSeconds:86400,requestLimit:40,
       routes:[{operation:'generate',model:'openai/gpt-oss-20b',priority:10,allowExternal:true,freeConfirmed:true}]}
@@ -139,7 +139,7 @@ test('общая библиотека ИИ и выбор модели канал
       }
       let data
       if(pathname==='/api/setup')data={required:false}
-      if(pathname==='/api/workspace')data={user:{id:'tester'},canManageAiCatalog:true,organizations,channels:[],rubrics:[],templates:[]}
+      if(pathname==='/api/workspace')data={user:{id:'tester'},canManageAiCatalog:true,isWorkspaceOwner:true,organizations,channels:[],rubrics:[],templates:[]}
       if(pathname==='/api/posts')data=[]
       if(pathname==='/api/ai/providers')data={freeOnly:true,providers:[provider]}
       if(pathname.endsWith('/ai-channel-routes')){

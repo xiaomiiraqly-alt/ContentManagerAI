@@ -54,6 +54,16 @@ export async function expireUploads(db,root){
   })
 }
 
+export const uploadReservationLock=sql`SELECT pg_advisory_xact_lock(684205)`
+export async function checkUploadSpace(tx,root,bytes){
+  const totals=(await tx.execute(sql`SELECT count(*) AS sessions,coalesce(sum(bytes),0) AS reserved,
+    coalesce(sum(bytes-received),0) AS remaining FROM asset_uploads WHERE NOT completed`)).rows[0]
+  const fs=await statfs(root)
+  if(Number(totals.sessions)>=64 || Number(totals.reserved)+bytes>2048*MiB ||
+      Number(totals.remaining)+bytes+64*MiB>fs.bavail*fs.bsize)
+    throw Object.assign(new Error('Недостаточно места для загрузки'),{statusCode:507})
+}
+
 export function registerAssetUploads(app,db,user,requireMaterialEditor,fail,root){
   app.addContentTypeParser('application/octet-stream',{parseAs:'buffer',bodyLimit:chunkSize},(_req,body,done)=>done(null,body))
   const base='/api/asset-uploads'
@@ -65,7 +75,7 @@ export function registerAssetUploads(app,db,user,requireMaterialEditor,fail,root
     const actor=await user(req), id=z.uuid().parse(req.params.id)
     return db.transaction(async tx=>{
       const row=(await tx.execute(sql`SELECT * FROM asset_uploads
-        WHERE id=${id} AND actor_id=${actor.id} AND expires_at>clock_timestamp() FOR UPDATE`)).rows[0]
+        WHERE id=${id} AND actor_id=${actor.id} AND sha256 IS NOT NULL AND expires_at>clock_timestamp() FOR UPDATE`)).rows[0]
       if(!row)fail(404,'Загрузка недоступна или срок истёк')
       await requireMaterialEditor(tx,actor,row.org_id)
       return fn(tx,row)
@@ -77,7 +87,7 @@ export function registerAssetUploads(app,db,user,requireMaterialEditor,fail,root
     if(input.bytes>(videoName.test(input.name)?500:25)*MiB)fail(413,'Превышен допустимый размер оригинала')
     return db.transaction(async tx=>{
       await requireMaterialEditor(tx,actor,input.org)
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(684205)`)
+      await tx.execute(uploadReservationLock)
       const existing=(await tx.execute(sql`SELECT *,expires_at>clock_timestamp() AS resumable FROM asset_uploads WHERE actor_id=${actor.id}
         AND org_id=${input.org} AND name=${input.name} AND bytes=${input.bytes} AND sha256=${input.sha256} FOR UPDATE`)).rows[0]
       if(existing?.resumable)return status(existing)
@@ -85,11 +95,7 @@ export function registerAssetUploads(app,db,user,requireMaterialEditor,fail,root
         if(!existing.completed)await rm(join(root,existing.id),{force:true})
         await tx.execute(sql`DELETE FROM asset_uploads WHERE id=${existing.id}`)
       }
-      const totals=(await tx.execute(sql`SELECT count(*) AS sessions,coalesce(sum(bytes),0) AS reserved,
-        coalesce(sum(bytes-received),0) AS remaining FROM asset_uploads WHERE NOT completed`)).rows[0]
-      const fs=await statfs(root)
-      if(Number(totals.sessions)>=64 || Number(totals.reserved)+input.bytes>2048*MiB ||
-          Number(totals.remaining)+input.bytes+64*MiB>fs.bavail*fs.bsize)fail(507,'Недостаточно места для загрузки')
+      await checkUploadSpace(tx,root,input.bytes)
       const row=(await tx.execute(sql`INSERT INTO asset_uploads(id,actor_id,org_id,name,bytes,sha256)
         VALUES(${randomUUID()},${actor.id},${input.org},${input.name},${input.bytes},${input.sha256}) RETURNING *`)).rows[0]
       return status(row)

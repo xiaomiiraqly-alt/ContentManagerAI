@@ -10,6 +10,7 @@ import {CalendarMove} from './CalendarMove'
 import {WorkspaceDirectory} from './WorkspaceMenu'
 import {TaskNavigation} from './TaskNavigation'
 import {usePostPage} from './usePostPage'
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {KnowledgeDocuments} from './KnowledgeDocuments'
 import {OperationsDesk} from './OperationsDesk'
 import WeeklySeries from './WeeklySeries'
@@ -45,6 +46,7 @@ function reviewReasons(post) {
   return reasons
 }
 function PostCard({ post, context, organizationName, channels, onEdit, onDrag, onEnd, movable }) {
+  const descriptionId=React.useId()
   const selected=postPlatforms(post)
   const names={...platforms,...channelNames(channels,post.organization,platforms)}
   const confirmed=new Set(channels.filter(channel=>channel.org_id===post.organization && post.placed?.includes(channel.id)).map(channel=>channel.platform))
@@ -52,43 +54,59 @@ function PostCard({ post, context, organizationName, channels, onEdit, onDrag, o
   return (
     <button type="button" className="post w-full text-left" data-network={selected[0]} draggable={movable}
       onDragStart={(event) => onDrag(event, post.id)} onDragEnd={onEnd}
-      onClick={() => onEdit(post)} title={post.title} aria-label={`Открыть пост «${post.title}»`} aria-describedby={[`post-org-${post.id}`,partial && `placements-${post.id}`].filter(Boolean).join(' ')}>
-      <span className="plan-card-line">
-        {post.date && post.time && <span className="time"><Clock3 size={12} aria-hidden="true"/>{post.time}</span>}
-        {post.date && !post.time && <span className="agenda-no-time">Без времени</span>}
-        <span className="plan-card-platforms flex flex-wrap gap-1">{selected.map(key=><span className={`platform ${key}`} key={key}>{names[key]}{confirmed.has(key) && <span aria-hidden="true"> ✓</span>}</span>)}</span>
-        {movable && <GripVertical size={14} className="grip shrink-0" aria-hidden="true" />}
-      </span>
+      onClick={() => onEdit(post)} aria-label={`Открыть пост «${post.title}»`} aria-describedby={[`${descriptionId}-platforms`,`${descriptionId}-status`,descriptionId,partial && `${descriptionId}-pending`].filter(Boolean).join(' ')}>
       <span className="post-title">{post.title}</span>
+      {post.date && post.time && <span className="time"><Clock3 size={12} aria-hidden="true"/>{post.time}</span>}
+      {post.date && !post.time && <span className="agenda-no-time">Без времени</span>}
+      <span className="plan-card-platforms flex flex-wrap gap-1" id={descriptionId+'-platforms'}>{selected.map(key=><span className={`platform ${key}`} key={key}>{names[key]}{confirmed.has(key) && <span aria-hidden="true"> ✓</span>}</span>)}
+        {selected.length>2 && <span className="week-extra-platforms">+{selected.length-2}</span>}</span>
+      <span className="post-meta" id={descriptionId+'-status'}>
+        <span className="status" data-status={post.status}><i className={post.status} aria-hidden="true"/>{statuses[post.status]}</span>
+        {post.image && <span role="img" aria-label="Прикреплено изображение"><ImageIcon size={13} aria-hidden="true"/></span>}
+      </span>
+      <span className="plan-card-context" id={descriptionId}><span>{organizationName}</span>
+        {post.tag && <span className="tag">{post.tag}</span>}</span>
       <CalendarContext value={context}/>
       {post.seriesTitle && <small className="block">Серия · {post.seriesTitle}{post.sequencePart && ' · '+post.sequencePart}</small>}
       {post.seriesAssigneeLogin && <small className="block">Ответственный · {post.seriesAssigneeLogin}</small>}
       {post.eventTitle && <small className="block">Повод · {post.eventTitle}</small>}
-      {post.planningLocked && <small className="block text-xs text-slate-600">Закреплено от автопланирования</small>}
-      {reviewReasons(post).map(reason=><small className="block text-amber-800" key={reason}>{reason}</small>)}
-      {post.intake && (!post.body?.trim() || !post.eventDate) && <small className="block text-amber-800">Уточнить: {[!post.body?.trim() && 'подробности',!post.eventDate && 'дату события'].filter(Boolean).join(', ')}</small>}
-      <span className="plan-card-context"><span id={`post-org-${post.id}`} title={organizationName}>{organizationName}</span>
-        {post.tag && <span className="tag" title={post.tag}>{post.tag}</span>}</span>
-      {partial && <span id={`placements-${post.id}`} className="block text-xs text-slate-600">Ожидает размещения: {selected.filter(key=>!confirmed.has(key)).map(key=>names[key]||key).join(', ')}</span>}
-      <span className="post-meta">
-        <span className="status"><i className={post.status} />{statuses[post.status]}</span>
-        {post.image && <span role="img" aria-label="Прикреплено изображение" title="Прикреплено изображение"><ImageIcon size={13} aria-hidden="true"/></span>}
-      </span>
+      {post.planningLocked && <small>Закреплено от автопланирования</small>}
+      {reviewReasons(post).map(reason=><small className="card-warning" key={reason}>{reason}</small>)}
+      {post.intake && (!post.body?.trim() || !post.eventDate) && <small className="card-warning">Уточнить: {[!post.body?.trim() && 'подробности',!post.eventDate && 'дату события'].filter(Boolean).join(', ')}</small>}
+      {partial && <small id={descriptionId+'-pending'}>Ожидает размещения: {selected.filter(key=>!confirmed.has(key)).map(key=>names[key]||key).join(', ')}</small>}
+      {movable && <GripVertical size={14} className="grip" aria-hidden="true" />}
     </button>
   )
 }
 
-function ProductionPage({route,section,organization,organizations,onMaterial,eventLocation}){
-  const [selected,setSelected]=useState('')
+function ProductionPage({route,section,organization,organizations,isWorkspaceOwner,onMaterial,eventLocation,onQuickIntake}){
+  const [selected,setSelected]=useState(()=>route==='#intake'?history.state?.inboxOrg||'':'')
+  const surface=useRef(null)
+  useEffect(()=>{
+    if(route==='#intake' && history.state?.restoreIntakeLink){
+      history.replaceState({...history.state,restoreIntakeLink:false},'')
+      surface.current?.querySelector('a[href="#calendar/intake"]')?.focus({preventScroll:true})
+    }
+  },[route,section])
   if(eventLocation?.invalid)return <main className="shell page"><h1>Банк инфоповодов</h1><p role="alert">Адрес повода или организация недоступны.</p><a href="#events">К списку поводов</a></main>
   const id=eventLocation?.org ?? (organization==='all'?(organizations.find(org=>org.id===selected) ?? organizations[0])?.id:organization)
   const intake=route==='#intake'
-  return <main className="shell page resource-page"><h1>{intake?'Входящие материалы':'Банк инфоповодов'}</h1>
-    {intake && <TaskNavigation label="Работа с входящими" section={section} links={[['#intake','Список материалов'],['#calendar/intake','Добавить материал'],['#intake/chats','Чаты приёма']]}/>}
-    {organization==='all' && !eventLocation && <label className="planning-scope">Организация<select value={id ?? ''} onChange={e=>setSelected(e.target.value)}>
+  const owner=organizations.some(org=>org.id===id && org.isOwner)
+  const botSettings=intake && ['#intake/telegram','#intake/chats'].includes(section)
+  return <main ref={surface} className="shell page resource-page"><h1>{intake?'Входящие материалы':'Банк инфоповодов'}</h1>
+    {intake && <TaskNavigation label="Работа с входящими" section={section==='#intake/chats'?'#intake/telegram':section} links={[['#intake','Список материалов'],...(owner?[['#intake/telegram','Telegram-бот']]:[]),['#calendar/intake','Добавить вручную',event=>{
+      if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return
+      event.preventDefault()
+      history.replaceState({...history.state,inboxOrg:id,restoreIntakeLink:true},'')
+      onQuickIntake(id)
+    }]]}/>}
+    {organization==='all' && !eventLocation && <label className="planning-scope">Организация<select value={id ?? ''} onChange={e=>{
+      setSelected(e.target.value)
+      if(intake)history.replaceState({...history.state,inboxOrg:e.target.value},'')
+    }}>
       {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}
     </select></label>}
-    {id && (intake?<IntakeTracking organization={id} section={section} onMaterial={onMaterial}/>:<ProductionEvents organization={id} eventId={eventLocation?.eventId} legacy={eventLocation?.legacy} onMaterial={onMaterial}/>)}
+    {id && (botSettings&&!owner?<p role="status">Подключением бота управляет владелец организации.</p>:intake?<IntakeTracking organization={id} section={section} isWorkspaceOwner={isWorkspaceOwner} onMaterial={onMaterial}/>:<ProductionEvents organization={id} eventId={eventLocation?.eventId} legacy={eventLocation?.legacy} onMaterial={onMaterial}/>)}
   </main>
 }
 
@@ -96,6 +114,7 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
   const [workspace,setWorkspace]=useState(initialWorkspace)
   const templateSaved=row=>setWorkspace(previous=>({...previous,templates:[...previous.templates.filter(t=>t.org_id!==row.org_id || t.platform!==row.platform || t.scope!==row.scope),row]}))
   const postPage=usePostPage(workspace,initialPosts,blankPost)
+  const guardedLogout=()=>postPage.leaveEditorRef.current?postPage.leaveEditorRef.current(logout):logout()
   const section=postPage.origin
   const [route,targetSection='']=section.split('/')
   const eventLocation=parseEventLocation(section,workspace.organizations)
@@ -170,12 +189,13 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
   const [dragged, setDragged] = useState('')
   const [target, setTarget] = useState(null)
   const [notice, setNotice] = useState('')
+  const [moveError,setMoveError]=useState(null)
   const [storageError, setStorageError] = useState(false)
   const days = calendarDays(anchor, view)
   const firstVisible=keyFromDate(days[0]),lastVisible=keyFromDate(days[days.length-1])
   const isCalendar=!route || route==='#calendar'
   const postWindow=useMaterialWindow({org:organization,from:firstVisible,to:lastVisible,q:query.trim(),platform,rubric,status,format,
-    analytics:showAnalytics,active:isCalendar||showAnalytics,posts,setPosts})
+    analytics:showAnalytics,active:(isCalendar && targetSection!=='ecology')||showAnalytics,posts,setPosts})
   const organizationPosts = posts.filter((post) => organization === 'all' || organization === post.organization || (post.organization === 'both' && ['parks','ministry'].includes(organization)))
   const rubrics=[...new Set([...workspace.rubrics.filter(row=>row.state==='active' && (organization==='all' || row.org_id===organization)).map(row=>row.name),
     ...organizationPosts.map(post=>post.tag).filter(Boolean)])]
@@ -240,11 +260,10 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
 
   async function openMaterial(id){
     const source=location.hash
-    try{
-      const current=await api('/posts/'+encodeURIComponent(id))
-      setPosts(items=>[...items.filter(post=>post.id!==current.id),current])
-      if(location.hash===source)setEditor(current)
-    }catch(error){setNotice(error.message)}
+    const current=await api('/posts/'+encodeURIComponent(id))
+    if(current?.id!==id)throw new Error('Материал недоступен.')
+    setPosts(items=>[...items.filter(post=>post.id!==current.id),current])
+    if(location.hash===source)setEditor(current)
   }
 
   function blankPost(date = '') {
@@ -298,7 +317,9 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
         const id = event.dataTransfer.getData('text/plain')
         const post = posts.find((item) => item.id === id)
         if (dragged === id && post && post.date !== date) {
-          try{await moveCalendarPost(post,date)}catch(error){setNotice(error.message)}
+          setMoveError(null)
+          try{await moveCalendarPost(post,date)}
+          catch(error){setMoveError({date,id:post.id,title:post.title,message:error.message,scope:organization})}
         }
         finishDrag()
       },
@@ -340,6 +361,12 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
     return true
   }
 
+  function dropError(date){
+    if(!moveError || moveError.date!==date || moveError.scope!==organization)return null
+    return <div className="operation-feedback"><p role="alert">{moveError.title} · {moveError.message}</p>
+      <a href={'#calendar/move/'+encodeURIComponent(moveError.id)}>Открыть форму переноса</a>
+      <button type="button" onClick={()=>setMoveError(null)}>Закрыть сообщение</button></div>
+  }
   function movePeriod(direction) {
     setAnchor((date) => view === 'day' ? addDays(date,direction) : view === 'week' ? addDays(date, direction * 7) : firstOfMonth(date, direction))
   }
@@ -347,32 +374,41 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
   const organizationNames=new Map(workspace.organizations.map(org=>[org.id,org.name]))
   const card = (post) => <PostCard key={post.id+'/'+post.date+'/'+post.time} context={calendarContext[post.id]} post={post} channels={workspace.channels} organizationName={organizationNames.get(post.organization) || (post.organization==='both'?'Обе организации':post.organization)} movable={canMove(post)} onEdit={item=>setEditor(item.calendarOriginal||item)} onDrag={startDrag} onEnd={finishDrag} />
 
+  const intakeStart=targetSection==='intake' && ['#intake','#intake/telegram','#intake/chats'].includes(history.state?.intakeOrigin)
+  const intakeScope=intakeStart && organization==='all' && workspace.organizations.some(org=>org.id===history.state?.intakeOrg)
+    ?history.state.intakeOrg:organization
+  function returnFromIntake(event){
+    if(event.button!==0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return
+    event.preventDefault()
+    if(history.state?.intakeOrigin==='#intake')history.back()
+    else postPage.followTo('#intake',{inboxOrg:intakeScope,restoreIntakeLink:true})
+  }
   return (
     <div className="planner-app">
       <button type="button" className="skip-work" onClick={()=>document.querySelector('.planner-content:not([hidden])')?.focus()}>К содержимому</button>
-      <PlannerNavigation workspace={workspace} section={postPage.section} organization={eventLocation?.org ?? organization}
-        logout={()=>postPage.leaveEditorRef.current?postPage.leaveEditorRef.current(logout):logout()}
+      <PlannerNavigation workspace={workspace} section={postPage.section} origin={postPage.origin} organization={eventLocation?.org ?? organization}
+        logout={guardedLogout}
         onOrganization={next=>{const change=()=>{if(eventLocation)location.hash='#events';chooseOrganization(next);if(postPage.editing)postPage.close()};if(postPage.leaveEditorRef.current)postPage.leaveEditorRef.current(change);else change()}}/>
       <div className="planner-content" tabIndex={-1} hidden={postPage.editing}>
       {route==='#sections' ? <WorkspaceDirectory workspace={workspace} organization={organization}/> :
        route==='#media' ? <MediaLibrary section={section} organization={organization} organizations={workspace.organizations} onMaterial={openMaterial}/> :
        route==='#jobs' ? <JobOverview section={section} organization={organization} organizations={workspace.organizations} onMaterial={openMaterial}/> :
-       route==='#events' || route==='#intake' ? <ProductionPage section={section} route={route} eventLocation={eventLocation} organization={organization} organizations={workspace.organizations} onMaterial={openMaterial}/> :
+       route==='#events' || route==='#intake' ? <ProductionPage section={section} route={route}
+         onQuickIntake={id=>postPage.followTo('#calendar/intake',{intakeOrigin:section,intakeOrg:id})} eventLocation={eventLocation} organization={organization} organizations={workspace.organizations} isWorkspaceOwner={workspace.isWorkspaceOwner} onMaterial={openMaterial}/> :
        route==='#notifications' ? <main className="shell page resource-page"><MaterialNotifications section={section} key={organization} organization={organization} onMaterial={openMaterial}/></main> :
-       route==='#knowledge' || section==='#search/document' ? <main className="shell page knowledge-page"><header className="page-heading"><h1>База знаний</h1></header>
-        <KnowledgeDocuments section={section} organization={organization} organizations={workspace.organizations}/></main> : route==='#templates' ? <TemplateLibrary section={section} workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk userId={workspace.user.id} organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={openMaterial}/> : route === '#settings' ? <OrganizationSettings logout={logout} targetSection={section.split('/').slice(1).join('/')} onCreated={({organization:added,channels,rubrics})=>{
+       route==='#knowledge' || section==='#search/document' ? <main className="shell page knowledge-page">
+        <KnowledgeDocuments section={section} organization={organization} organizations={workspace.organizations}/></main> : route==='#templates' ? <TemplateLibrary section={section} workspace={workspace} organization={organization} onSaved={templateSaved}/> : showDesk ? <OperationsDesk userId={workspace.user.id} organizationNames={organizationNames} key={section+'/'+organization} initialType={route==='#search'?targetSection:undefined} initialSection={route==='#overview'?targetSection:undefined} organization={organization} focusSearch={route==='#search'} onMaterial={openMaterial}/> : route === '#settings' ? <OrganizationSettings logout={guardedLogout} targetSection={section.split('/').slice(1).join('/')} onCreated={({organization:added,channels,rubrics})=>{
         setWorkspace(old=>({...old,organizations:[...old.organizations.filter(org=>org.id!==added.id),added],
           channels:[...old.channels.filter(channel=>channel.org_id!==added.id),...channels],
           rubrics:[...old.rubrics.filter(row=>row.org_id!==added.id),...rubrics]}))
         chooseOrganization(added.id);setPlatform('all')
-      }} onReuse={async id=>{
-        await openMaterial(id)
-      }} workspace={workspace} selected={organization} onSaved={(group,result)=>
+      }} onReuse={id=>id?openMaterial(id):postWindow.refresh()} workspace={workspace} selected={organization} onSaved={(group,result)=>
         setWorkspace(old=>({...old,[group]:old[group].some(item=>item.id===result.id)
-          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /> : showAnalytics ? postWindow.busy||postWindow.error ? <main className="shell page"><h1>Аналитика</h1>{postWindow.error?<><p role="alert">{postWindow.error}</p><button onClick={postWindow.refresh}>Повторить загрузку</button></>:<p role="status">Загружаем данные отчёта…</p>}</main> : <Analytics reports={targetSection==='reports'} organization={organization} organizationLabel={organization==='all'?'Все организации':organizationNames.get(organization) || organization} posts={organizationPosts} /> : !isCalendar ? <main className="shell page"><h1>Раздел не найден</h1><a className="text-action" href="#sections">Открыть все разделы</a></main> : isPlanningTool(targetSection) ? <PlanningTool key={targetSection} name={targetSection}>
-        {targetSection==='intake' && <QuickIntake key={organization} workspace={workspace} organization={organization} onSave={savePost}/>}
+          ?old[group].map(item=>item.id===result.id?{...item,...result}:item):[...old[group],result]}))} /> : showAnalytics ? postWindow.busy||postWindow.error ? <main className="shell page"><h1>Аналитика</h1>{postWindow.error?<><p role="alert">{postWindow.error}</p><button onClick={postWindow.refresh}>Повторить загрузку</button></>:<p role="status">Загружаем данные отчёта…</p>}</main> : <Analytics reports={targetSection==='reports'} organization={organization} organizationLabel={organization==='all'?'Все организации':organizationNames.get(organization) || organization} posts={organizationPosts} /> : !isCalendar ? <main className="shell page"><h1>Раздел не найден</h1><a className="text-action" href="#sections">Открыть все разделы</a></main> : isPlanningTool(targetSection) ? <PlanningTool key={targetSection} name={targetSection} returnTo={intakeStart?'#intake':'#calendar'} onReturn={intakeStart?returnFromIntake:undefined}>
+        {targetSection==='intake' && <QuickIntake key={organization} workspace={workspace} organization={organization} preferredOrganization={intakeScope} onSave={savePost}/>}
         {targetSection==='batch' && <CalendarBatch materials={filtered.filter(p=>p.revision)} onUpdated={postWindow.refresh}/>}
-        {targetSection==='move' && <CalendarMove materials={filtered.filter(canMove)} organizationNames={organizationNames} onMove={moveCalendarPost}/>}
+        {targetSection==='move' && <CalendarMove key={section+'/'+organization} materialId={section.split('/')[2]} openedRevision={section.split('/')[3]}
+          materials={filtered.filter(canMove)} canMove={canMove} organizationNames={organizationNames} onMove={moveCalendarPost}/>}
         {targetSection==='series' && <WeeklySeries workspace={workspace} organization={organization} from={firstVisible} to={lastVisible} onApplied={postWindow.refresh}/>}
         {targetSection==='matrix' && <ContentMatrix workspace={workspace} organization={organization} platform={platform} from={firstVisible} to={lastVisible}/>}
         {targetSection==='ecology' && <EcologyCalendar organizations={workspace.organizations} scope={organization} today={today} onOpen={openMaterial}/>}
@@ -390,8 +426,9 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
           <button type="button" className="primary" onClick={() => createPost(targetSection!=='bank' && ['day','week'].includes(view)?anchorDay:'')}><Plus size={17} aria-hidden="true" />{targetSection==='bank'?'Добавить идею':'Новый пост'}</button>
         </div>
         <div className="calendar-searchbar">
-          <label className="calendar-query"><Search size={17} aria-hidden="true"/>
-            <input type="search" aria-label={targetSection==='bank'?'Поиск по идеям':'Поиск по материалам'} placeholder={targetSection==='bank'?'Найти идею':'Поиск по материалам'} value={query} onChange={e=>setQuery(e.target.value)}/>
+          <label className="plan-search-field">{targetSection==='bank'?'Поиск по идеям':'Поиск по материалам'}
+            <span className="calendar-query"><Search size={17} aria-hidden="true"/>
+              <input type="search" placeholder="Название, текст или рубрика" value={query} onChange={e=>setQuery(e.target.value)}/></span>
           </label>
           <button type="button" className="filter-toggle" aria-controls="calendar-filters" aria-expanded={filtersOpen}
             onClick={()=>setFiltersOpen(!filtersOpen)}><SlidersHorizontal size={16} aria-hidden="true"/>Фильтры{filterCount>0 && <span>{filterCount}</span>}</button>
@@ -453,7 +490,7 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
               </div>
               <div className="period-actions">
                 <button className="today" onClick={() => setAnchor(dateFromKey(todayKey()))}>Сегодня</button>
-                <label className="pick-date" title="Перейти к дате"><CalendarDays size={17} aria-hidden="true"/>
+                <label className="pick-date"><CalendarDays size={17} aria-hidden="true"/>Дата
                   <input type="date" aria-label="Перейти к дате" value={anchorDay} onChange={event=>{
                     const value=event.target.value
                     if(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value))setAnchor(dateFromKey(value))
@@ -467,7 +504,7 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
                 <button aria-pressed={view === 'month'} onClick={() => setView('month')}>Месяц</button>
               </div>
             </div>
-            {view==='week' && <WeekPicker days={days} today={today} selected={anchorDay} onSelect={setAnchor} entries={new Set([...scheduled.map(post=>post.date),...milestones.keys()])}/>}
+            {view==='week' && <WeekPicker days={days} today={today} selected={anchorDay} onSelect={setAnchor} scheduled={scheduled} milestones={milestones}/>}
             <div className="calendar-scroll" tabIndex={0} aria-label="Сетка календаря">
               <div className={`calendar-grid ${view}`}>
                 {view==='month' && weekdays.map((day, index) =>
@@ -496,12 +533,13 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
                           <button type="button" className="secondary" onClick={()=>setView('week')}>Показать неделю</button></div>
                       </div>}
                       {view==='day' && daily.length>0 && <div className="agenda-columns" aria-hidden="true"><span>Время, МСК</span><span>Публикация</span><span>Статус</span></div>}
+                      {dropError(date)}
                       <div className="day-posts">{!calendar.groupBy?daily.map(card):
                         (calendar.groupBy==='org'?workspace.organizations.map(o=>[o.name,daily.filter(p=>p.organization===o.id)]):
                           [...new Set(daily.flatMap(postPlatforms))].map(k=>[platforms[k]||k,daily.filter(p=>postPlatforms(p).includes(k))]))
                           .filter(([,items])=>items.length).map(([label,items])=><section key={label} aria-label={label}><h4>{label}</h4>{items.map(card)}</section>)}
                         {milestones.get(date)?.map(({post,field,label})=><button type="button" key={post.id+field}
-                          className="w-full rounded border-l-2 border-amber-500 bg-amber-50 px-2 py-1 text-left text-xs hover:bg-amber-100"
+                          className="calendar-milestone"
                           onClick={()=>setEditor(post)} aria-label={label+' · '+post.title}>
                           <strong className="block">{label}</strong><span>{post.title}</span>
                         </button>)}
@@ -521,23 +559,13 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
               {targetSection!=='bank' && <a className="ideas-all" href="#calendar/bank">Все идеи <span aria-hidden="true">→</span></a>}
             </div>
             {targetSection!=='bank' && <button className="add-idea" onClick={() => createPost()}><Plus size={15} aria-hidden="true" />Добавить идею</button>}
+            {dropError('')}
             <div className="idea-list">
               {ideas.length ? (targetSection==='bank' || hasFilters?ideas:ideas.slice(0,3)).map(card) : <div className="empty"><Archive size={20} aria-hidden="true" />{hasFilters?'Нет идей по выбранным условиям':'Здесь пока нет идей'}</div>}
             </div>
-            {targetSection==='bank' && <IdeaRegister workspace={workspace} organization={organization} onOpen={async id=>{
-              const material=await api('/posts/'+id)
-              setPosts(items=>[...items.filter(item=>item.id!==id),material])
-              setEditor(material)
-            }}/>}
+            {targetSection==='bank' && <IdeaRegister workspace={workspace} organization={organization} onOpen={openMaterial}/>}
             {targetSection==='bank' && myTasks.length>0 && <section aria-label="Мои доработки"><h3>Мои доработки · {myTasks.length}</h3>
-              {myTasks.map(task=><button type="button" className="secondary" key={task.material_id} onClick={async()=>{
-                try {
-                  const current=await api('/posts/'+task.material_id)
-                  if(!current) throw new Error('Материал недоступен')
-                  setPosts(items=>[...items.filter(item=>item.id!==current.id),current])
-                  setEditor(current)
-                } catch(error){setNotice(error.message)}
-              }}>{task.title} · до {task.due}</button>)}
+              {myTasks.map(task=><OpenMaterialButton className="secondary" key={task.material_id} id={task.material_id} onOpen={openMaterial}>{task.title} · до {task.due}</OpenMaterialButton>)}
             </section>}
             {taskError && <small role="alert">Задачи недоступны · {taskError}</small>}
             {targetSection==='bank' && ideas.some(canMove) && <p className="idea-help">Чтобы назначить дату, откройте идею и заполните поле «Дата публикации».</p>}
@@ -557,7 +585,7 @@ function App({ workspace: initialWorkspace, initialPosts, startToday, logout }) 
         if(platform)manualFocus.current={material:updated,platform}
         setPosts(items => items.map(item => item.id === updated.id && item.revision<=updated.revision ? updated : item))
         postPage.update(open=>open===editor ? updated : open)
-      }} workspace={workspace} onTemplateSaved={templateSaved} post={editor} onClose={postPage.close} onSave={savePost}
+      }} workspace={workspace} onTemplateSaved={templateSaved} post={editor} canMove={canMove} onClose={postPage.close} onSave={savePost}
         onDelete={async (id,revision) => { await api("/posts/"+id+"?revision="+revision,"DELETE"); setPosts((items) => items.filter((post) => post.id !== id)); postPage.close(); setNotice('Пост удалён') }} /> :
         <div className="shell page"><h1>Материал</h1>{postPage.loadError?<><p role="alert">{postPage.loadError}</p><button className="secondary" onClick={postPage.retry}>Повторить загрузку</button></>:<p role="status">Открываем материал…</p>} <button className="secondary" onClick={postPage.close}>Вернуться к работе</button></div>}</main>}
     </div>

@@ -56,9 +56,18 @@ export function usePostPage(workspace,initialPosts,newDraft){
       display(target)
     }
   }
-  function followTo(next){
+  function followTo(next,state){
     if(next===active.current)return
-    const go=()=>{approvedDestination.current=next;location.hash=next}
+    const go=()=>{
+      if(state){
+        history.pushState(state,'',next)
+        display(next)
+        window.scrollTo(0,0)
+      }else{
+        approvedDestination.current=next
+        location.hash=next
+      }
+    }
     if(isPost(active.current)&&leaveEditorRef.current)leaveEditorRef.current(go)
     else go()
   }

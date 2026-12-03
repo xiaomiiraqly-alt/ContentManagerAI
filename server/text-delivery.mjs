@@ -116,17 +116,24 @@ export async function deliverText(db,platform,config,request=fetch) {
 
 export async function registerDeliveryWorkers(boss,pool,env=process.env) {
   const db=drizzle(pool)
-  const connections=[]
-  for(const platform of Object.keys(adapters)){
-    const prefix=platform.toUpperCase()
-    if(env['DELIVERY_'+prefix+'_ENABLED']!=='true')continue
-    const configs=await channelConnections(pool,platform,env,'delivery')
-    // Refresh credentials and new channel bindings for every queued run.
+  const platforms=Object.keys(adapters).filter(platform=>env['DELIVERY_'+platform.toUpperCase()+'_ENABLED']==='true')
+  for(const platform of platforms){
     const queue=platform+'-delivery'
     await boss.createQueue(queue)
     await boss.work(queue,{batchSize:1},async()=>{for(const cfg of await channelConnections(pool,platform,env,'delivery'))await deliverText(db,platform,cfg)})
     await boss.schedule(queue,'* * * * *')
-    for(const {channel,target} of configs)if(adapters[platform].target.test(target))connections.push({channel,target,queue})
   }
-  return connections
+  return async function updatePresence(workerId){
+    const active=new Set(boss.getWipData().map(worker=>worker.name))
+    const connections=[]
+    for(const platform of platforms){
+      if(!active.has(platform+'-delivery'))continue
+      for(const {channel,target} of await channelConnections(pool,platform,env,'delivery')){
+        if(adapters[platform].target.test(target))connections.push({channel,target})
+      }
+    }
+    await pool.query(`INSERT INTO delivery_worker_presence(worker_id,connections) VALUES($1,$2)
+      ON CONFLICT(worker_id) DO UPDATE SET seen_at=now(),connections=excluded.connections`,[workerId,JSON.stringify(connections)])
+    await pool.query("DELETE FROM delivery_worker_presence WHERE seen_at<now()-interval '10 minutes'")
+  }
 }

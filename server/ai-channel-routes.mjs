@@ -1,6 +1,7 @@
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {editorialTasks} from '../src/editorial-tasks.js'
+import {requireOrganizationOwner} from './owner-access.mjs'
 
 const channelOperations=['generate','adapt','hashtags','revise','review',...Object.keys(editorialTasks)]
 
@@ -11,29 +12,10 @@ const assignment=z.strictObject({
   model:z.string().trim().min(1).max(200).optional()
 }).refine(value=>value.providerId===null || value.model!==undefined)
 
-function deny(message){
-  throw Object.assign(new Error(message),{statusCode:403})
-}
-
 export async function administersAllOrganizations(db,adminOrgs){
   if(!adminOrgs.size)return false
   const {rows}=await db.execute(sql`SELECT id FROM organizations`)
   return rows.length>0 && rows.every(row=>adminOrgs.has(row.id))
-}
-
-export async function requireAiCatalogAdmin(tx,actor){
-  const active=(await tx.execute(sql`SELECT id FROM users WHERE id=${actor} AND NOT disabled FOR SHARE`)).rowCount
-  if(!active)deny('Общий каталог ИИ доступен владельцу.')
-  const memberships=(await tx.execute(sql`SELECT org_id FROM memberships WHERE user_id=${actor} AND role='admin' FOR SHARE`)).rows
-  const adminOrgs=new Set(memberships.map(row=>row.org_id))
-  if(!await administersAllOrganizations(tx,adminOrgs))
-    deny('Для управления общим каталогом ИИ нужны права администратора всех организаций.')
-}
-
-async function requireChannelAdmin(tx,org,actor){
-  const allowed=await tx.execute(sql`SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id
-    WHERE m.org_id=${org} AND u.id=${actor} AND m.role='admin' AND NOT u.disabled FOR SHARE OF m,u`)
-  if(!allowed.rowCount)deny('Настройки моделей каналов доступны администратору организации.')
 }
 
 export async function channelSelection(tx,{org,channels,operation}){
@@ -50,7 +32,7 @@ export function registerAiChannelRoutes(app,db,user,fail){
   app.get(path,async req=>{
     const actor=await user(req),org=req.params.id
     return db.transaction(async tx=>{
-      await requireChannelAdmin(tx,org,actor.id)
+      await requireOrganizationOwner(tx,actor,org,fail)
       const channels=(await tx.execute(sql`SELECT id,platform,coalesce(nullif(display_name,''),platform) AS name
         FROM channels WHERE org_id=${org} ORDER BY platform,id`)).rows
       const providers=(await tx.execute(sql`SELECT p.id,p.name,
@@ -72,7 +54,7 @@ export function registerAiChannelRoutes(app,db,user,fail){
     if(!input.success)fail(422,'Выберите канал, операцию и модель.')
     const {channelId,operation,providerId,model}=input.data
     return db.transaction(async tx=>{
-      await requireChannelAdmin(tx,org,actor.id)
+      await requireOrganizationOwner(tx,actor,org,fail)
       await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
       const channel=(await tx.execute(sql`SELECT 1 FROM channels WHERE id=${channelId} AND org_id=${org} FOR SHARE`)).rowCount
       if(!channel)fail(404,'Канал недоступен.')

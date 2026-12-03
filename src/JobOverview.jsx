@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react'
+import {OpenMaterialButton} from './OpenMaterialButton'
+import {useEffect,useId,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
 
@@ -11,13 +12,18 @@ const parts={clip:'Фрагмент',cover:'Обложка',captions:'Субти
 const format=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'})
 
 function usePage(path,revision){
-  const [result,setResult]=useState(null)
+  const [result,setResult]=useState(null),[attempt,setAttempt]=useState(0)
   useEffect(()=>{
+    if(!path)return
     let live=true
-    api(path).then(data=>{if(live)setResult({path,revision,data})}).catch(e=>{if(live)setResult({path,revision,error:e.message})})
+    api(path).then(data=>{if(live)setResult({path,revision,attempt,data})}).catch(e=>{if(live)setResult({path,revision,attempt,error:e.message})})
     return ()=>{live=false}
-  },[path,revision])
-  return result?.path===path && result.revision===revision?result:{}
+  },[path,revision,attempt])
+  const current=result?.path===path && result.revision===revision && result.attempt===attempt?result:null
+  return {...current,retry:()=>setAttempt(n=>n+1)}
+}
+function ReadError({message,retry}){
+  return <><p role="alert">{message}</p><button className="secondary" type="button" onClick={retry}>Повторить загрузку</button></>
 }
 function Navigation({page,setPage,more}){
   if(!page && !more)return null
@@ -29,8 +35,8 @@ function Navigation({page,setPage,more}){
 }
 function History({path}){
   const [page,setPage]=useState(0)
-  const {data,error}=usePage(path+'?page='+page,0)
-  if(error)return <p role="alert">{error}</p>
+  const {data,error,retry}=usePage(path+'?page='+page,0)
+  if(error)return <ReadError message={error} retry={retry}/>
   if(!data)return <p role="status">Загрузка журнала…</p>
   return <><ol>{data.rows.map(e=><li key={e.id}>{format.format(new Date(e.happened_at))+' МСК · '+states[e.state]+' · попыток '+e.attempt}</li>)}</ol>
     <Navigation page={page} setPage={setPage} more={data.hasMore}/></>
@@ -42,25 +48,47 @@ function RecognitionText({asset,kind}){
     {open && <SavedText path={'/assets/'+asset+'/'+kind}/>}</details>
 }
 function SavedText({path}){
-  const {data,error}=usePage(path,0)
-  if(error)return <p role="alert">{error}</p>
+  const {data,error,retry}=usePage(path,0)
+  if(error)return <ReadError message={error} retry={retry}/>
   return <p className="whitespace-pre-wrap">{!data?'Загрузка…':!data.result?'Оригинал недоступен.':data.result.text||'Текст не найден.'}</p>
 }
 
 function Journal({base}){
-  const [page,setPage]=useState(0),{data,error}=usePage(base+'/jobs/events?page='+page,0)
-  return <section><h3>Журнал работ</h3>{error && <p role="alert">{error}</p>}
+  const [page,setPage]=useState(0),{data,error,retry}=usePage(base+'/jobs/events?page='+page,0)
+  return <section><h3>Журнал работ</h3>{error && <ReadError message={error} retry={retry}/>}
+    {!data && !error && <p role="status">Загрузка журнала…</p>}
     <ol>{data?.rows.map(row=><li key={row.id}>{format.format(new Date(row.happened_at))} · {types[row.kind]} · {row.job_id} · {states[row.state]||row.state}</li>)}</ol>
     <Navigation page={page} setPage={setPage} more={data?.hasMore}/></section>
 }
 function CenterDetails({base,onMaterial}){
   const [view,setView]=useState('tasks'),[page,setPage]=useState(0)
-  const {data,error}=usePage(base+'/jobs/center?'+new URLSearchParams({view,page}),0)
+  const {data,error,retry}=usePage(base+'/jobs/center?'+new URLSearchParams({view,page}),0)
   return <section><label>Подробности<select value={view} onChange={e=>{setView(e.target.value);setPage(0)}}>
     {Object.entries({tasks:'Открытые задачи',decisions:'Ожидающие решения',blocks:'Блокировки',usage:'Расход по операциям'}).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
-    {error && <p role="alert">{error}</p>}{data && !data.rows.length && <p>Записей нет.</p>}
-    <ul>{data?.rows.map(r=><li key={r.id}>{r.title} · {r.detail}{r.material && onMaterial && <button className="secondary" onClick={()=>onMaterial(r.material)}>Открыть материал</button>}</li>)}</ul>
+    {error && <ReadError message={error} retry={retry}/>}
+    {!data && !error && <p role="status">Загрузка подробностей…</p>}{data && !data.rows.length && <p>Записей нет.</p>}
+    <ul>{data?.rows.map(r=><li key={r.id}>{r.title} · {r.detail}{r.material && onMaterial && <OpenMaterialButton className="secondary" id={r.material} onOpen={onMaterial}>Открыть материал</OpenMaterialButton>}</li>)}</ul>
     <Navigation page={page} setPage={setPage} more={data?.hasMore}/></section>
+}
+function Retention({path,initial}){
+  const hint=useId(),[busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState(null),[current,setCurrent]=useState(initial)
+  async function save(event){
+    event.preventDefault()
+    if(busy)return
+    const days=Number(new FormData(event.currentTarget).get('days'))
+    setBusy(true);setError('');setSaved(null)
+    try{const row=await api(path,'PUT',{days});setCurrent(row.days);setSaved(row.days)}
+    catch(cause){setError(cause.message)}
+    finally{setBusy(false)}
+  }
+  return <form className="retention-form planning-fields" onSubmit={save}>
+    <label>Хранение завершённых работ в очереди и журнале, дней
+      <input required name="days" type="number" min="7" max="730" step="1" aria-describedby={hint} defaultValue={initial??''}
+        disabled={busy} onChange={()=>{setSaved(null);setError('')}}/>
+    </label><small id={hint}>{current==null?'Сейчас срок хранения не ограничен. ':''}От 7 до 730 дней.</small>
+    <button className="secondary" disabled={busy}>{busy?'Сохранение…':'Сохранить срок'}</button>
+    {error && <p role="alert">{error}</p>}{saved!==null && <p role="status">Срок хранения сохранён · {saved} дн.</p>}
+  </form>
 }
 function Jobs({organization,onMaterial,section}){
   const [type,setType]=useState('all'),[group,setGroup]=useState('active'),[page,setPage]=useState(0)
@@ -68,7 +96,7 @@ function Jobs({organization,onMaterial,section}){
   const [search,setSearch]=useState(''),[input,setInput]=useState('')
   const [history,setHistory]=useState('')
   const base='/organizations/'+encodeURIComponent(organization)
-  const {data,error}=usePage(base+'/jobs?'+new URLSearchParams({type,group,page,search}),revision)
+  const {data,error,retry}=usePage(section==='#jobs/journal'?null:base+'/jobs?'+new URLSearchParams({type,group,page,search}),revision)
   async function change(job,action,priority){
     if(busy)return
     setBusy(true);setMessage('')
@@ -87,16 +115,12 @@ function Jobs({organization,onMaterial,section}){
     finally{setBusy(false);setRevision(n=>n+1)}
   }
   if(section==='#jobs/journal')return <Journal key={organization} base={base}/>
-  if(section==='#jobs/automation')return <section className="analysis-panel">{error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка…</p>:!data.overview?<p>Сводка автоматизации недоступна.</p>:
+  if(section==='#jobs/automation')return <section className="analysis-panel">{error?<ReadError message={error} retry={retry}/>:!data?<p role="status">Загрузка…</p>:!data.overview?<p>Сводка автоматизации недоступна.</p>:
     <section><h2>Центр автоматизации</h2><p>Учтено токенов · {data.overview.tokens??'нет данных'}. Без данных о расходе · {data.overview.unknown_usage??'нет данных'}.
       Открытых задач · {data.overview.open_tasks}. Шагов на согласовании · {data.overview.approvals}. Выключенных правил · {data.overview.blocks}.</p>
       <CenterDetails base={base} onMaterial={onMaterial}/>
-      {data.role==='admin' && <form onSubmit={async e=>{
-        e.preventDefault();const days=Number(new FormData(e.currentTarget).get('days'))
-        try{await api(base+'/jobs/retention','PUT',{days});setRevision(v=>v+1)}catch(cause){setMessage(cause.message)}
-      }}><label>Хранение завершённых работ в очереди и журнале, дней
-        <input required name="days" type="number" min="7" max="730" defaultValue={data.overview.retention||''} placeholder="Бессрочно"/></label><button>Сохранить срок</button></form>}
-    </section>}{message && <p role="alert">{message}</p>}</section>
+      {data.role==='admin' && <Retention path={base+'/jobs/retention'} initial={data.overview.retention}/>}
+    </section>}</section>
   return <section className="analysis-panel">
     <form className="fields" onSubmit={e=>{e.preventDefault();setSearch(input.trim());setPage(0)}}>
       <label>Название или ID задания<input type="search" maxLength={180} value={input} onChange={e=>setInput(e.target.value)}/></label>
@@ -110,7 +134,7 @@ function Jobs({organization,onMaterial,section}){
       <button className="secondary" onClick={()=>{setMessage('');setRevision(n=>n+1)}}>Обновить</button>
     </div>
     {message && <p role="alert">{message}</p>}
-    {error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка заданий…</p>:<>
+    {error?<ReadError message={error} retry={retry}/>:!data?<p role="status">Загрузка заданий…</p>:<>
       {data.rows.length===0 && <p>Заданий с выбранными условиями нет.</p>}
       <ul>{data.rows.map(row=>{
         const editable=['admin','editor','approver'].includes(data.role)
@@ -143,7 +167,7 @@ function Jobs({organization,onMaterial,section}){
           {row.detail && <p>{row.detail}</p>}
           <div className="flex flex-wrap gap-2">{controls.map(action=><button type="button" className="secondary" key={action} disabled={busy}
             onClick={()=>change(row,action)}>{actions[action]}</button>)}
-            {row.material && onMaterial && <button type="button" className="secondary" onClick={()=>onMaterial(row.material)}>Открыть материал</button>}
+            {row.material && onMaterial && <OpenMaterialButton className="secondary" id={row.material} onOpen={onMaterial}>Открыть материал</OpenMaterialButton>}
             {row.type==='photo' && row.variant && <a className="secondary" href={'/api/assets/'+row.asset+'/photo-variants/'+row.variant+'/download'} download>Скачать фотографию</a>}
             {row.type==='recognition' && row.state==='done' && <RecognitionText asset={row.asset} kind={row.kind}/>}
             {row.type==='video' && row.state==='ready' && <a className="secondary" href={'/api/assets/'+row.asset+'/video-jobs/'+row.id+'/download'} download>Скачать результат</a>}
@@ -160,11 +184,14 @@ function Jobs({organization,onMaterial,section}){
 export function JobOverview({organization,organizations,onMaterial,section}){
   const [selection,setSelection]=useState('')
   const id=organization==='all'?(organizations.some(org=>org.id===selection)?selection:organizations[0]?.id):organization
+  const owner=organizations.some(org=>org.id===id && org.isOwner)
+  const technical=section==='#jobs/journal'||section==='#jobs/automation'
   return <main className="shell page resource-page"><h1>Фоновые задания</h1>
-    <TaskNavigation label="Разделы очереди" section={section} links={[['#jobs','Очередь'],['#jobs/journal','Журнал работ'],['#jobs/automation','Автоматизация']]}/>
+    {owner && <TaskNavigation label="Разделы очереди" section={section} links={[['#jobs','Очередь'],['#jobs/journal','Журнал работ'],['#jobs/automation','Автоматизация']]}/>}
     {organization==='all' && <label className="planning-scope">Организация очереди<select value={id ?? ''} onChange={e=>setSelection(e.target.value)}>
       {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label>}
-    {id && <Jobs key={id} organization={id} onMaterial={onMaterial} section={section}/>}
+    {technical&&!owner?<p role="status">Этот раздел доступен владельцу организации. <a href="#jobs">К очереди заданий</a></p>:
+      id && <Jobs key={id} organization={id} onMaterial={onMaterial} section={section}/>}
   </main>
 }
 import {TaskNavigation} from './TaskNavigation'

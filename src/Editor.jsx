@@ -385,7 +385,7 @@ function MaterialSources({publicSearchSubject,organization,items,note,onItems,on
     {note.trim() && <p className="text-amber-800">Есть расхождение в источниках</p>}
   </details>
 }
-export default function Editor({manualFocus, leaveEditorRef, recovery, revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
+export default function Editor({manualFocus, leaveEditorRef, recovery, revisionTask, workspace, materials, post, canMove, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
   const pageRef = useRef(null)
   const replaceDialog = useRef(null)
   const pendingExit = useRef(null)
@@ -845,6 +845,11 @@ export default function Editor({manualFocus, leaveEditorRef, recovery, revisionT
             <h1 tabIndex={-1} id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h1>
           </div>
           <button className="primary editor-save" type="submit" disabled={conflict || !draft.title.trim() || !current || Boolean(busy) || uploading || (post.id && !dirty)}>Сохранить</button>
+          <div className="editor-current-context">
+            <span>{workspace.organizations.find(org=>org.id===draft.organization)?.name}</span>
+            <span>{editing==='base'?'Общий текст':'Версия для '+names[current]}</span>
+            <span role="status">{saveState || (storage.current.revision?'Сохранено на сервере':'Ещё не сохранено')}</span>
+          </div>
         </header>
         <nav className="editor-steps" aria-label="Разделы редактора">
           {sections.map(([id,label,Icon])=><button key={id} type="button" ref={node=>{sectionButtons.current[id]=node}}
@@ -852,7 +857,7 @@ export default function Editor({manualFocus, leaveEditorRef, recovery, revisionT
             onClick={()=>goToSection(id)}><Icon size={17} aria-hidden="true"/>{label}</button>)}
         </nav>
         <div className="editor-feedback" role={feedback.error ? 'alert' : 'status'} data-error={feedback.error}>
-          {busy ? 'Выполняется операция…' : uploading ? 'Загружаем файл…' : feedback.message || saveState}
+          {busy ? 'Выполняется операция…' : uploading ? 'Загружаем файл…' : feedback.message}
         </div>
         <div className="editor-work-area" data-section={section}>
           <fieldset className="fields editor-fields" id="editor-step-text" hidden={section!=='text'} disabled={Boolean(busy)}>
@@ -876,12 +881,14 @@ export default function Editor({manualFocus, leaveEditorRef, recovery, revisionT
               </div>
               <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Введите текст публикации" />
             </div>
+            <StructureFields key={'structure-'+draft.organization} data={catalog} draft={draft} current={current} updateBody={(body,strictStructure)=>{
+              setDraft(prev=>({...prev,body,strictStructure}));setEditing('base')
+            }}/>
             <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
             <details className="wide editor-writing-tools"><summary>Инструменты редактуры и ИИ</summary>
               <div className="fields">
             {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
             {!draft.date && <details><summary>Развитие идеи</summary><FieldList kind="idea" value={draft.ideaDetails||{}} onChange={v=>update('ideaDetails',v)}/></details>}
-            <StructureFields key={'structure-'+draft.organization} data={catalog} draft={draft} current={current} updateBody={(body,strictStructure)=>setDraft(prev=>({...prev,body,strictStructure}))}/>
             <DisclosurePolicy id={storage.current.id} revision={storage.current.revision} draft={draft} canDecide={workspace.organizations.some(org=>org.id===draft.organization && ['admin','approver'].includes(org.role))}
               onChange={(dataClass,sensitivityFlags)=>setDraft(prev=>({...prev,dataClass,sensitivityFlags}))}/>
             <DeferredAiRequests organization={draft.organization} queued={queuedAi} applyDisabled={queuedAi?.source!==draft || queuedAi?.target!==targetVersion || Boolean(busy)}/>
@@ -1160,6 +1167,7 @@ export default function Editor({manualFocus, leaveEditorRef, recovery, revisionT
               <div><dt>Дата</dt><dd>{draft.date ? new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',year:'numeric'}).format(new Date(draft.date+'T12:00:00'))+(draft.time?' · '+draft.time+' МСК':'') : 'Без даты · в банке идей'}</dd></div>
               <div><dt>Статус</dt><dd>{statuses[draft.status] || draft.status}</dd></div></dl>
             <button className="editor-next" type="button" onClick={()=>goToSection(section==='plan'?'publish':'plan',true)}>{section==='plan'?'Проверить публикацию':'Настроить размещение'}<ArrowRight size={15} aria-hidden="true"/></button>
+            {storage.current.revision && canMove?.(storage.current.material) && <a className="editor-next" href={'#calendar/move/'+encodeURIComponent(storage.current.id)+'/'+storage.current.revision}>Перенести публикацию</a>}
           </aside>}
         </div>
         {recoveryUnavailable && <p role="alert">Браузер не смог сохранить копию правок для восстановления. Оставьте вкладку открытой до сохранения на сервере.</p>}

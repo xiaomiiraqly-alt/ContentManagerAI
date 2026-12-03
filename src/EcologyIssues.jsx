@@ -1,3 +1,4 @@
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {useState} from 'react'
 import {api} from './Access'
 export function EcologyIssues({mode,event,onOpen}){
@@ -12,6 +13,6 @@ export function EcologyIssues({mode,event,onOpen}){
   {settings && <button type="button" onClick={async()=>{try{await api(path+'/automatic','PUT',{revision:settings.revision,enabled:!settings.automatic});await load(false)}catch(e){setError(e.message)}}}>
    {settings.automatic?'Отключить автоподготовку':'Включить автоподготовку'}</button>}
   <button type="button" onClick={()=>load(true)}>Подготовить выпуски по правилу</button>
-  {rows?.map(r=><button type="button" key={r.id} onClick={()=>onOpen(r.id)}>{r.day} · {r.title}</button>)}
+  {rows?.map(r=><OpenMaterialButton key={r.id} id={r.id} onOpen={onOpen}>{r.day} · {r.title}</OpenMaterialButton>)}
   {rows?.length===0 && <p>Подготовленных выпусков нет.</p>}{error && <p role="alert">{error}</p>}</details>
 }

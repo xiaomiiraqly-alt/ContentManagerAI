@@ -1,4 +1,4 @@
-import {readManagedSecret} from './managed-secrets.mjs'
+import {readChannelConnection} from './managed-secrets.mjs'
 import {channelEnvironment} from '../src/channel-address.js'
 import {sql} from 'drizzle-orm'
 
@@ -62,13 +62,13 @@ export function registerChannelAccessCheck(app,db,user,fail){
     const actor=await user(req)
     return db.transaction(async tx=>{
       const c=(await tx.execute(sql`SELECT c.id,c.org_id,c.platform,c.network,c.external_id FROM channels c JOIN memberships m ON m.org_id=c.org_id
-        JOIN users u ON u.id=m.user_id AND NOT u.disabled WHERE c.id=${req.params.channel} AND m.user_id=${actor.id} AND m.role='admin' FOR SHARE OF c,m,u`)).rows[0]
-      if(!c)fail(403,'Для проверки требуются права администратора учреждения')
+        JOIN users u ON u.id=m.user_id AND NOT u.disabled WHERE c.id=${req.params.channel} AND m.user_id=${actor.id} AND m.role='admin' AND NOT m.delegated_admin FOR SHARE OF c,m,u`)).rows[0]
+      if(!c)fail(403,'Проверка подключения доступна владельцу организации.')
       if(!(await tx.execute(sql`SELECT pg_try_advisory_xact_lock(hashtext('channel-access-check'),hashtext(${c.id})) AS ok`)).rows[0].ok)fail(409,'Проверка уже выполняется')
       const recent=(await tx.execute(sql`SELECT detail,permissions FROM channel_access_checks WHERE channel_id=${c.id} AND target=${c.external_id||''} AND checked_at>now()-interval '30 seconds'`)).rows[0]
       if(recent)return recent
       const root=c.network.toUpperCase(),suffix=channelEnvironment(c.org_id,c.platform),permissions={}
-      const target=process.env[root+'_TARGET_'+suffix],token=readManagedSecret(process.env,root+'_TOKEN_'+suffix)
+      const {target,token}=readChannelConnection(process.env,root,suffix)
       const detail=!['vk','telegram','max'].includes(c.network)?'Для площадки доступна ручная выдача':!target||!token?'Токен или цель не настроены':target!==c.external_id?'Настроенная цель отличается от канала':await inspectChannel(c.network,target,token,fetch,permissions)
       await tx.execute(sql`INSERT INTO channel_access_checks(channel_id,target,checked_by,detail,permissions) VALUES(${c.id},${c.external_id||''},${actor.id},${detail},${JSON.stringify(permissions)}::jsonb)
         ON CONFLICT(channel_id) DO UPDATE SET target=excluded.target,checked_by=excluded.checked_by,detail=excluded.detail,permissions=excluded.permissions,checked_at=clock_timestamp()`)

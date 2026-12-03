@@ -2,6 +2,7 @@ import {registerRetentionWorker} from './security-log.mjs'
 import {registerRecognitionWorker} from './asset-recognition.mjs'
 import {registerArchiveImportWorker} from './archive-imports.mjs'
 import {registerKnowledgeIndexWorker} from './knowledge-index-worker.mjs'
+import {registerIntakeSorting} from './intake-sorting.mjs'
 import {registerDeferredAiWorker} from './deferred-editor-ai.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {processModelExecutor} from './editorial-ai.mjs'
@@ -81,9 +82,10 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await registerDeferredAiWorker(boss,pool)
   await registerArchiveImportWorker(boss,pool)
   await registerKnowledgeIndexWorker(boss,pool)
+  await registerIntakeSorting(boss,pool)
   await registerProcessWorker(boss,pool,processModelExecutor(drizzle(pool)))
   await registerSeriesWorker(boss,pool)
-  const configured=await registerDeliveryWorkers(boss,pool)
+  const updateDeliveryPresence=await registerDeliveryWorkers(boss,pool)
   await registerVkStatisticsWorker(boss,pool)
   await registerSyncWorker(boss,pool)
   await registerAudienceWorker(boss,pool)
@@ -95,14 +97,11 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
   await boss.schedule(quarantineQueue,'* * * * *')
   await boss.send(quarantineQueue,{}, {singletonKey:'startup',singletonSeconds:60})
   const workerId=randomUUID()
-  let stopped=false,timer
+  let stopped=false,timer,pendingReport
   async function reportPresence(){
-    const active=new Set(boss.getWipData().map(worker=>worker.name))
-    const connections=configured.filter(c=>active.has(c.queue)).map(({channel,target})=>({channel,target}))
     try{
-      await pool.query(`INSERT INTO delivery_worker_presence(worker_id,connections) VALUES($1,$2)
-        ON CONFLICT(worker_id) DO UPDATE SET seen_at=now(),connections=excluded.connections`,[workerId,JSON.stringify(connections)])
-      await pool.query("DELETE FROM delivery_worker_presence WHERE seen_at<now()-interval '10 minutes'")
+      pendingReport=updateDeliveryPresence(workerId)
+      await pendingReport
     }catch(error){console.error('Не удалось обновить состояние доставки',error.code || error.name)}
     if(!stopped)timer=setTimeout(reportPresence,30000)
   }
@@ -130,6 +129,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).
     stopped=true;clearTimeout(timer)
     probe?.close()
     await boss.stop()
+    await pendingReport?.catch(()=>{})
     await pool.query('DELETE FROM delivery_worker_presence WHERE worker_id=$1',[workerId]).catch(()=>{})
     await pool.end()
   }

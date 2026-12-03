@@ -5,6 +5,7 @@ import {runEditorialAi} from './editorial-ai.mjs'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
 import {operationInstructions} from '../src/editor-prompts.js'
+import {requireOrganizationOwner} from './owner-access.mjs'
 
 const outputSchema=z.unknown().refine(v=>{try{resultSchema(v);return JSON.stringify(v??null).length<=12000}catch{return false}},'Проверьте схему результата').optional()
 const contract={
@@ -17,10 +18,6 @@ const params=z.object({id:z.string(),action:z.enum(actions)})
 
 export function registerEditorPrompts(app,db,user,fail){
   const path='/api/organizations/:id/editor-prompts/:action'
-  async function authorize(tx,actor,org){
-    const access=await tx.execute(sql`SELECT role FROM memberships WHERE org_id=${org} AND user_id=${actor.id} FOR SHARE`)
-    if(access.rows[0]?.role!=='admin')fail(403,'Требуются права администратора организации')
-  }
   app.post('/api/organizations/:id/ai-rules/corrections',async req=>{
     const actor=await user(req),org=z.string().parse(req.params.id)
     const correction=z.strictObject({revision:z.number().int().nonnegative(),before:z.string().trim().min(1).max(2000),
@@ -28,7 +25,7 @@ export function registerEditorPrompts(app,db,user,fail){
     const {revision,before,after,rule,category,reason}=correction
     if(before===after)fail(422,'Введите изменённую формулировку.')
     return db.transaction(async tx=>{
-      await authorize(tx,actor,org)
+      await requireOrganizationOwner(tx,actor,org,fail)
       await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
       const current=(await tx.execute(sql`SELECT revision,rule_text,correction FROM ai_editorial_rules
         WHERE org_id=${org} ORDER BY revision DESC LIMIT 1`)).rows[0]
@@ -50,7 +47,7 @@ export function registerEditorPrompts(app,db,user,fail){
       evidence:z.array(z.object({date:z.iso.date(),excerpt:z.string().trim().min(1).max(4000),knowledgeRef:knowledgeRef.optional()})).max(8).default([]),
       facts:z.array(z.object({claim:z.string().min(1).max(1000),verified:z.boolean(),source:z.number().int().min(1).max(8).nullable()})).max(50).default([])}).refine(v=>v.facts.every(f=>!f.source||f.source<=v.evidence.length)).refine(v=>(v.revision===undefined)!==(v.instruction===undefined)).parse(req.body)
     const selected=await db.transaction(async tx=>{
-      await authorize(tx,actor,id)
+      await requireOrganizationOwner(tx,actor,id,fail)
       if(instruction)return {draft:true,instruction,required_context,result_sections,result_schema}
       if(!revision)return {revision:0,instruction:operationInstructions[action]}
       const version=(await tx.execute(sql`SELECT revision,instruction,required_context,result_sections,result_schema FROM editorial_prompt_versions
@@ -66,7 +63,7 @@ export function registerEditorPrompts(app,db,user,fail){
     const actor=await user(req),{id,action}=params.parse(req.params)
     const {before}=z.object({before:z.coerce.number().int().positive().optional()}).parse(req.query)
     return db.transaction(async tx=>{
-      await authorize(tx,actor,id)
+      await requireOrganizationOwner(tx,actor,id,fail)
       const {rows}=await tx.execute(sql`SELECT p.revision,p.instruction,p.required_context,p.result_sections,p.result_schema,p.approved_at,u.login
         FROM editorial_prompt_versions p JOIN users u ON u.id=p.approved_by
         WHERE org_id=${id} AND action=${action} AND ${before?sql`revision<${before}`:sql`true`}
@@ -78,7 +75,7 @@ export function registerEditorPrompts(app,db,user,fail){
     const actor=await user(req),{id,action}=params.parse(req.params)
     const {revision,instruction,required_context,result_sections,result_schema}=z.object({...contract,revision:z.number().int().nonnegative(),instruction:z.string().trim().min(1).max(4000)}).parse(req.body)
     return db.transaction(async tx=>{
-      await authorize(tx,actor,id)
+      await requireOrganizationOwner(tx,actor,id,fail)
       await tx.execute(sql`SELECT id FROM organizations WHERE id=${id} FOR UPDATE`)
       const current=(await tx.execute(sql`SELECT revision,instruction,required_context,result_sections,result_schema FROM editorial_prompt_versions
         WHERE org_id=${id} AND action=${action} ORDER BY revision DESC LIMIT 1`)).rows[0]

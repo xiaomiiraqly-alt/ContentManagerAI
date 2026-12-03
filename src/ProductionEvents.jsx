@@ -1,13 +1,17 @@
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {uploadOriginal} from './original-upload'
-import {IntakeBots,BotQuestions} from './IntakeBots'
+import {IntakeBots} from './IntakeBots'
+import {intakeCategories} from './intake-categories'
 import {EventMaterial,IntakeProposal} from './IntakeProduction'
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {todayKey} from './calendar'
+import './planning-forms.css'
 
 const states={unconfirmed:'Не подтверждён',confirmed:'Подтверждён',disputed:'Спорный',outdated:'Устарел'}
 const kinds={statement:'Утверждение',quantity:'Количественный показатель',quote:'Согласованная цитата'}
 const intakeStates={new:'Новое',processing:'В обработке',waiting:'Нужны сведения',processed:'Обработано'}
+const sortingStates={queued:'В очереди на сортировку',running:'ИИ определяет тему',deferred:'Сортировка отложена',waiting_text:'Ожидает текста'}
 const newFact=()=>({id:crypto.randomUUID(),kind:'statement',claim:'',sourceUrl:'',sourceDate:'',excerpt:'',validUntil:'',state:'unconfirmed',materialIds:[]})
 
 function useList(path,revision=0){
@@ -19,8 +23,8 @@ function useList(path,revision=0){
   },[path,revision])
   return result?.path===path && result.revision===revision?result:{}
 }
-function useQuery(base,revision=0,filters={}){
-  const [query,setQuery]=useState(''),[offset,setOffset]=useState(0)
+function useQuery(base,revision=0,filters={},initial={}){
+  const [query,setQuery]=useState(initial.query??''),[offset,setOffset]=useState(initial.offset??0)
   const result=useList(base+'?'+new URLSearchParams({q:query,offset,...filters}),revision)
   return {query,offset,setOffset,search:value=>{setOffset(0);setQuery(value)},...result}
 }
@@ -149,11 +153,12 @@ function Events({organization,path}){
   if(draft)return <EventForm key={draft.id} path={path} initial={draft} onClose={()=>setDraft(null)} onSaved={()=>{
     setRevision(n=>n+1);setDraft(null);setMessage('Повод сохранён.')
   }}/>
-  return <section aria-label="Банк информационных поводов"><h2>Информационные поводы</h2>
-    <label>Поиск по названию<input value={list.query} onChange={e=>list.search(e.target.value)}/></label>
+  return <section aria-label="Банк информационных поводов">
+    <div className="event-list-actions planning-fields">
+    <label>Поиск по названию<input type="search" value={list.query} onChange={e=>list.search(e.target.value)}/></label>
     <button type="button" className="primary" onClick={()=>{setMessage('');setDraft({
       id:crypto.randomUUID(),revision:0,title:'',description:'',eventDate:'',validUntil:'',materials:[],facts:[]
-    })}}>Создать повод</button>
+    })}}>Создать повод</button></div>
     {list.error && <p role="alert">{list.error}</p>}
     {list.value && <><ul>{list.value.map(row=><li key={(row.legacy?'legacy/':'event/')+row.id}><a className="underline" href={productionEventLink(organization,row.id,row.legacy)}>{row.title}</a>{row.legacy && ' · Ранее созданный повод'} {row.eventDate}</li>)}</ul>
       {!list.value.length && <p>Поводов по этому запросу нет.</p>}<Pages list={list} count={list.value.length}/></>}
@@ -168,9 +173,17 @@ export function ProductionEvents({organization,eventId,legacy=false,onMaterial})
   return <Events key={organization} path={path} organization={organization}/>
 }
 
+function PriorCorrespondence({path}){
+  const {value,error}=useList(path)
+  return error?<p role="alert">{error}</p>:!value?<p role="status">Загрузка переписки…</p>:<ul>
+    {value.map(entry=><li key={entry.id}><p>{entry.body}</p><small>{entry.reply||'Ответ не получен.'}</small></li>)}</ul>
+}
+
 function IntakeRow({row,people,path,onSaved,onClose}){
   const [status,setStatus]=useState(row.status),[assignee,setAssignee]=useState(row.assignee || ''),[note,setNote]=useState(row.requestedDetails)
   const [message,setMessage]=useState(''),[busy,setBusy]=useState(false)
+  const [queued,setQueued]=useState(false)
+  const [showHistory,setShowHistory]=useState(false)
   async function save(e){
     e.preventDefault();setBusy(true);setMessage('')
     try{
@@ -181,8 +194,15 @@ function IntakeRow({row,people,path,onSaved,onClose}){
   const dirty=status!==row.status || assignee!==(row.assignee ?? '') || note!==row.requestedDetails
   return <section><h3>{row.title}</h3>
     {row.body && <p className="whitespace-pre-wrap">{row.body}</p>}
-    {row.origin && <p>Получено из {row.origin.provider==='telegram'?'Telegram':'MAX'} · чат {row.origin.chat}. {row.origin.attachments?.map((a,i)=><small key={i} className="block">{a.name||a.type} · ссылка на оригинальное сообщение</small>)}</p>}
-    {row.origin && <BotQuestions path={path+'/'+row.id+'/questions'} note={note}/>}
+    {row.origin && <p>Получено из {row.origin.provider==='telegram'?'Telegram':'MAX'} · чат {row.origin.chat}. {row.origin.attachments?.map((a,i)=><small key={i} className="block">{a.name||a.type}</small>)}</p>}
+    {row.hasCorrespondence && <details onToggle={e=>setShowHistory(e.currentTarget.open)}><summary>Предыдущая переписка по материалу</summary>
+      {showHistory && <PriorCorrespondence path={path+'/'+row.id+'/questions'}/>}</details>}
+    <section aria-label="Сортировка ИИ"><h4>Сортировка ИИ</h4>
+      <p>{queued?sortingStates.queued:intakeCategories[row.category]||sortingStates[row.sortingState]||'Тема ещё не определена'}{!queued && row.sortingModel && ' · '+row.sortingModel}</p>
+      {!queued && row.sortingDetail && <p>{row.sortingDetail}</p>}
+      {!queued && !['queued','running'].includes(row.sortingState) && <button type="button" className="secondary" disabled={busy}
+        onClick={async()=>{setBusy(true);try{await api(path+'/'+row.id+'/sort','POST',{});setQueued(true);setMessage('')}catch(e){setMessage(e.message)}finally{setBusy(false)}}}>
+        {row.category?'Определить тему заново':'Определить тему с ИИ'}</button>}</section>
     <IntakeProposal path={path} row={row} onNeed={value=>{setStatus('waiting');setNote(value)}}/>
     <form onSubmit={save}><fieldset disabled={busy} className="grid gap-2">
       <label>Статус обработки<select value={status} onChange={e=>setStatus(e.target.value)}>{Object.entries(intakeStates).map(([v,s])=><option value={v} key={v}>{s}</option>)}</select></label>
@@ -199,28 +219,41 @@ function IntakeRow({row,people,path,onSaved,onClose}){
 function Inbox({path,onMaterial}){
   const [version,setVersion]=useState(0),[notice,setNotice]=useState('')
   const [selection,setSelection]=useState(null)
-  const [status,setStatus]=useState('all'),[owner,setOwner]=useState('all')
-  const list=useQuery(path,version,{status,owner})
-  if(selection)return <IntakeRow row={selection.row} people={selection.people} path={path} onClose={()=>setSelection(null)}
+  const [initial]=useState(()=>{
+    const entry=history.state?.inboxList
+    return location.hash==='#intake' && entry?.path===path?entry:{}
+  })
+  const [status,setStatus]=useState(initial.status??'all'),[owner,setOwner]=useState(initial.owner??'all')
+  const [category,setCategory]=useState(initial.category??'all')
+  const list=useQuery(path,version,{status,owner,category},initial)
+  useEffect(()=>{
+    if(location.hash!=='#intake')return
+    history.replaceState({...history.state,inboxList:{path,status,owner,category,query:list.query,offset:list.offset}},'')
+  },[path,status,owner,category,list.query,list.offset])
+  if(selection)return <IntakeRow row={selection.row} people={selection.people} path={path} onClose={()=>{setSelection(null);setVersion(n=>n+1)}}
     onSaved={()=>{setSelection(null);setVersion(n=>n+1);setNotice('Изменения сохранены.')}}/>
-  return <section aria-label="Обработка входящих"><div className="inbox-filters">
+  return <section aria-label="Обработка входящих"><div className="inbox-filters planning-fields">
+    <label>Тема по оценке ИИ<select value={category} onChange={e=>{setCategory(e.target.value);list.setOffset(0)}}>
+      <option value="all">Все темы</option><option value="unsorted">Без темы</option>
+      {Object.entries(intakeCategories).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
     <label>Статус входящих<select value={status} onChange={e=>{setStatus(e.target.value);list.setOffset(0)}}>
       <option value="all">Все статусы</option>{Object.entries(intakeStates).map(([v,s])=><option key={v} value={v}>{s}</option>)}</select></label>
     <label>Назначение<select value={owner} onChange={e=>{setOwner(e.target.value);list.setOffset(0)}}>
       <option value="all">Все входящие</option><option value="mine">Назначенные мне</option><option value="unassigned">Без ответственного</option></select></label>
     <label>Поиск входящих<input type="search" value={list.query} onChange={e=>list.search(e.target.value)}/></label></div>
+    <button type="button" className="secondary" onClick={()=>setVersion(n=>n+1)}>Обновить входящие</button>
     {list.error && <p role="alert">{list.error}</p>}
-    {list.value && <><ul>{list.value.rows.map(row=><li key={row.id}><button type="button" onClick={()=>{setNotice('');setSelection({row,people:list.value.people})}}>
-        {row.title} · {intakeStates[row.status]}</button>
-        {onMaterial && <button type="button" className="secondary" onClick={()=>onMaterial(row.id)}>Открыть в редакторе</button>}</li>)}</ul>
+    {list.value && <><ul>{list.value.rows.map(row=><li key={row.id}><button type="button" className="intake-row-label" onClick={()=>{setNotice('');setSelection({row,people:list.value.people})}}>
+        <span>{row.title}</span><small>{[row.origin?.provider==='telegram'?'Telegram':'',intakeStates[row.status],intakeCategories[row.category]||sortingStates[row.sortingState]||'Без темы'].filter(Boolean).join(' · ')}</small></button>
+        {onMaterial && <OpenMaterialButton className="secondary" id={row.id} onOpen={onMaterial}>Открыть в редакторе</OpenMaterialButton>}</li>)}</ul>
       {!list.value.rows.length && <p>Входящих по этому запросу нет.</p>}
       <Pages list={list} count={list.value.rows.length}/></>}
     {notice && <p role="status">{notice}</p>}
   </section>
 }
-export function IntakeTracking({organization,onMaterial,section}){
+export function IntakeTracking({organization,onMaterial,section,isWorkspaceOwner}){
   const path='/organizations/'+encodeURIComponent(organization)+'/intake-tracking'
-  return section==='#intake/chats'?<IntakeBots key={organization} path={path}/>:<Inbox onMaterial={onMaterial} key={organization} path={path}/>
+  return ['#intake/telegram','#intake/chats'].includes(section)?<IntakeBots key={organization} path={path} isWorkspaceOwner={isWorkspaceOwner}/>:<Inbox onMaterial={onMaterial} key={organization} path={path}/>
 }
 
 

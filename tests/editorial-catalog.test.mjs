@@ -9,6 +9,7 @@ import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import {testDatabasePool} from './test-database-pool.mjs'
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import {registerEditorialCatalog,productionContext,checkRubricRelease} from '../server/editorial-catalog.mjs'
 import {adaptationChanges,versionWarnings,inheritedRules} from '../src/editorial-fields.js'
 
@@ -31,6 +32,7 @@ test('миграция сохраняет черновики и настройк
  t.after(async()=>{await app.close();await closePool();await pg.stop();await rm(directory,{force:true,recursive:true})})
  const migrate=async version=>pool.query(await readFile(new URL('../server/'+version+'.sql',import.meta.url),'utf8'))
  for(const v of ['001','006','007','008','082'])await migrate(v)
+ await editorialMigration(pool,['memberships'])
  const id=randomUUID(),admin=randomUUID(),other=randomUUID()
  await pool.query("INSERT INTO materials(id,org_id,title,body) VALUES($1,'parks','Тема','До миграции')",[id])
  await migrate('088');await migrate('110')

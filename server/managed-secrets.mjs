@@ -3,6 +3,9 @@ import {readFileSync,mkdirSync,renameSync,openSync,writeFileSync,fsyncSync,close
 import {resolve,join} from 'node:path'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
+import {requireWorkspaceOwner} from './owner-access.mjs'
+import {publicationSettingValue,readPublicationPair} from './publication-credentials.mjs'
+import {registerApiConnections} from './api-connections.mjs'
 
 const credential=/^(?:(?:MAX|VK|TELEGRAM)_TOKEN_[A-Z0-9_]+|TELEGRAM_OBSERVATION_SECRET_[A-Z0-9_]+|AI_GATEWAY_KEY_[A-Z0-9_]+|INTAKE_BOT_CREDENTIALS_JSON)$/
 function aliases(env){return [...new Set((env.ROTATABLE_SECRET_ALIASES??'').split(',').map(s=>s.trim()).filter(s=>credential.test(s)))]}
@@ -28,13 +31,22 @@ function decipher(env,alias,item){
   return Buffer.concat([c.update(Buffer.from(item.bytes,'base64')),c.final()]).toString('utf8')
 }
 export function readManagedSecret(env,alias){
+  const published=publicationSettingValue(env,alias)
+  return published?published.value:readLegacySecret(env,alias)
+}
+function readLegacySecret(env,alias){
   if(!aliases(env).includes(alias))return env[alias]
   const r=record(env,alias)
   return r.revoked?undefined:r.active?decipher(env,alias,r.active):env[alias]
 }
+export function readChannelConnection(env,prefix,suffix){
+  return readPublicationPair(env,prefix+'_'+suffix)??{
+    token:readLegacySecret(env,prefix+'_TOKEN_'+suffix),target:env[prefix+'_TARGET_'+suffix]
+  }
+}
 function summary(alias,r,env){
   return {alias,revision:r.revision,active:r.active?.version??null,staged:r.staged?.version??null,
-    configured:Boolean(readManagedSecret(env,alias)),revoked:r.revoked,history:r.history.slice(-12).reverse()}
+    managedInPanel:Boolean(publicationSettingValue(env,alias)),configured:Boolean(readManagedSecret(env,alias)),revoked:r.revoked,history:r.history.slice(-12).reverse()}
 }
 function save(env,alias,r){
   const dir=vault(env),target=join(dir,alias+'.json'),tmp=join(dir,randomUUID()+'.tmp')
@@ -53,6 +65,7 @@ export function rotateSecret(env,alias,input,actor){
   if(!aliases(env).includes(alias))throw Object.assign(new Error('Подключение не разрешено оператором.'),{statusCode:403})
   master(env)
   const r=record(env,alias)
+  if(publicationSettingValue(env,alias))throw Object.assign(new Error('Измените ключ во вкладке «Каналы публикаций».'),{statusCode:409})
   if(r.revision!==input.revision)throw Object.assign(new Error('Версия секрета изменилась.'),{statusCode:409})
   if(input.action==='stage'){
     if(alias==='INTAKE_BOT_CREDENTIALS_JSON'){
@@ -73,10 +86,11 @@ export function rotateSecret(env,alias,input,actor){
   return summary(alias,r,env)
 }
 export function registerManagedSecrets(app,db,user,fail,env=process.env){
+  registerApiConnections(app,db,user,fail,env)
   const url='/api/organizations/:id/managed-credentials'
   async function owner(tx,actor,org){
-    if(!(await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role='admin' FOR SHARE`)).rowCount ||
-      (await tx.execute(sql`SELECT 1 FROM organizations o WHERE NOT EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.role='admin' AND m.user_id=${actor.id}) LIMIT 1`)).rowCount)fail(403,'Нужен администратор всех организаций.')
+    await requireWorkspaceOwner(tx,actor,fail)
+    if(!(await tx.execute(sql`SELECT 1 FROM organizations WHERE id=${org}`)).rowCount)fail(404,'Организация не найдена.')
   }
   app.get(url,async req=>{
     const actor=await user(req)

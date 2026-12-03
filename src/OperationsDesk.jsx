@@ -176,10 +176,10 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
     </div></header>
     {organization==='all' && scope!=='all' && <button className="desk-return" onClick={()=>changeScope('all')}>Все организации</button>}
     {focusSearch && <form id="desk-search-form" className="desk-search" role="search" aria-label="Общий поиск" onSubmit={submit}>
-      <label className="desk-query"><Search size={18} aria-hidden="true"/><span className="sr-only">Поисковый запрос</span>
+      <label className="desk-search-field"><span>Поисковый запрос</span><span className="desk-query"><Search size={18} aria-hidden="true"/>
         <input ref={inputRef} id="global-search-query" type="search" value={term} maxLength={160} required autoComplete="off"
-          placeholder="Название, тема или фрагмент текста" onChange={e=>setTerm(e.target.value)}/></label>
-      <label><span className="sr-only">Тип результата</span><select value={type} onChange={e=>{setType(e.target.value);setSearchPage(0)}}>
+          placeholder="Название, тема или фрагмент текста" onChange={e=>setTerm(e.target.value)}/></span></label>
+      <label className="desk-search-field"><span>Тип результата</span><select value={type} onChange={e=>{setType(e.target.value);setSearchPage(0)}}>
         {Object.entries(searchTypes).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
       <button className="primary" type="submit">Найти</button>
     </form>}

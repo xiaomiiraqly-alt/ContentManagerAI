@@ -3,10 +3,11 @@ import {useRef,useState} from 'react'
 import {platforms} from './calendar'
 import {originalSizeHint,uploadOriginal} from './original-upload'
 
-export default function QuickIntake({workspace,organization,onSave}){
+export default function QuickIntake({workspace,organization,preferredOrganization,onSave}){
   const available=workspace.channels.filter(channel=>organization==='all' || channel.org_id===organization)
   const key='contentmanager.intake.'+workspace.user.id+'.'+organization
-  const blank=()=>({id:crypto.randomUUID(),title:'',body:'',eventDate:'',place:'',participants:'',result:'',reference:'',comment:'',channel:available[0]?.id ?? '',names:[],assetIds:[]})
+  const firstChannel=available.find(channel=>channel.org_id===preferredOrganization)??available[0]
+  const blank=()=>({id:crypto.randomUUID(),title:'',body:'',eventDate:'',place:'',participants:'',result:'',reference:'',comment:'',channel:firstChannel?.id ?? '',names:[],assetIds:[]})
   const [draft,setDraft]=useState(()=>{
     try{
       const cached=JSON.parse(sessionStorage.getItem(key))
@@ -18,6 +19,8 @@ export default function QuickIntake({workspace,organization,onSave}){
   })
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
+  const [error,setError]=useState('')
+  const submitting=useRef(false)
   const [storageError,setStorageError]=useState(false)
   const uploaded=useRef(new Map())
   const fileInput=useRef(null)
@@ -31,16 +34,18 @@ export default function QuickIntake({workspace,organization,onSave}){
   }
   async function submit(event){
     event.preventDefault()
-    if(busy)return
+    if(submitting.current)return
+    setError('')
     const channel=available.find(item=>item.id===draft.channel)
     const title=draft.title.trim()
-    if(!channel || !title){setMessage('Укажите тему и канал учреждения.');return}
+    if(!channel || !title){setMessage('');setError('Укажите тему и канал учреждения.');return}
     const files=Array.from(fileInput.current.files)
-    if(files.length>10){setMessage('В одну тему можно добавить до 10 вложений.');return}
+    if(files.length>10){setMessage('');setError('В одну тему можно добавить до 10 вложений.');return}
     if(!files.length && draft.names.length && !draft.assetIds.length){
-      setMessage('Выберите исходные файлы повторно или уберите вложения.')
+      setMessage('');setError('Выберите исходные файлы повторно или уберите вложения.')
       return
     }
+    submitting.current=true
     setBusy(true)
     setMessage('')
     try{
@@ -60,16 +65,16 @@ export default function QuickIntake({workspace,organization,onSave}){
       await onSave({id:draft.id,title,intakeAssetId:intakeAssetIds[0] ?? null,intakeAssetIds,body:draft.body.trim(),eventDate:draft.eventDate,
         intakeDetails:Object.fromEntries(['place','participants','result','reference','comment'].map(k=>[k,draft[k]?.trim() || ''])),
         organization:channel.org_id,platforms:[channel.platform],date:'',time:'',status:'draft',tag:'',intake:true},true)
-      fileInput.current.value=''
+      if(fileInput.current)fileInput.current.value=''
       uploaded.current.clear()
       remember(blank(),true)
       setMessage('Тема сохранена в банке идей.')
-    }catch(error){setMessage(error.message)}
-    finally{setBusy(false)}
+    }catch(error){setMessage('');setError(error.message)}
+    finally{submitting.current=false;setBusy(false)}
   }
   const field=name=>({value:draft[name] ?? '',onChange:event=>remember({...draft,[name]:event.target.value})})
   return <details className="analysis-panel mb-3"><summary>Быстро добавить тему</summary>
-    <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
+    <form className="fields" onSubmit={submit}><fieldset disabled={busy} aria-busy={busy||undefined} className="wide grid gap-2">
       <label>Вложение<input type="file" ref={fileInput} name="attachment" multiple onChange={event=>{
         uploaded.current.clear()
         remember({...draft,names:Array.from(event.target.files,file=>file.name),assetIds:[]})
@@ -78,8 +83,8 @@ export default function QuickIntake({workspace,organization,onSave}){
         <p>{draft.assetIds.length?'Загруженные вложения':'Выберите эти файлы повторно'} · {draft.names.join(', ')}</p>
         <button type="button" className="secondary" onClick={()=>remember({...draft,names:[],assetIds:[]})}>Убрать вложения</button>
       </div>}
-      <label>Тема сообщения<input name="title" required maxLength={180} {...field('title')}/></label>
-      <label>Учреждение и площадка<select name="channel" required value={draft.channel} onChange={event=>{
+      <label>Тема сообщения (обязательно)<input name="title" required maxLength={180} {...field('title')}/></label>
+      <label>Учреждение и площадка (обязательно)<select name="channel" required value={draft.channel} onChange={event=>{
         const next=event.target.value
         const sameOrg=available.find(item=>item.id===next)?.org_id===available.find(item=>item.id===draft.channel)?.org_id
         remember({...draft,channel:next,assetIds:sameOrg?draft.assetIds:[]})
@@ -91,9 +96,10 @@ export default function QuickIntake({workspace,organization,onSave}){
         {[['place','Место'],['participants','Участники'],['result','Результат'],['comment','Комментарий']].map(([key,label])=><label key={key}>{label}<input maxLength={500} {...field(key)}/></label>)}
         <label>Ссылка на источник<input type="url" maxLength={2048} {...field('reference')}/></label>
       </details>
-      <button className="primary" disabled={!available.length}>В банк идей</button>
+      <button className="primary" disabled={!available.length}>{busy?'Сохраняем тему…':'В банк идей'}</button>
     </fieldset></form>
     {storageError && <p role="alert">Браузер не смог сохранить копию формы. Оставьте вкладку открытой до отправки.</p>}
+    {error && <p role="alert">{error}</p>}
     <p role="status">{message}</p>
   </details>
 }

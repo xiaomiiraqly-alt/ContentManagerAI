@@ -15,9 +15,10 @@ export function useCatalog(org){
   return [result?.org===org?result:null,error,setResult]
 }
 
-export function FieldList({kind,value,onChange,org,structures=[]}){
+export function FieldList({kind,value,onChange,org,structures=[],canConfigureSearch=false}){
   const [message,setMessage]=useState('')
   return Object.entries(editorialFields[kind]).map(([key,label])=>{
+    if(key==='externalSearch'&&!canConfigureSearch)return null
     const change=v=>onChange({...value,[key]:v})
     if(['logo','brandbook'].includes(key))return <label key={key}>{label}
       {value[key] && <a href={'/api/assets/'+encodeURIComponent(value[key])+'/download'}>Скачать файл</a>}
@@ -47,7 +48,7 @@ const setupLinks={
   generation:[['#calendar','Открыть редактор в календаре']],placement:[['#settings/delivery','Разрешения и доставка'],['#calendar','Открыть согласованный материал']]
 }
 
-function SettingsRecord({org,kind,scope,record,onSaved,structures}){
+function SettingsRecord({org,kind,scope,record,onSaved,structures,canConfigureSearch}){
   const [value,setValue]=useState(record?.value||{}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)
   const [revision,setRevision]=useState(record?.revision||0),[trials,setTrials]=useState({})
   async function loadTrials(type){
@@ -66,11 +67,11 @@ function SettingsRecord({org,kind,scope,record,onSaved,structures}){
     <div key={id}><label>{title}<select value={value[id]||''} onChange={e=>{const next={...value};if(e.target.value)next[id]=e.target.value;else delete next[id];setValue(next)}}>
       <option value="">Предстоит</option><option value="done">Проверено владельцем</option><option value="later">Продолжить позднее</option></select></label> {['generation','placement'].includes(id)&&<><button type="button" className="secondary" onClick={()=>loadTrials(id)}>Выбрать результат пробы</button>
       {value[id+'Proof']&&<small>Операция {value[id+'Proof']}</small>}{trials[id]&&<select aria-label={'Результат: '+title} value={value[id+'Proof']||''} onChange={e=>setValue({...value,[id]:'done',[id+'Proof']:e.target.value})}><option value="">Выберите операцию</option>{trials[id].map(r=><option key={r.id} value={r.id}>{r.label||r.id} · {new Date(r.at).toLocaleString('ru')}</option>)}</select>}</>} {setupLinks[id].map(([href,name])=><a key={href} className="secondary" href={href}>{name}</a>)}</div>):
-    <FieldList kind={kind} value={value} onChange={setValue} org={org} structures={structures}/>}
+    <FieldList kind={kind} value={value} onChange={setValue} org={org} structures={structures} canConfigureSearch={canConfigureSearch}/>}
     <button type="button" className="secondary" onClick={save}>Сохранить настройки</button><span role="status">{message}</span></fieldset>
 }
 
-export function CatalogSettings({org,channels,rubrics}){
+export function CatalogSettings({org,channels,rubrics,isWorkspaceOwner}){
   const [data,error,setData]=useCatalog(org.id),[selection,setSelection]=useState('profile/'),[platform,setPlatform]=useState('telegram'),[tag,setTag]=useState('')
   if(error)return <p role="alert">{error}</p>
   if(!data)return null
@@ -84,10 +85,10 @@ export function CatalogSettings({org,channels,rubrics}){
   const {values,conflicts}=inheritedRules(layers)
   return <details><summary>Редакционный профиль и мастер настройки</summary>
     <label>Раздел<select value={selection} onChange={e=>setSelection(e.target.value)}>
-      {Object.entries({'profile/':'Профиль организации','setup/':'Этапы первоначальной настройки','channel/':'Параметры канала','layer/workspace':'Правила рабочего пространства','layer/organization':'Правила организации','layer/rubric:':'Шаблон рубрики','layer/channel:':'Шаблон канала'}).map(([key,v])=><option key={key} value={key}>{v}</option>)}</select></label>
+      {Object.entries({'profile/':'Профиль организации',...(isWorkspaceOwner?{'setup/':'Этапы первоначальной настройки','layer/workspace':'Правила рабочего пространства'}:{}),'channel/':'Параметры канала','layer/organization':'Правила организации','layer/rubric:':'Шаблон рубрики','layer/channel:':'Шаблон канала'}).map(([key,v])=><option key={key} value={key}>{v}</option>)}</select></label>
     {(kind==='channel'||kind==='layer') && <label>Канал<select value={chan} onChange={e=>setPlatform(e.target.value)}>{available.map(c=><option key={c.id} value={c.platform}>{c.display_name||c.platform}</option>)}</select></label>}
     {kind==='layer' && <label>Рубрика<select value={category} onChange={e=>setTag(e.target.value)}>{rubricList.map(r=><option key={r.id}>{r.name}</option>)}</select></label>}
-    <SettingsRecord key={[kind,scope,org.id].join('/')} org={org.id} kind={kind} scope={scope} record={record} structures={data.structures}
+    <SettingsRecord key={[kind,scope,org.id].join('/')} org={org.id} kind={kind} scope={scope} record={record} structures={data.structures} canConfigureSearch={org.isOwner}
       onSaved={item=>setData(last=>({...last,settings:[...last.settings.filter(r=>r.kind!==kind||r.scope!==scope),item]}))}/>
     {kind==='layer' && <details><summary>Применяемые правила и конфликты</summary>{Object.entries(values).map(([k,v])=><p key={k}>{editorialFields.layer[k]} — {v}</p>)}
       {conflicts.map(c=><p role="status" key={c.scope+c.key}>{editorialFields.layer[c.key]} изменено на уровне {c.scope}: «{c.previous}» → «{c.value}»</p>)}</details>}
@@ -114,32 +115,50 @@ export function TextEditions({id,draft,onRestore}){
 }
 
 export function StructureFields({data,draft,current,updateBody}){
- const [chosen,setChosen]=useState(''),[answers,setAnswers]=useState({}),[strict,setStrict]=useState(true)
+ const [chosen,setChosen]=useState(''),[answers,setAnswers]=useState({}),[strict,setStrict]=useState(!!draft.strictStructure)
  const [filling,setFilling]=useState(false),[message,setMessage]=useState('')
+ const [replace,setReplace]=useState(null)
  if(!data)return null
  const scope=['workspace','organization','rubric:'+draft.tag,'channel:'+current]
  const {values}=inheritedRules(scope.map(s=>[s,data.settings.find(r=>r.kind==='layer'&&r.scope===s)?.value]))
- const title=chosen||values.structure||data.structures[0]?.title
- const structure=data.structures.find(s=>s.title===title)
+ const structure=[chosen,draft.strictStructure?.title,values.structure].map(title=>data.structures.find(s=>s.title===title)).find(Boolean)||data.structures[0]
  if(!structure)return null
+ const title=structure.title
  const fields=structure.sections,filled=answers[title]||{}
- const result=fields.map(f=>f+'\n'+(filled[f]?.trim()||'[Заполнить: '+f+']')).join('\n\n')
+ const completed=fields.filter(field=>filled[field]?.trim())
+ const result=completed.map(field=>field+'\n'+filled[field].trim()).join('\n\n')
+ const ready=!!completed.length && (!strict || completed.length===fields.length)
+ const confirming=replace && replace.body===draft.body && replace.result===result && replace.strict===strict && replace.title===title
+ function insert(){
+   if(!ready)return
+   if(draft.body?.trim() && !confirming){setReplace({body:draft.body,result,strict,title});return}
+   updateBody(result,strict?{title,sections:fields}:null)
+   setReplace(null);setMessage('Готово. Текст вставлен в поле «Текст поста».')
+ }
  async function fill(){
    setFilling(true);setMessage('')
    try{
      const {answers:parts}=await api('/organizations/'+draft.organization+'/editorial-catalog/structure-fill','POST',
        {title:draft.title,structure:title,category:draft.tag||'',platform:current,source:draft.body})
      setAnswers(prev=>({...prev,[title]:{...parts,...Object.fromEntries(Object.entries(prev[title]||{}).filter(([,v])=>v?.trim()))}}))
-     setMessage('Подобрано выдержек из исходника: '+Object.keys(parts).length+'. Проверьте разделы перед вставкой.')
+     setMessage(Object.keys(parts).length?'Проверьте подобранные выдержки перед вставкой.':'Подходящих выдержек в тексте не найдено. Разделы можно заполнить вручную.')
    }catch(e){setMessage(e.message)}finally{setFilling(false)}
  }
- return <details><summary>Заполнить текстовую схему</summary><label>Схема<select value={title} onChange={e=>setChosen(e.target.value)}>{data.structures.map(s=><option key={s.title}>{s.title}</option>)}</select></label>
- <button type="button" className="secondary" disabled={filling||!draft.body?.trim()||!draft.title?.trim()||!current} onClick={fill}>Заполнить выдержками из общего текста с ИИ</button><span role="status">{message}</span>
- {fields.map(f=><label key={f}>{f}<textarea value={filled[f]||''} onChange={e=>setAnswers({...answers,[title]:{...filled,[f]:e.target.value}})}/></label>)}
- <label><input type="checkbox" checked={strict} onChange={e=>setStrict(e.target.checked)}/> Требовать заполнения всех разделов</label>
- <pre className="whitespace-pre-wrap">{result}</pre><button type="button" className="secondary" disabled={strict&&fields.some(f=>!filled[f]?.trim())}
- onClick={()=>{if(!draft.body||window.confirm('Заменить общий текст заполненной схемой?'))updateBody(result,strict?{title,sections:fields}:null)}}>Вставить в общий текст</button>
- {draft.strictStructure&&<button type="button" className="secondary" onClick={()=>updateBody(draft.body,null)}>Снять обязательную схему «{draft.strictStructure.title}»</button>}</details>
+ return <details className="wide editor-outline"><summary>Написать текст по шаблону</summary>
+   <div className="outline-fields">
+     <p>Выберите шаблон и заполните нужные разделы. Их заголовки и ваши ответы составят текст поста.</p>
+     <label>Шаблон текста<select value={title} onChange={e=>{setChosen(e.target.value);setReplace(null);setMessage('')}}>{data.structures.map(s=><option key={s.title}>{s.title}</option>)}</select></label>
+     {draft.body?.trim() && draft.title?.trim() && current && <button type="button" className="secondary" disabled={filling} onClick={fill}>{filling?'Подбираем выдержки…':'Подобрать выдержки из текста с помощью ИИ'}</button>}
+     {fields.map(f=><label key={f}>{f}<textarea rows={2} value={filled[f]||''} onChange={e=>setAnswers({...answers,[title]:{...filled,[f]:e.target.value}})}/></label>)}
+     <label className="outline-check"><input type="checkbox" checked={strict} onChange={e=>setStrict(e.target.checked)}/> Проверять наличие всех разделов перед публикацией</label>
+     {!!completed.length && <div className="outline-preview"><h3>Так будет выглядеть текст</h3><pre>{result}</pre></div>}
+     {confirming && <p role="status">В посте уже есть общий текст. Заменить его текстом из шаблона?</p>}
+     <div className="outline-actions"><button type="button" className="secondary" disabled={!ready} onClick={insert}>{confirming?'Заменить общий текст':'Вставить в пост'}</button>
+       {confirming && <button type="button" className="secondary" onClick={()=>setReplace(null)}>Оставить прежний текст</button>}</div>
+     {draft.strictStructure && <button type="button" className="secondary" onClick={()=>{setStrict(false);updateBody(draft.body,null)}}>Отключить проверку разделов «{draft.strictStructure.title}»</button>}
+     {message && <span role="status">{message}</span>}
+   </div>
+ </details>
 }
 
 export function PreviewChecks({draft,platform,data,rubric,post,dirty}){

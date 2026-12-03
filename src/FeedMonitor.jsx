@@ -1,4 +1,5 @@
 import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './DeferredAiRequests'
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {useEffect,useState} from 'react'
 import {SourceSearch} from './SourceSearch'
 import {api} from './Access'
@@ -127,6 +128,7 @@ function FeedQueue({organization,onAccepted}){
   const [decision,setDecision]=useState('pending'),[page,setPage]=useState(0),[revision,setRevision]=useState(0)
   const [sources,setSources]=useState([])
   const [queuedAi,setQueuedAi]=useState(null)
+  const [failedOpen,setFailedOpen]=useState(null)
   const [result,setResult]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const query=base+'?'+new URLSearchParams({decision,page})
   useEffect(()=>{
@@ -175,7 +177,11 @@ function FeedQueue({organization,onAccepted}){
       setMessage(next==='accepted'?'Тема добавлена в банк идей':'Кандидат отклонён')
       if(result.rows.length===1 && page>0)setPage(page-1)
       setRevision(n=>n+1)
-      if(next==='accepted')onAccepted?.(reviewed.material)
+      if(next==='accepted' && onAccepted && reviewed.material){
+        setFailedOpen(null)
+        try{await onAccepted(reviewed.material)}
+        catch(e){setFailedOpen({id:reviewed.material,message:e instanceof TypeError?'Не удалось открыть материал. Проверьте соединение.':e.message})}
+      }
     }catch(error){setMessage(error.message)}
     finally{setBusy(false)}
   }
@@ -202,6 +208,12 @@ function FeedQueue({organization,onAccepted}){
       </fieldset></form>
     </details>}
     <p role="status">{message}</p>
+    {failedOpen && <div>
+      {failedOpen.message && <p role="alert">{failedOpen.message}</p>}
+      <OpenMaterialButton id={failedOpen.id} className="secondary" onOpen={async id=>{
+        setFailedOpen({id,message:''});await onAccepted(id);setFailedOpen(null)
+      }}>Открыть добавленный материал</OpenMaterialButton>
+    </div>}
     <label>Кандидаты<select value={decision} onChange={event=>{setDecision(event.target.value);setPage(0)}}>
       {Object.entries(statuses).map(([key,title])=><option key={key} value={key}>{title}</option>)}
     </select></label>

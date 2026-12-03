@@ -8,12 +8,14 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createServer} from 'node:net'
 import {testDatabasePool} from './test-database-pool.mjs'
+import {editorialMigration} from './editorial-migration-fixture.mjs'
 import EmbeddedPostgres from 'embedded-postgres'
 import {drizzle} from 'drizzle-orm/node-postgres'
 import Fastify from 'fastify'
 import {registerProductionEvents} from '../server/production-events.mjs'
 import {scanPass} from '../server/scan-quarantine.mjs'
 import {generateDueEcology} from '../server/ecology-planning.mjs'
+import {sortNextIntake} from '../server/intake-sorting.mjs'
 
 test('из входящей заявки в повод, версия, запрос сведений, пакет календаря и автодата',async t=>{
   const socket=createServer()
@@ -28,9 +30,10 @@ test('из входящей заявки в повод, версия, запро
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
 
-  for(const name of ['001','002','006','008','012','024','025','026','027','028','029','030','031','032','033','034','035','036','037','038','039','040','041','047','054','076','090','101','114','124','134']){
+  for(const name of ['001','002','006','008','012','024','025','026','027','028','029','030','031','032','033','034','035','036','037','038','039','040','041','047','054','076','082','090','101','114','124','134','146']){
     await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   }
+  await editorialMigration(pool,['memberships','intake_api_credentials'])
   await pool.query("CREATE TABLE assets(id uuid PRIMARY KEY, org_id text, state text DEFAULT 'quarantine', name text, sha256 text, bytes bigint)")
   for(const name of ['018','019'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   const switches=await readFile(new URL('../server/104.sql',import.meta.url),'utf8')
@@ -42,7 +45,9 @@ test('из входящей заявки в повод, версия, запро
   await pool.query("INSERT INTO memberships VALUES($1,'parks','admin')",[actor])
   await pool.query("INSERT INTO materials(id,org_id,title,body,content) VALUES($1,'parks','Учёт','Наблюдали 8 птиц.',$2)",[intake,{intake:true,status:'draft',intakeDetails:{place:'Лес'}}])
   const app=Fastify()
-  const secret=randomUUID(),env={FILE_ROOT:await mkdtemp(join(tmpdir(),'bot-')),INTAKE_BOT_ENDPOINTS_JSON:JSON.stringify(['telegram','max'].map(provider=>({provider,organization:'parks',chat:'55',secret,token:'fixture'})))}
+  const secret=randomUUID(),env={FILE_ROOT:await mkdtemp(join(tmpdir(),'bot-')),
+    INTAKE_BOT_CREDENTIALS_JSON:JSON.stringify({shared:{secret,token:'fixture'}}),
+    INTAKE_BOT_ENDPOINTS_JSON:JSON.stringify(['telegram','max'].map(provider=>({provider,organization:'parks',chat:'55',secret,token:'fixture'})))}
   const sent=[],child=randomUUID()
   let modelAnswer
   registerProductionEvents(app,db,()=>({id:actor}),(statusCode,message)=>{throw Object.assign(new Error(message),{statusCode})},{env,read:async()=>({raw:Buffer.from('<article>Источник сообщает о восьми птицах.</article>'),contentType:'text/html'}),generate:async()=>({status:200,model:'fixture',data:{text:JSON.stringify(modelAnswer)}}),transport:{
@@ -54,13 +59,33 @@ test('из входящей заявки в повод, версия, запро
     assert.equal(res.statusCode,code,res.body)
     return res.json()
   }
-  for(const [provider,header,payload] of [['telegram','x-telegram-bot-api-secret-token',{message:{chat:{id:55},message_id:4,text:'Данные из бота',document:{file_id:'original',file_name:'doc.txt'}}}],
-    ['max','x-max-bot-api-secret',{update_type:'message_created',message:{recipient:{chat_id:55},body:{mid:'aa',text:'Отметка',attachments:[{type:'file',filename:'doc.txt',payload:{url:'https://example.org/doc.txt'}}]}}}]]){
-    const params={url:'/api/intake-bots/parks/'+provider,method:'POST',payload}
+  assert.equal((await app.inject({url:'/api/intake-bots/parks/max',method:'POST',headers:{'x-max-bot-api-secret':secret},payload:{}})).statusCode,410)
+  {
+    const provider='telegram',header='x-telegram-bot-api-secret-token',payload={message:{chat:{id:55},message_id:4,text:'Данные из бота',document:{file_id:'original',file_name:'doc.txt'}}}
+    const params={url:'/api/intake-bots/telegram',method:'POST',payload}
     assert.equal((await app.inject(params)).statusCode,403)
     params.headers={[header]:secret}
     const result=await app.inject(params);assert.equal(result.statusCode,200);assert(result.json().id)
     assert.equal((await app.inject(params)).json().id,result.json().id)
+    assert.equal((await app.inject({...params,url:'/api/intake-bots/parks/telegram'})).json().id,result.json().id)
+    assert.deepEqual((await app.inject({...params,payload:{message:{chat:{id:999},message_id:4,text:'Другой чат'}}})).json(),{accepted:false})
+    assert.equal((await req('GET','organizations/parks/intake-bot-settings')).rows.length,1)
+    const categoryList='organizations/parks/intake-tracking?category=news'
+    assert.equal((await req('GET',categoryList)).rows.length,0)
+    assert.ok(await sortNextIntake(db,async(_db,owner,input)=>{
+      assert.equal(owner.id,actor);assert.equal(input.allowExternal,false)
+      assert.match(input.body,/Данные из бота/)
+      return {status:429}
+    }))
+    assert.equal((await req('GET','organizations/parks/intake-tracking?category=unsorted')).rows.find(r=>r.id===result.json().id).sortingState,'deferred')
+    await req('POST','organizations/parks/intake-tracking/'+result.json().id+'/sort',{})
+    let generated=0
+    await Promise.all([1,2].map(()=>sortNextIntake(db,async()=>{
+      generated++;return {status:200,model:'local-test',data:{text:'{"category":"news"}'}}
+    })))
+    assert.equal(generated,1)
+    const sorted=(await req('GET',categoryList)).rows
+    assert.equal(sorted.length,1);assert.equal(sorted[0].id,result.json().id);assert.equal(sorted[0].sortingModel,'local-test')
     const source=(await pool.query('SELECT content FROM materials WHERE id=$1',[result.json().id])).rows[0].content
     assert.equal(source.intakeAssetIds.length,1);assert.equal((await readFile(join(env.FILE_ROOT,source.intakeAssetId))).toString(),'original')
     await scanPass(pool,env.FILE_ROOT,async path=>{assert.equal((await readFile(path)).toString(),'original');return 'clean'})
@@ -68,11 +93,25 @@ test('из входящей заявки в повод, версия, запро
     const question={id:randomUUID(),body:'Уточните дату.'},path='organizations/parks/intake-tracking/'+result.json().id+'/questions'
     assert.equal((await req('POST',path,question)).state,'sent');await req('POST',path,question)
     assert.equal(sent.filter(s=>s.provider===provider).length,1)
-    const reply=provider==='telegram'?{message:{chat:{id:55},message_id:6,reply_to_message:{message_id:17},text:'Сегодня'}}:
-      {update_type:'message_created',message:{recipient:{chat_id:55},link:{mid:'17'},body:{mid:'bb',text:'Сегодня'}}}
+    const reply={message:{chat:{id:55},message_id:6,reply_to_message:{message_id:17},text:'Сегодня'}}
     assert.equal((await app.inject({...params,payload:reply})).statusCode,200)
     assert.equal((await req('GET',path))[0].reply,'Сегодня')
 
+  }
+  {
+    const settings='organizations/ministry/intake-bot-settings'
+    await req('GET',settings,undefined,403)
+    await pool.query("INSERT INTO memberships VALUES($1,'ministry','admin')",[actor])
+    const chat={provider:'telegram',chat:'55',credential:'shared',revision:0,enabled:true}
+    await req('PUT',settings,chat,409)
+    await req('PUT',settings,{...chat,chat:'77'})
+    const params={method:'POST',url:'/api/intake-bots/telegram',headers:{'x-telegram-bot-api-secret-token':secret},
+      payload:{channel_post:{chat:{id:77},message_id:10,text:'Сообщение второй организации'}}}
+    const routed=await app.inject(params);assert.equal(routed.statusCode,200)
+    assert.equal((await pool.query('SELECT org_id FROM materials WHERE id=$1',[routed.json().id])).rows[0].org_id,'ministry')
+    await req('PUT',settings,{...chat,chat:'77',revision:1,enabled:false})
+    assert.deepEqual((await app.inject(params)).json(),{accepted:false})
+    await pool.query("DELETE FROM memberships WHERE org_id='ministry' AND user_id=$1",[actor])
   }
   const route='organizations/parks/',inbox=route+'intake-tracking/'+intake,events=route+'production-events/'+event
   const archive=randomUUID(),content={intake:true,status:'draft',platforms:['telegram'],intakeDetails:{place:'Лес',reference:'https://example.org/source'},intakeAssetIds:[archive]}

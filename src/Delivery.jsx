@@ -8,15 +8,19 @@ import {platforms} from './calendar'
 
 export function DeliveryControl(){
   const [control,setControl]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [read,setRead]=useState(0)
   useEffect(()=>{
     let active=true
     api('/delivery-control').then(row=>{if(active)setControl(row)}).catch(e=>{if(active)setError(e.message)})
     return ()=>{active=false}
-  },[])
+  },[read])
+  function retry(){
+    setError('');setControl(null);setRead(n=>n+1)
+  }
   async function toggle(){
     setBusy(true);setError('')
     try{setControl(await api('/delivery-control','PUT',{revision:control.revision,paused:!control.paused}))}
-    catch(e){setError(e.message)}
+    catch(e){setControl(null);setError(e.message)}
     finally{setBusy(false)}
   }
   return <section className="analysis-panel mt-4" aria-label="Доставка в каналы">
@@ -27,7 +31,8 @@ export function DeliveryControl(){
       {control.editable && !control.recoveryId && <button className="secondary" disabled={busy} onClick={toggle}>
         {control.paused?'Снять общую паузу':'Приостановить доставку'}
       </button>}</>}
-    {error && <p role="alert">{error}</p>}
+    {!control && !error && <p role="status">Загрузка состояния доставки…</p>}
+    {error && <><p role="alert">{error}</p><button type="button" className="secondary" onClick={retry}>Повторить загрузку</button></>}
   </section>
 }
 

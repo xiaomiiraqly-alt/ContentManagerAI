@@ -37,49 +37,6 @@ export function PersonalPassword({logout}){
     </fieldset></form>{error && <p role="alert">{error}</p>}</section>
 }
 
-export function AccountAdministration({org}){
-  const [open,setOpen]=useState(false)
-  return <details onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}>
-    <summary>Приглашения, пароли и блокировка</summary>
-    {open && <EmployeeAccounts key={org} org={org}/>}
-  </details>
-}
-function EmployeeAccounts({org}){
-  const base='/organizations/'+encodeURIComponent(org),[links,setLinks]=useState([]),[people,setPeople]=useState([])
-  const [revision,setRevision]=useState(0),[link,setLink]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
-  useEffect(()=>{
-    let active=true
-    Promise.all([api(base+'/account-links'),api(base+'/members')]).then(([rows,members])=>{
-      if(active){setLinks(rows);setPeople(members.filter(m=>m.role!=='admin'))}
-    }).catch(e=>{if(active)setError(e.message)})
-    return ()=>{active=false}
-  },[base,revision])
-  async function run(path,method,data){
-    setBusy(true);setError('');setLink('');setNotice('')
-    try{
-      const value=await api(base+path,method,data)
-      if(value.token)setLink(location.origin+location.pathname+'#access/'+value.token)
-      setNotice(value.token?'Ссылка действует один час. Передайте её сотруднику по закрытому каналу.':'Изменения сохранены.')
-      setRevision(n=>n+1)
-    }catch(e){setError(e.message)}finally{setBusy(false)}
-  }
-  return <div><form onSubmit={e=>{e.preventDefault();run('/account-links','POST',Object.fromEntries(new FormData(e.currentTarget)))}}>
-    <fieldset disabled={busy} className="grid gap-2"><legend>Пригласить нового сотрудника</legend>
-      <label>Новый логин<input name="login" required maxLength={120}/></label>
-      <label>Права приглашённого<select name="role"><option value="editor">Редактор</option><option value="approver">Согласующий</option></select></label>
-      <button className="secondary">Создать одноразовую ссылку</button>
-    </fieldset></form>
-    {notice && <p role="status">{notice}</p>}
-    {link && <label>Одноразовая ссылка<input readOnly value={link} onFocus={e=>e.target.select()}/></label>}
-    {links.length>0 && <ul>{links.map(l=><li key={l.id}>{l.login} · {l.role?'Приглашение':'Сброс пароля'} · до {new Date(l.expires_at).toLocaleString('ru-RU')} <button type="button" disabled={busy} onClick={()=>run('/account-links/'+l.id,'DELETE')}>Отозвать</button></li>)}</ul>}
-    {people.map(p=><fieldset key={p.id} disabled={busy}><legend>{p.login}{p.disabled?' · заблокирован':''}</legend>
-      {!p.disabled && <button type="button" onClick={()=>run('/accounts/'+p.id,'POST',{action:'reset'})}>Создать ссылку восстановления</button>}
-      <button type="button" onClick={()=>{if(window.confirm('Завершить все сеансы '+p.login+'?'))run('/accounts/'+p.id,'POST',{action:'revoke-sessions'})}}>Завершить сеансы</button>
-      <button type="button" onClick={()=>{if(window.confirm((p.disabled?'Разблокировать ':'Заблокировать ')+p.login+' во всех организациях?'))run('/accounts/'+p.id,'POST',{action:p.disabled?'enable':'disable'})}}>{p.disabled?'Разблокировать':'Заблокировать'}</button>
-    </fieldset>)}{error && <p role="alert">{error}</p>}
-  </div>
-}
-
 export function SecurityJournal({org}){
   const [open,setOpen]=useState(false)
   return <details onToggle={e=>{if(e.target===e.currentTarget)setOpen(e.currentTarget.open)}}>

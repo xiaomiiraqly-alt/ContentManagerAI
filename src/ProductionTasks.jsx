@@ -1,3 +1,4 @@
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 import {todayKey} from './calendar'
@@ -45,6 +46,6 @@ export function ProductionTasks({organization,onMaterial}){
     <><button type="button" className="secondary" disabled={!data.people.length} onClick={()=>setDraft({id:crypto.randomUUID(),title:'',revision:0,material:null,
       assignee:data.people.some(p=>p.id===workspace?.user.id)?workspace.user.id:data.people[0]?.id,due:todayKey(),state:'open'})}>Создать редакционное задание</button>
     <ul>{data.rows.map(r=><li key={r.id}><button type="button" onClick={()=>setDraft(r)}>{r.title} · {r.due}{r.state==='done'?' · выполнено':r.due<todayKey()?' · просрочено':''}</button>
-      {r.material && <button type="button" onClick={()=>onMaterial(r.material)}>Открыть материал</button>}</li>)}</ul></>)}
+      {r.material && <OpenMaterialButton id={r.material} onOpen={onMaterial}>Открыть материал</OpenMaterialButton>}</li>)}</ul></>)}
   </section>
 }

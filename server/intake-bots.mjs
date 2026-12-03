@@ -1,6 +1,5 @@
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto'
 import {sql} from 'drizzle-orm'
-import {z} from 'zod'
 
 import {effectiveRoutes} from './intake-bot-settings.mjs'
 import {botTransport} from './intake-bot-transport.mjs'
@@ -9,31 +8,30 @@ import {resolve,join} from 'node:path'
 
 const digest=v=>createHash('sha256').update(v).digest()
 const identifier=value=>typeof value==='string'?value.slice(0,200):Number.isSafeInteger(value)?String(value):''
-function envelope(provider,input){
-  if(provider==='telegram'){
-    const m=input?.message
-    return {chat:identifier(m?.chat?.id),message:identifier(m?.message_id),text:m?.text??m?.caption??'',
-      reply:identifier(m?.reply_to_message?.message_id),sender:identifier(m?.from?.id),attachments:[m?.document,m?.video,m?.audio,m?.voice,m?.photo?.at(-1)].filter(Boolean)
-        .map(a=>({type:a.mime_type||'media',name:a.file_name||'',reference:identifier(a.file_id)}))}
-  }
-  const m=input?.message
-  if(input?.update_type!=='message_created')return {}
-  return {chat:identifier(m?.recipient?.chat_id??m?.recipient?.user_id),message:identifier(m?.body?.mid),text:m?.body?.text??'',
-    reply:identifier(m?.link?.message?.mid??m?.link?.mid),sender:identifier(m?.sender?.user_id),attachments:(Array.isArray(m?.body?.attachments)?m.body.attachments:[]).slice(0,10)
-      .map(a=>({url:a.payload?.url,type:String(a.type||'media').slice(0,64),name:String(a.filename||'').slice(0,300),reference:identifier(a.payload?.fileId??a.payload?.photo_id)}))}
+function envelope(input){
+  const m=input?.message??input?.channel_post
+  return {chat:identifier(m?.chat?.id),message:identifier(m?.message_id),text:m?.text??m?.caption??'',
+    reply:identifier(m?.reply_to_message?.message_id),sender:identifier(m?.from?.id),
+    attachments:[m?.document,m?.video,m?.audio,m?.voice,m?.photo?.at(-1)].filter(Boolean)
+      .map(a=>({type:a.mime_type||(a===m.photo?.at(-1)?'image/jpeg':'media'),name:a.file_name||'',reference:identifier(a.file_id)}))}
 }
 export function registerIntakeBots(app,db,fail,env=process.env,transport=botTransport()){
-  app.post('/api/intake-bots/:org/:provider',{bodyLimit:1024*1024,config:{intakeBot:true}},async req=>{
-    const provider=z.enum(['telegram','max']).parse(req.params.provider),org=req.params.org
+  const options={bodyLimit:1024*1024,config:{intakeBot:true}}
+  async function receive(req){
+    const provider='telegram',scope=req.params.org??null
+    if(req.params.provider && req.params.provider!==provider)fail(410,'Приём входящих перенесён в Telegram.')
+    const key=req.headers['x-telegram-bot-api-secret-token']
+    if(typeof key!=='string')fail(403,'Приём сообщений недоступен.')
     let routes
-    try{routes=await effectiveRoutes(db,env,org,provider)}catch{fail(503,'Некорректная настройка приёма сообщений.')}
-    const key=req.headers[provider==='telegram'?'x-telegram-bot-api-secret-token':'x-max-bot-api-secret']
-    const permitted=routes.filter(r=>r.organization===org && r.provider===provider && typeof key==='string' && timingSafeEqual(digest(r.secret),digest(key)))
+    try{routes=await effectiveRoutes(db,env,scope,provider)}catch{fail(503,'Некорректная настройка приёма сообщений.')}
+    const supplied=digest(key),permitted=routes.filter(r=>timingSafeEqual(digest(r.secret),supplied))
     if(!permitted.length)fail(403,'Приём сообщений недоступен.')
-    const msg=envelope(provider,req.body)
+    const msg=envelope(req.body)
     if(!msg.message)return {accepted:false}
-    const configuration=permitted.find(r=>r.chat===msg.chat)
-    if(!configuration)fail(403,'Этот чат не подключён.')
+    const matches=permitted.filter(r=>r.chat===msg.chat)
+    if(!matches.length)return {accepted:false}
+    if(matches.length!==1)fail(409,'Для этого чата указано несколько организаций.')
+    const configuration=matches[0],org=configuration.organization
     const body=String(msg.text).slice(0,20000)
     if(!body.trim() && !msg.attachments.length)return {accepted:false}
     const files=[],root=resolve(env.FILE_ROOT||'./var/private')
@@ -43,7 +41,7 @@ export function registerIntakeBots(app,db,fail,env=process.env,transport=botTran
       const existing=(await tx.execute(sql`SELECT material_id FROM intake_bot_receipts WHERE org_id=${org} AND provider=${provider}
         AND chat_id=${msg.chat} AND message_id=${msg.message}`)).rows[0]
       if(existing)return {accepted:true,id:existing.material_id}
-      const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} AND split_part(platform,'~',1)=${provider} ORDER BY (platform=${provider}) DESC,id LIMIT 1`)).rows[0]
+      const channel=(await tx.execute(sql`SELECT platform FROM channels WHERE org_id=${org} ORDER BY (platform=${provider}) DESC,(split_part(platform,'~',1)=${provider}) DESC,id LIMIT 1`)).rows[0]
       if(!channel)fail(422,'Канал организации недоступен.')
       const id=randomUUID(),title=(body.trim().split('\n')[0]||msg.attachments[0]?.name||'Вложение из чата').slice(0,180)
       const assetIds=[]
@@ -64,10 +62,13 @@ export function registerIntakeBots(app,db,fail,env=process.env,transport=botTran
         intakeAssetIds:assetIds,intakeAssetId:assetIds[0]??null,intakeOrigin:{provider,chat:msg.chat,message:msg.message,sender:msg.sender,attachments:msg.attachments.map(({url,...a})=>a)}}
       await tx.execute(sql`INSERT INTO materials(id,org_id,title,body,content) VALUES(${id},${org},${title},${body},${JSON.stringify(content)}::jsonb)`)
       await tx.execute(sql`INSERT INTO intake_bot_receipts VALUES(${org},${provider},${msg.chat},${msg.message},${id})`)
+      await tx.execute(sql`INSERT INTO intake_sorting(material_id) VALUES(${id})`)
       if(msg.reply && body.trim())await tx.execute(sql`UPDATE intake_bot_questions q SET reply=${body},answered_at=now() FROM intake_bot_receipts r
         WHERE r.material_id=q.material_id AND r.org_id=${org} AND r.provider=${provider} AND r.chat_id=${msg.chat}
         AND q.external_id=${msg.reply} AND q.state='sent' AND q.reply IS NULL`)
       return {accepted:true,id}
     })}catch(error){await Promise.all(files.map(path=>rm(path,{force:true})));throw error}
-  })
+  }
+  app.post('/api/intake-bots/telegram',options,receive)
+  app.post('/api/intake-bots/:org/:provider',options,receive)
 }

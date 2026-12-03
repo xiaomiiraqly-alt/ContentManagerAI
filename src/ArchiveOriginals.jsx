@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {uploadOriginal} from './original-upload'
 export function ArchiveOriginals({path,org,editable}){
@@ -12,7 +12,8 @@ export function ArchiveOriginals({path,org,editable}){
       await reload();notify('Оригиналы привязаны к архивной публикации.');input.value=''
     }catch(error){notify(error.message)}finally{setBusy(false)}
   }
-  return <details onToggle={e=>{if(e.target===e.currentTarget && e.currentTarget.open)reload()}}><summary>Оригиналы в медиатеке</summary>
+  useEffect(()=>{reload()},[path])
+  return <section><h4>Оригиналы в медиатеке</h4>
     {editable && <label>Добавить файлы публикации<input type="file" multiple disabled={busy} onChange={add}/></label>}
-    {rows.map(f=><div key={f.id}>{f.state==='clean'?<a href={'/api/assets/'+f.id+'/download'} download>{f.name}</a>:f.name+' · файл на проверке или заблокирован'}</div>)}<p role="status">{message}</p></details>
+    {rows.map(f=><div key={f.id}>{f.state==='clean'?<a href={'/api/assets/'+f.id+'/download'} download>{f.name}</a>:f.name+' · файл на проверке или заблокирован'}</div>)}<p role="status">{message}</p></section>
 }

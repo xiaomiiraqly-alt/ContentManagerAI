@@ -1,3 +1,4 @@
+import {OpenMaterialButton} from './OpenMaterialButton'
 import {useEffect,useState} from 'react'
 import {api} from './Access'
 import {platforms} from './calendar'
@@ -30,7 +31,7 @@ function OrganizationIdeas({org,channels,rubrics,onOpen}){
  return <section><label className="planning-scope">Стадия на этой странице<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">Все</option>{Object.entries(stages).map(([v,n])=><option value={v} key={v}>{n}</option>)}</select></label>
  {rows.filter(r=>!filter||r.stage===filter).map(row=><details key={row.id}><summary>{row.title} · {stages[row.stage]}</summary>
  <p>{row.description}</p><p>{[row.rubric,row.priority,row.season,row.origin].filter(Boolean).join(' · ')}</p>
- {row.materials.map(id=><button type="button" className="secondary" key={id} onClick={()=>onOpen(id)}>Открыть материал {id.slice(0,8)}</button>)}
+ {row.materials.map(id=><OpenMaterialButton className="secondary" key={id} id={id} onOpen={onOpen}>Открыть материал {id.slice(0,8)}</OpenMaterialButton>)}
  {edit && <><button type="button" className="secondary" disabled={busy} onClick={()=>setDraft(row)}>Изменить идею</button>
  <button type="button" className="secondary" disabled={busy||row.stage==='archived'} onClick={()=>derive(row)}>Подготовить материал</button></>}</details>)}
  <div>{page>0&&<button type="button" onClick={()=>setPage(page-1)}>Предыдущие идеи</button>}{more&&<button type="button" onClick={()=>setPage(page+1)}>Следующие идеи</button>}</div>

@@ -12,8 +12,8 @@ export function SocialArchive({channels,path,onSaved}){
     }catch(error){notify(error.message)}finally{setBusy(false)}
   }
   if(!targets.length)return null
-  return <details><summary>Прочитать архив VK или Макс</summary><select aria-label="Источник архива" value={id} disabled={busy} onChange={e=>{select(e.target.value);setCursor(0);notify('')}}>{targets.map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select>
+  return <section className="archive-social"><label>Канал для чтения<select value={id} disabled={busy} onChange={e=>{select(e.target.value);setCursor(0);notify('');editIds('')}}>{targets.map(c=><option key={c.id} value={c.id}>{channelLabel(c)}</option>)}</select></label>
     <button className="secondary" type="button" disabled={busy || cursor===null} onClick={()=>read()}>Прочитать страницу архива</button>
     {channelNetwork(targets.find(c=>c.id===id)?.platform)==='max' && <><label>ID постов Макс, до 100 через запятую<input value={ids} onChange={e=>editIds(e.target.value)}/></label>
-      <button type="button" className="secondary" disabled={busy || !ids.trim()} onClick={()=>read(true)}>Прочитать указанные посты</button></>}<p role="status">{message}</p></details>
+      <button type="button" className="secondary" disabled={busy || !ids.trim()} onClick={()=>read(true)}>Прочитать указанные посты</button></>}<p role="status">{message}</p></section>
 }

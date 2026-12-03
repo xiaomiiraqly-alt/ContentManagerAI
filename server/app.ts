@@ -1,14 +1,17 @@
 import {reviseSeriesDrafts} from './series-planning.mjs'
 import {createEcologyDraft} from './ecology-planning.mjs'
+import {requireOrganizationOwner} from './owner-access.mjs'
 import {frameInput} from './visual-layout.mjs'
 import {registerVideoLibrary} from './video-library.mjs'
 import {registerMediaAcquisition} from './media-acquisition.mjs'
 import {dataClass,sensitivityFlags,registerDataPolicy,ensurePublicationAllowed} from './data-policy.mjs'
 import {registerMaterialWindow} from './material-window.mjs'
+import {registerPublicationConnections} from './publication-connections.mjs'
 import {registerManagedSecrets} from './managed-secrets.mjs'
 import {registerSecurityLog} from './security-log.mjs'
 import {registerHttpContract,rewriteApiVersion} from './http-contract.mjs'
 import {registerAccounts} from './account-management.mjs'
+import {canManageAccount,checkStaffRole,peopleManager,staffRole,storedRole} from './people-roles.mjs'
 import {registerAssetRecognition} from './asset-recognition.mjs'
 import {editorialTasks} from '../src/editorial-tasks.js'
 import {registerEditorialRepeats} from './editorial-repeats.mjs'
@@ -367,6 +370,7 @@ async function user(req){const token=req.cookies.session
 registerSecurityLog(app,db,user,fail)
 registerDataPolicy(app,db,user,fail)
 registerManagedSecrets(app,db,user,fail)
+registerPublicationConnections(app,db,user,fail)
 registerAccounts(app,db,user,fail)
 registerDeliveryRoutes(app,db,user,fail)
 registerPlacementEdits(app,db,user,fail)
@@ -469,56 +473,49 @@ app.put('/api/organizations/:id/ai-budget',async req=>{
   const org=z.string().parse(req.params.id),actor=await user(req)
   const {limit,revision}=z.object({limit:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),revision:z.number().int().nonnegative()}).parse(req.body)
   return db.transaction(async tx=>{
-    const membership=await tx.execute(sql`SELECT role FROM memberships WHERE org_id=${org} AND user_id=${actor.id} FOR SHARE`)
-    if(membership.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
+    await requireOrganizationOwner(tx,actor,org,fail)
     const result=await tx.execute(sql`UPDATE organizations SET ai_token_limit=${limit},budget_revision=budget_revision+1 WHERE id=${org} AND budget_revision=${revision}`)
     if(!result.rowCount) fail(409,'Лимит изменился. Обновите журнал.')
     return {saved:true}
   })
 })
-app.get('/api/organizations/:id/ai-budget',async req=>{
+async function readAiSettings(req,read){
   const actor=await user(req),org=z.string().parse(req.params.id)
-  const access=await db.execute(sql`SELECT role FROM memberships WHERE user_id=${actor.id} AND org_id=${org}`)
-  if(access.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
-  const settings=(await db.execute(sql`SELECT ai_token_limit,budget_revision FROM organizations WHERE id=${org}`)).rows[0]
+  return db.transaction(async tx=>{
+    await requireOrganizationOwner(tx,actor,org,fail)
+    return read(tx,org)
+  })
+}
+app.get('/api/organizations/:id/ai-budget',req=>readAiSettings(req,async(tx,org)=>{
+  const settings=(await tx.execute(sql`SELECT ai_token_limit,budget_revision FROM organizations WHERE id=${org}`)).rows[0]
   const override=settings.ai_token_limit===null?null:Number(settings.ai_token_limit)
   const limit=override ?? monthlyAiLimit(org)
-  const {rows}=await db.execute(sql`SELECT COALESCE(SUM(tokens),0) AS spent,
+  const {rows}=await tx.execute(sql`SELECT COALESCE(SUM(tokens),0) AS spent,
     COALESCE(SUM(reserved_tokens) FILTER (WHERE tokens IS NULL),0) AS reserved
     FROM ai_operations WHERE org_id=${org} AND started_at >=
     date_trunc('month',now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'`)
   const spent=Number(rows[0].spent),reserved=Number(rows[0].reserved)
   return {limit,override,revision:settings.budget_revision,spent,reserved,available:limit===null?null:Math.max(0,limit-spent-reserved)}
-})
-app.get('/api/organizations/:id/ai-operations',async req=>{
-  const actor=await user(req),org=z.string().parse(req.params.id)
-  const access=await db.execute(sql`SELECT role FROM memberships WHERE user_id=${actor.id} AND org_id=${org}`)
-  if(access.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
-  return (await db.execute(sql`SELECT id,action,model,started_at,finished_at,response_status,tokens,rules_revision,prompt_revision FROM ai_operations
+}))
+app.get('/api/organizations/:id/ai-operations',req=>readAiSettings(req,async(tx,org)=>{
+  return (await tx.execute(sql`SELECT id,action,model,started_at,finished_at,response_status,tokens,rules_revision,prompt_revision FROM ai_operations
     WHERE org_id=${org} ORDER BY started_at DESC,id LIMIT 50`)).rows
-})
-app.get('/api/organizations/:id/ai-rules',async req=>{
-  const org=z.string().parse(req.params.id)
-  await organization(req,org)
-  return (await db.execute(sql`SELECT revision,rule_text,approved_at FROM ai_editorial_rules WHERE org_id=${org} ORDER BY revision DESC LIMIT 1`)).rows[0] ?? {revision:0,rule_text:''}
-})
-app.get('/api/organizations/:id/ai-rules/history',async req=>{
-  const org=z.string().parse(req.params.id)
+}))
+app.get('/api/organizations/:id/ai-rules',req=>readAiSettings(req,async(tx,org)=>{
+  return (await tx.execute(sql`SELECT revision,rule_text,approved_at FROM ai_editorial_rules WHERE org_id=${org} ORDER BY revision DESC LIMIT 1`)).rows[0] ?? {revision:0,rule_text:''}
+}))
+app.get('/api/organizations/:id/ai-rules/history',req=>readAiSettings(req,async(tx,org)=>{
   const {before}=z.object({before:z.coerce.number().int().positive().max(2147483647).optional()}).parse(req.query)
-  const actor=await user(req)
-  const access=await db.execute(sql`SELECT role FROM memberships WHERE org_id=${org} AND user_id=${actor.id}`)
-  if(access.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
-  return (await db.execute(sql`SELECT r.revision,r.rule_text,r.approved_at,r.correction,u.login
+  return (await tx.execute(sql`SELECT r.revision,r.rule_text,r.approved_at,r.correction,u.login
     FROM ai_editorial_rules r JOIN users u ON u.id=r.approved_by
     WHERE r.org_id=${org} AND (${before ?? null}::integer IS NULL OR r.revision<${before ?? null})
     ORDER BY r.revision DESC LIMIT 20`)).rows
-})
+}))
 app.put('/api/organizations/:id/ai-rules',async req=>{
   const actor=await user(req),org=z.string().parse(req.params.id)
   const {revision,text}=z.object({revision:z.number().int().nonnegative(),text:z.string().trim().max(4000)}).parse(req.body)
   return db.transaction(async tx=>{
-    const permission=await tx.execute(sql`SELECT role FROM memberships WHERE user_id=${actor.id} AND org_id=${org} FOR SHARE`)
-    if(permission.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
+    await requireOrganizationOwner(tx,actor,org,fail)
     await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
     const latest=await tx.execute(sql`SELECT max(revision) AS revision FROM ai_editorial_rules WHERE org_id=${org}`)
     if(Number(latest.rows[0].revision)!==revision) fail(409,'Правила изменились. Загрузите текущую версию.')
@@ -562,8 +559,7 @@ app.post(stylePath+'/:proposal',async req=>{
   const proposal=z.uuid().parse(req.params.proposal)
   const {decision}=z.object({decision:z.enum(['approved','rejected'])}).parse(req.body)
   return db.transaction(async tx=>{
-    const membership=await tx.execute(sql`SELECT role FROM memberships WHERE org_id=${org} AND user_id=${actor.id} FOR SHARE`)
-    if(membership.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
+    await requireOrganizationOwner(tx,actor,org,fail)
     await tx.execute(sql`SELECT id FROM organizations WHERE id=${org} FOR UPDATE`)
     const item=(await tx.execute(sql`SELECT rule_text,decision FROM style_proposals WHERE id=${proposal} AND archive_id=${source} FOR UPDATE`)).rows[0]
     if(!item) fail(404,'Предложение недоступно')
@@ -609,17 +605,14 @@ app.post('/api/organizations/:id/archive/import',{bodyLimit:32*1024*1024},async 
   const {channel,items}=archiveBatch.parse(req.body)
   return importArchive(org,actor,channel,items)
 })
-app.get('/api/organizations/:id/model-routes',async req=>{
-  const org=z.string().parse(req.params.id)
-  await organization(req,org)
-  return (await db.execute(sql`SELECT action,model,fallback,revision FROM local_model_routes WHERE org_id=${org}`)).rows
-})
+app.get('/api/organizations/:id/model-routes',req=>readAiSettings(req,async(tx,org)=>{
+  return (await tx.execute(sql`SELECT action,model,fallback,revision FROM local_model_routes WHERE org_id=${org}`)).rows
+}))
 app.put('/api/organizations/:id/model-routes',async req=>{
   const org=z.string().parse(req.params.id),actor=await user(req)
   const {action,model,revision,fallback}=z.object({action:z.enum(['process-step','generate','adapt','hashtags','revise','review','feed-topics',...Object.keys(editorialTasks)]),model:z.string().trim().max(200),fallback:z.string().trim().max(200).optional(),revision:z.number().int().nonnegative()}).parse(req.body)
   return db.transaction(async tx=>{
-    const auth=await tx.execute(sql`SELECT role FROM memberships WHERE org_id=${org} AND user_id=${actor.id} FOR SHARE`)
-    if(auth.rows[0]?.role!=='admin') fail(403,'Требуются права администратора учреждения')
+    await requireOrganizationOwner(tx,actor,org,fail)
     const row=revision===0 ? await tx.execute(sql`INSERT INTO local_model_routes(org_id,action,model,fallback) VALUES(${org},${action},${model},${fallback ?? ''}) ON CONFLICT DO NOTHING RETURNING revision,fallback`)
       : await tx.execute(sql`UPDATE local_model_routes SET model=${model},fallback=COALESCE(${fallback ?? null}::text,fallback),revision=revision+1 WHERE org_id=${org} AND action=${action} AND revision=${revision} RETURNING revision,fallback`)
     if(!row.rowCount) fail(409,'Настройка изменилась. Откройте настройки заново.')
@@ -672,19 +665,33 @@ const credentials=z.object({login:z.string().trim().min(1).max(120),password:z.s
 const supportedPlatform=z.enum(['telegram','vk','max','youtube','instagram','tiktok','rutube','ok'])
 app.post('/api/organizations',async req=>{
   const actor=await user(req)
-  const input=z.object({id:z.uuid(),name:z.string().trim().min(1).max(180),platforms:z.array(supportedPlatform).min(1).max(8)}).parse(req.body)
+  const input=z.object({id:z.uuid(),name:z.string().trim().min(1).max(180),platforms:z.array(supportedPlatform).min(1).max(8),sourceOrg:z.string().min(1).optional()}).parse(req.body)
   return db.transaction(async tx=>{
-    const permission=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND role='admin' LIMIT 1 FOR SHARE`)
-    if(!permission.rowCount)fail(403,'Недостаточно прав для добавления организации')
+    // Take the owner snapshot before inserting each new organization, including concurrent creations.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('create-organization'))`)
+    const permission=(await tx.execute(sql`SELECT m.org_id,m.delegated_admin FROM memberships m JOIN users u ON u.id=m.user_id
+      WHERE m.user_id=${actor.id} AND NOT u.disabled AND m.role='admin' AND (${input.sourceOrg??null}::text IS NULL OR m.org_id=${input.sourceOrg??null})
+      ORDER BY m.delegated_admin,m.org_id LIMIT 1 FOR SHARE OF m,u`)).rows[0]
+    if(!permission)fail(403,'Недостаточно прав для добавления организации')
+    const owners=(await tx.execute(sql`SELECT u.id FROM users u WHERE NOT u.disabled AND NOT EXISTS (
+      SELECT 1 FROM organizations o WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=u.id
+        AND m.org_id=o.id AND m.role='admin' AND NOT m.delegated_admin))`)).rows
     const created=await tx.execute(sql`INSERT INTO organizations(id,name) VALUES(${input.id},${input.name}) ON CONFLICT DO NOTHING RETURNING *`)
     if(created.rowCount){
       await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
-    await tx.execute(sql`INSERT INTO memberships VALUES(${actor.id},${input.id},'admin')`)
+      if(!owners.length && permission.delegated_admin){
+        owners.push(...(await tx.execute(sql`SELECT u.id FROM memberships m JOIN users u ON u.id=m.user_id
+          WHERE m.org_id=${permission.org_id} AND m.role='admin' AND NOT m.delegated_admin AND NOT u.disabled FOR SHARE OF m,u`)).rows)
+        if(!owners.length)fail(409,'Для новой организации нужен действующий владелец.')
+      }
+      await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role,delegated_admin)
+        VALUES(${actor.id},${input.id},'admin',${permission.delegated_admin})`)
+      for(const owner of owners)if(owner.id!==actor.id)await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role) VALUES(${owner.id},${input.id},'admin')`)
       for(const platform of new Set(input.platforms)){
         await tx.execute(sql`INSERT INTO channels(id,org_id,platform) VALUES(${input.id+'-'+platform},${input.id},${platform})`)
       }
     }
-    const organization=(await tx.execute(sql`SELECT o.*,m.role FROM organizations o JOIN memberships m ON m.org_id=o.id
+    const organization=(await tx.execute(sql`SELECT o.id,o.name,o.revision,m.role,NOT m.delegated_admin AS "isOwner" FROM organizations o JOIN memberships m ON m.org_id=o.id
       WHERE o.id=${input.id} AND o.name=${input.name} AND m.user_id=${actor.id} AND m.role='admin'`)).rows[0]
     if(!organization)fail(409,'Не удалось создать организацию с этим идентификатором')
     return {organization,channels:(await tx.execute(sql`SELECT * FROM channels WHERE org_id=${input.id} ORDER BY id`)).rows,
@@ -711,29 +718,29 @@ app.post('/api/organizations/:id/channels',async req=>{
 app.post('/api/organizations/:id/members',async req=>{
   const actor=await user(req)
   const org=z.string().parse(req.params.id)
-  const input=credentials.extend({role:z.enum(['editor','approver'])}).parse(req.body)
+  const input=credentials.extend({role:staffRole}).parse(req.body)
   return db.transaction(async tx=>{
-    const permission=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role='admin' FOR SHARE`)
-    if(!permission.rowCount) fail(403,'Требуются права администратора учреждения')
+    checkStaffRole(await peopleManager(tx,actor,org,fail),input.role,fail)
     const hash=await hashPassword(input.password)
     const id=randomUUID()
     const created=await tx.execute(sql`INSERT INTO users(id,login,hash) VALUES(${id},${input.login},${hash}) ON CONFLICT(login) DO NOTHING RETURNING id`)
     if(!created.rowCount) fail(409,'Этот логин уже занят')
     await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
-    await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role) VALUES(${id},${org},${input.role})`)
+    await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role,delegated_admin) VALUES(${id},${org},${storedRole(input.role)},${input.role==='administrator'})`)
     return {id,login:input.login,role:input.role}
   })
 })
 app.post('/api/organizations/:id/members/assign',async req=>{
   const actor=await user(req)
   const org=z.string().parse(req.params.id)
-  const input=credentials.pick({login:true}).extend({role:z.enum(['editor','approver'])}).parse(req.body)
+  const input=credentials.pick({login:true}).extend({role:staffRole}).parse(req.body)
   return db.transaction(async tx=>{
-    const permission=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role='admin' FOR SHARE`)
-    if(!permission.rowCount) fail(403,'Требуются права администратора учреждения')
+    const manager=await peopleManager(tx,actor,org,fail)
+    checkStaffRole(manager,input.role,fail)
     await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
-    const result=await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role)
-      SELECT id,${org},${input.role} FROM users WHERE login=${input.login} AND NOT disabled
+    const result=await tx.execute(sql`INSERT INTO memberships(user_id,org_id,role,delegated_admin)
+      SELECT u.id,${org},${storedRole(input.role)},${input.role==='administrator'} FROM users u WHERE login=${input.login} AND NOT disabled
+      AND (${manager.owner} OR NOT EXISTS (SELECT 1 FROM memberships w WHERE w.user_id=u.id AND w.role='admin' AND NOT w.delegated_admin)) FOR UPDATE OF u
       ON CONFLICT DO NOTHING RETURNING user_id`)
     if(!result.rowCount) fail(409,'Проверьте логин и наличие доступа к учреждению')
     return {login:input.login,role:input.role}
@@ -741,21 +748,34 @@ app.post('/api/organizations/:id/members/assign',async req=>{
 })
 app.get('/api/organizations/:id/members',async req=>{
   const actor=await user(req), org=z.string().parse(req.params.id)
-  return (await db.execute(sql`SELECT u.id,u.login,u.disabled,m.role FROM memberships m JOIN users u ON u.id=m.user_id
-    JOIN memberships admin ON admin.org_id=m.org_id AND admin.user_id=${actor.id} AND admin.role='admin'
-    WHERE m.org_id=${org} ORDER BY u.login`)).rows
+  return db.transaction(async tx=>{
+    const manager=await peopleManager(tx,actor,org,fail)
+    return (await tx.execute(sql`SELECT u.id,u.login,u.disabled,CASE WHEN m.delegated_admin THEN 'administrator' ELSE m.role END AS role,
+      (u.id<>${actor.id} AND (m.role<>'admin' OR (m.delegated_admin AND ${manager.owner}))
+       AND (${manager.owner} OR NOT EXISTS (SELECT 1 FROM memberships w WHERE w.user_id=u.id AND w.role='admin' AND NOT w.delegated_admin))) AS "canManageRole",
+      ${canManageAccount(actor.id,sql`u.id`,org)} AS "canManageAccount"
+      FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.org_id=${org} ORDER BY lower(u.login),u.id`)).rows
+  })
 })
 app.patch('/api/organizations/:id/members/:member',async req=>{
   const actor=await user(req), org=z.string().parse(req.params.id), member=z.uuid().parse(req.params.member)
-  const role=z.enum(['editor','approver'])
-  const input=z.object({previous:role,role:role.nullable()}).parse(req.body)
+  const input=z.object({previous:z.enum(['editor','approver','administrator','viewer']),role:staffRole.nullable()}).parse(req.body)
   await db.transaction(async tx=>{
-    const admin=await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${actor.id} AND org_id=${org} AND role='admin' FOR SHARE`)
-    if(!admin.rowCount) fail(403,'Требуются права администратора учреждения')
-    const target=sql`WHERE user_id=${member} AND org_id=${org} AND role=${input.previous}`
+    const manager=await peopleManager(tx,actor,org,fail)
+    if(actor.id===member)fail(403,'Изменить собственные права здесь нельзя.')
+    checkStaffRole(manager,input.previous,fail)
+    checkStaffRole(manager,input.role,fail)
+    await tx.execute(sql`SELECT id FROM users WHERE id=${member} FOR UPDATE`)
+    if(!manager.owner && (await tx.execute(sql`SELECT 1 FROM memberships WHERE user_id=${member} AND role='admin' AND NOT delegated_admin`)).rowCount)
+      fail(403,'Доступ владельца защищён.')
+    const target=sql`WHERE user_id=${member} AND org_id=${org} AND role=${storedRole(input.previous)} AND delegated_admin=${input.previous==='administrator'}`
     await tx.execute(sql`SELECT set_config('cm.actor',${actor.id},true),set_config('cm.request_id',${req.id},true)`)
-    const result=await tx.execute(input.role===null?sql`DELETE FROM memberships ${target}`:sql`UPDATE memberships SET role=${input.role} ${target}`)
+    const result=await tx.execute(input.role===null?sql`DELETE FROM memberships ${target}`:sql`UPDATE memberships SET role=${storedRole(input.role)},delegated_admin=${input.role==='administrator'} ${target}`)
     if(!result.rowCount) fail(409,'Доступ сотрудника изменился. Обновите список.')
+    if(input.previous!==input.role){
+      await tx.execute(sql`UPDATE account_links SET used_at=now() WHERE used_at IS NULL AND
+        (target=${member} OR (org_id=${org} AND issuer=${member} AND ${input.previous==='administrator'}))`)
+    }
   })
   return {saved:true}
 })
@@ -815,9 +835,10 @@ app.post('/api/session',{config:{rateLimit:{max:10}}},async(req,res)=>{
   return {login:input.login}})
 app.delete('/api/session',async(req,res)=>{await db.execute(sql`DELETE FROM sessions WHERE digest=${digest(req.cookies.session||'')}`);res.clearCookie('session',{path:'/'});return {closed:true}})
 app.get('/api/workspace',async req=>{const u=await user(req)
- const organizations=(await db.execute(sql`SELECT o.*,m.role FROM organizations o JOIN memberships m ON m.org_id=o.id WHERE m.user_id=${u.id} ORDER BY o.id`)).rows
- const canManageAiCatalog=organizations.every(org=>org.role==='admin') && await administersAllOrganizations(db,new Set(organizations.map(org=>org.id)))
- return {user:u,organizations,canManageAiCatalog,templates:(await db.execute(sql`SELECT t.* FROM channel_templates t JOIN memberships m ON m.org_id=t.org_id WHERE m.user_id=${u.id}`)).rows,rubrics:(await db.execute(sql`SELECT r.* FROM editorial_rubrics r JOIN memberships m ON m.org_id=r.org_id WHERE m.user_id=${u.id} ORDER BY r.name`)).rows,channels:(await db.execute(sql`SELECT c.* FROM channels c JOIN memberships m ON m.org_id=c.org_id WHERE m.user_id=${u.id} ORDER BY c.id`)).rows}})
+ const organizations=(await db.execute(sql`SELECT o.id,o.name,o.revision,m.role,(m.role='admin' AND NOT m.delegated_admin) AS "isOwner"
+   FROM organizations o JOIN memberships m ON m.org_id=o.id WHERE m.user_id=${u.id} ORDER BY o.id`)).rows
+ const isWorkspaceOwner=await administersAllOrganizations(db,new Set(organizations.filter(org=>org.isOwner).map(org=>org.id)))
+ return {user:u,organizations,isWorkspaceOwner,canManageAiCatalog:isWorkspaceOwner,templates:(await db.execute(sql`SELECT t.* FROM channel_templates t JOIN memberships m ON m.org_id=t.org_id WHERE m.user_id=${u.id}`)).rows,rubrics:(await db.execute(sql`SELECT r.* FROM editorial_rubrics r JOIN memberships m ON m.org_id=r.org_id WHERE m.user_id=${u.id} ORDER BY r.name`)).rows,channels:(await db.execute(sql`SELECT c.* FROM channels c JOIN memberships m ON m.org_id=c.org_id WHERE m.user_id=${u.id} ORDER BY c.id`)).rows}})
 const logoRaster=z.object({
   width:z.number().int().min(1).max(384),height:z.number().int().min(1).max(384),
   pixels:z.base64().max(384*384*4*4/3)
@@ -900,20 +921,27 @@ app.patch('/api/organizations/:id',async req=>{
   const input=z.object({name:z.string().trim().min(1).max(240),revision:z.number().int().positive()}).parse(req.body)
   const result=await db.execute(sql`UPDATE organizations o SET name=${input.name},revision=revision+1
     FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin'
-    AND o.id=${orgId} AND o.revision=${input.revision} RETURNING o.*`)
+    AND o.id=${orgId} AND o.revision=${input.revision} RETURNING o.id,o.name,o.revision`)
   if(!result.rowCount) fail(409,'Настройки изменились или у вас нет доступа.')
   return result.rows[0]
 })
 app.patch('/api/channels/:id',async req=>{
   const actor=await user(req)
   const id=z.string().parse(req.params.id)
-  const input=z.object({url:z.union([z.url({protocol:/^https$/}).max(2048),z.literal('')]),external_id:z.string().trim().max(180),display_name:z.string().trim().max(180).optional(),revision:z.number().int().positive()}).parse(req.body)
+  const input=z.object({url:z.union([z.url({protocol:/^https$/}).max(2048),z.literal('')]),external_id:z.string().trim().max(180).optional(),display_name:z.string().trim().max(180).optional(),revision:z.number().int().positive()}).parse(req.body)
   try {
-    const result=await db.execute(sql`UPDATE channels c SET display_name=coalesce(${input.display_name??null},c.display_name),url=NULLIF(${input.url},''),external_id=NULLIF(${input.external_id},''),revision=revision+1
-      FROM memberships m WHERE m.org_id=c.org_id AND m.user_id=${actor.id} AND m.role='admin'
-      AND c.id=${id} AND c.revision=${input.revision} RETURNING c.*`)
-    if(!result.rowCount) fail(409,'Настройки изменились или у вас нет доступа.')
-    return result.rows[0]
+    return await db.transaction(async tx=>{
+      const current=(await tx.execute(sql`SELECT c.external_id,m.delegated_admin FROM channels c
+        JOIN memberships m ON m.org_id=c.org_id WHERE c.id=${id} AND m.user_id=${actor.id} AND m.role='admin'
+        FOR UPDATE OF c FOR SHARE OF m`)).rows[0]
+      if(!current)fail(403,'Недостаточно прав для изменения канала.')
+      const target=input.external_id===undefined?current.external_id:(input.external_id||null)
+      if(current.delegated_admin && target!==current.external_id)fail(403,'Изменять подключение канала может владелец организации.')
+      const result=await tx.execute(sql`UPDATE channels SET display_name=coalesce(${input.display_name??null},display_name),
+        url=NULLIF(${input.url},''),external_id=${target},revision=revision+1 WHERE id=${id} AND revision=${input.revision} RETURNING *`)
+      if(!result.rowCount)fail(409,'Настройки канала изменились. Обновите страницу.')
+      return result.rows[0]
+    })
   } catch(error) {
     if(error.cause?.code==='23505') fail(409,'Этот канал площадки уже указан в системе.')
     throw error

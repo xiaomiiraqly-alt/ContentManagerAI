@@ -1,0 +1,62 @@
+.work-rail a[aria-current],
+.work-mobile-nav a[aria-current] {
+  color: var(--current-page-text);
+  background: var(--current-page-surface);
+  font-weight: 600;
+}
+.work-rail a[aria-current] { box-shadow: inset 3px 0 var(--action-primary); }
+.work-mobile-nav a[aria-current] { box-shadow: inset 0 3px var(--action-primary); }
+.section-directory .directory-query,
+.desk-search .desk-search-field {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-6);
+  color: var(--text-primary);
+  font: var(--type-label);
+}
+.section-directory .directory-query {
+  width: min(100%, 32rem);
+  margin-block: var(--space-16) var(--space-24);
+}
+.section-directory .directory-query .directory-search,
+.desk-search .desk-query {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  gap: var(--space-8);
+  padding: 0 var(--space-12);
+  border: 1px solid var(--control-border);
+  background: var(--surface-input);
+  color: var(--text-secondary);
+  border-radius: var(--radius-control);
+}
+.directory-query .directory-search input,
+.desk-search .desk-query input {
+  color: var(--text-primary);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  background: transparent;
+  border: 0;
+}
+.directory-query .directory-search:focus-within,
+.desk-search .desk-query:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.operations-desk .desk-search { align-items: end; }
+.desk-search > button { align-self: end; }
+.desk-search .desk-search-field select { border-color: var(--control-border); }
+.material-open-error { display: block; margin-block: var(--space-4); color: var(--error-text); font: var(--type-label); }
+@media (max-width: 900px) {
+  .work-mobile-nav a[href] { font: var(--type-meta); font-weight: 500; }
+  .work-mobile-nav a[aria-current] { font-weight: 600; }
+  .work-rail.topbar .rail-alerts { min-width: var(--touch-target); min-height: var(--touch-target); }
+  .section-directory .directory-search input,
+  .desk-search .desk-query input,
+  .desk-search .desk-search-field select { min-height: var(--touch-target); }
+}
+@media (max-width: 760px) {
+  .desk-search .desk-search-field:first-child { grid-column: 1 / -1; }
+}

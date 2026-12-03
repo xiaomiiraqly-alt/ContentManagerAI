@@ -1,0 +1,98 @@
+.planner-app .planning-fields > label {
+  display: grid;
+  align-content: start;
+  gap: var(--space-6);
+  min-width: 0;
+  color: var(--text-primary);
+  font: var(--type-label);
+}
+.planner-app .planning-fields label > :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  padding: var(--space-6) var(--space-12);
+  background-color: var(--surface-panel);
+  color: var(--text-primary);
+  font: var(--type-body);
+}
+.planner-app .event-list-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 30rem) max-content;
+  gap: var(--space-12);
+  align-items: end;
+  margin-block: var(--space-16);
+}
+.event-list-actions > button { justify-self: start; }
+.batch-planning legend { font: var(--type-body); font-weight: 600; margin-bottom: var(--space-8); }
+.batch-planning > form { margin-top: var(--space-24); }
+.batch-choices { max-height: 16rem; overflow-y: auto; }
+.batch-choices label, .batch-planning .batch-clear {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+  min-height: var(--control-height);
+  padding-block: var(--space-4);
+}
+.batch-choices label + label { border-top: 1px solid var(--line); }
+.batch-choices input, .batch-clear input { flex: none; }
+.batch-choices small, .batch-selection-actions > span, .matrix-note, .retention-form > small {
+  display: block;
+  color: var(--text-secondary);
+  font: var(--type-label);
+}
+.batch-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-12);
+  margin-top: var(--space-12);
+}
+.batch-change-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-12);
+}
+.batch-change-fields > button { grid-column: 1 / -1; justify-self: start; }
+.batch-clear { margin-top: var(--space-8); }
+.series-settings, .series-work { display: grid; gap: var(--space-12); min-width: 0; }
+.series-settings { margin-bottom: var(--space-24); }
+.series-work > button { justify-self: start; }
+.series-work .series-proposals { margin-top: var(--space-16); font: var(--type-body); font-weight: 600; }
+.series-period-toggle { display: inline-flex; align-items: center; gap: var(--space-12); }
+.matrix-planning { container-type: inline-size; }
+.matrix-planning .matrix-units, .matrix-method p { max-width: 70ch; font: var(--type-label); }
+.matrix-period, .matrix-number, .series-work time { font-variant-numeric: tabular-nums; }
+.matrix-number { white-space: nowrap; }
+.matrix-note { margin-top: var(--space-4); }
+.matrix-wide { overflow-x: auto; }
+.matrix-wide table { width: 100%; border-collapse: collapse; }
+.matrix-wide :is(th, td) { padding: var(--space-8) var(--space-12); text-align: end; vertical-align: top; border-bottom: 1px solid var(--line); }
+.matrix-wide th:first-child { text-align: start; }
+.matrix-wide thead th { font: var(--type-label); font-weight: 600; }
+.matrix-wide tbody th { font-weight: 500; }
+.matrix-compact { display: none; }
+.matrix-compact h3 { color: var(--text-primary); font: var(--type-body); font-weight: 600; }
+.matrix-compact section { border-top: 1px solid var(--line); padding-block: var(--space-12); }
+.matrix-compact dl { display: grid; gap: var(--space-6); margin-top: var(--space-8); }
+.matrix-compact dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-12); align-items: baseline; }
+.matrix-compact dt { font: var(--type-label); color: var(--text-secondary); }
+.matrix-compact dd { max-width: 100%; margin: 0; text-align: end; }
+.matrix-compact .matrix-note { max-width: 14ch; }
+.retention-form { display: grid; justify-items: start; gap: var(--space-8); margin-top: var(--space-16); }
+.retention-form input { max-width: 12ch; }
+
+@container (max-width: 36rem) {
+  .matrix-wide { display: none; }
+  .matrix-compact { display: block; }
+}
+@media (max-width: 40rem) {
+  .planner-app .event-list-actions, .batch-change-fields { grid-template-columns: minmax(0, 1fr); }
+  .batch-selection-actions { display: grid; justify-items: start; }
+  .planner-app .planning-fields label > :is(input, select), .batch-choices label, .batch-planning .batch-clear {
+    min-height: var(--touch-target);
+  }
+}

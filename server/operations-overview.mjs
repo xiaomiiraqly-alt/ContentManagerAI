@@ -93,7 +93,7 @@ export function registerOperationsOverview(app,db,user,fail){
       SELECT b.today::text,EXISTS(SELECT 1 FROM orgs) AS permitted,
         (SELECT jsonb_object_agg(section,n) FROM (SELECT section,count(*)::int AS n FROM records GROUP BY section) counts) AS counts,
         ARRAY(SELECT jsonb_strip_nulls(jsonb_build_object('id',r.id,'title',r.title,'org',r.org,'detail',r.detail,'materialId',r.material_id,'kind',r.kind,'eventId',CASE WHEN r.section='events' THEN r.id END,
-          'canCheck',CASE WHEN r.kind='channel' THEN EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=r.org AND m.user_id=${actor.id} AND m.role='admin') END,'legacyEvent',CASE WHEN r.section='events' THEN r.kind='event' END,'deliveryState',d.state,'attemptTime',to_char(d.occurred AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')))
+          'canCheck',CASE WHEN r.kind='channel' THEN EXISTS(SELECT 1 FROM memberships m WHERE m.org_id=r.org AND m.user_id=${actor.id} AND m.role='admin' AND NOT m.delegated_admin) END,'legacyEvent',CASE WHEN r.section='events' THEN r.kind='event' END,'deliveryState',d.state,'attemptTime',to_char(d.occurred AT TIME ZONE 'Europe/Moscow','DD.MM.YYYY HH24:MI')))
           FROM records r LEFT JOIN latest_delivery d ON r.kind='delivery' AND d.id::text=r.id WHERE r.section=${q.section} ORDER BY CASE WHEN r.section IN ('events','ideas','errors') THEN r.sort_day END DESC NULLS LAST,
           r.sort_day NULLS LAST,r.title,r.id LIMIT ${pageSize+1} OFFSET ${q.page*pageSize}) AS rows,
         ARRAY(SELECT jsonb_build_object('org',o.org_id,'planned',count(p.id)::int,'fulfilled',count(p.id) FILTER(WHERE p.fulfilled)::int)

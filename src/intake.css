@@ -1,0 +1,13 @@
+.intake-bot-page { display:grid; gap:14px; max-width:44rem; margin-top:20px; }
+.intake-bot-page p,.intake-bot-page h2,.intake-bot-page h3 { margin:0; }
+.intake-bot-page h3 { margin-top:8px; }
+.intake-bot-page ul { list-style:none; margin:0; padding:0; }
+.intake-bot-page li { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:10px 0; border-bottom:1px solid var(--line); }
+.intake-bot-page li button,.intake-bot-page li small { margin-left:auto; }
+.intake-bot-page form { align-items:end; }
+.intake-bot-page form button { justify-self:start; }
+.intake-bot-page details { margin:0; }
+.intake-bot-page details p,.intake-bot-page details label { margin:10px 0; }
+.intake-bot-page>a { justify-self:start; }
+.intake-row-label { display:grid; gap:3px; min-width:0; }
+.intake-row-label small { color:var(--muted); font-weight:400; }

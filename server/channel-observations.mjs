@@ -1,4 +1,4 @@
-import {readManagedSecret} from './managed-secrets.mjs'
+import {readChannelConnection} from './managed-secrets.mjs'
 import {channelEnvironment} from '../src/channel-address.js'
 import {sql} from 'drizzle-orm'
 import {drizzle} from 'drizzle-orm/node-postgres'
@@ -32,8 +32,8 @@ export async function registerAudienceWorker(boss,pool,env=process.env,request=f
     const channels=(await db.execute(sql`SELECT c.* FROM channels c WHERE network IN ('telegram','vk','max')
       AND NOT EXISTS(SELECT 1 FROM channel_audience s WHERE s.channel_id=c.id AND s.observed_on=(now() AT TIME ZONE 'Europe/Moscow')::date)`)).rows
     for(const c of channels){
-      const p=c.network.toUpperCase(),s=channelEnvironment(c.org_id,c.platform),token=readManagedSecret(env,p+'_TOKEN_'+s)
-      if(!token || env['AUDIENCE_'+p+'_ENABLED_'+s]!=='true' || env[p+'_TARGET_'+s]!==c.external_id || !/^-?[1-9]\d*$/.test(c.external_id))continue
+      const p=c.network.toUpperCase(),s=channelEnvironment(c.org_id,c.platform),{token,target}=readChannelConnection(env,p,s)
+      if(!token || env['AUDIENCE_'+p+'_ENABLED_'+s]!=='true' || target!==c.external_id || !/^-?[1-9]\d*$/.test(c.external_id))continue
       let value
       try{value=await subscriberCount(c.network,c.external_id,token,request)}catch{continue}
       if(value===null)continue

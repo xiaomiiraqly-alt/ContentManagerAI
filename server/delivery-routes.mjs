@@ -1,33 +1,31 @@
-import {readManagedSecret} from './managed-secrets.mjs'
+import {readChannelConnection,readManagedSecret} from './managed-secrets.mjs'
 import {registerDeliveryGroup} from './delivery-group.mjs'
 import {channelEnvironment,channelNetwork} from '../src/channel-address.js'
 import {enqueueApprovedDelivery} from './enqueue-approved-delivery.mjs'
 import {randomUUID} from 'node:crypto'
 import {sql} from 'drizzle-orm'
 import {z} from 'zod'
+import {requireWorkspaceOwner,requireOrganizationOwner} from './owner-access.mjs'
 
 export function registerDeliveryRoutes(app,db,user,fail) {
   registerDeliveryGroup(app,db,user,fail)
   const staleSend=sql`state='sending' AND started_at<now()-interval '2 minutes'`
-  function globalAdmin(actor) {
-    return sql`NOT EXISTS(SELECT 1 FROM organizations o WHERE NOT EXISTS(
-      SELECT 1 FROM memberships m WHERE m.org_id=o.id AND m.user_id=${actor.id} AND m.role='admin'))`
-  }
   app.get('/api/organizations/:id/delivery-connections',async req=>{
     const actor=await user(req),org=z.string().parse(req.params.id)
     const rows=(await db.execute(sql`WITH live AS (
       SELECT connections FROM delivery_worker_presence WHERE seen_at>now()-interval '90 seconds'
-    ) SELECT c.id,c.external_id,c.org_id,c.platform,m.role,(SELECT jsonb_build_object('at',ck.checked_at,'detail',ck.detail,'permissions',ck.permissions) FROM channel_access_checks ck WHERE ck.channel_id=c.id AND ck.target=c.external_id) AS checked,CASE WHEN c.network NOT IN ('telegram','vk','max') THEN 'manual'
+    ) SELECT c.id,c.external_id,c.org_id,c.platform,(m.role='admin' AND NOT m.delegated_admin) AS owner,(SELECT jsonb_build_object('at',ck.checked_at,'detail',ck.detail,'permissions',ck.permissions) FROM channel_access_checks ck WHERE ck.channel_id=c.id AND ck.target=c.external_id) AS checked,CASE WHEN c.network NOT IN ('telegram','vk','max') THEN 'manual'
       WHEN NOT EXISTS(SELECT 1 FROM live) THEN 'unknown'
       WHEN c.external_id IS NOT NULL AND EXISTS(SELECT 1 FROM live
         WHERE connections @> jsonb_build_array(jsonb_build_object('channel',c.id,'target',c.external_id))) THEN 'configured'
       ELSE 'manual' END AS state FROM channels c JOIN memberships m ON m.org_id=c.org_id
       WHERE c.org_id=${org} AND m.user_id=${actor.id} ORDER BY c.id`)).rows
-    return rows.map(({id,external_id,org_id,platform,role,state,checked})=>{
+    return rows.map(({id,external_id,org_id,platform,owner,state,checked})=>{
       const p=channelNetwork(platform).toUpperCase(),s=channelEnvironment(org_id,platform)
-      const linked=Boolean(external_id && readManagedSecret(process.env,p+'_TOKEN_'+s) && process.env[p+'_TARGET_'+s]===external_id)
+      const {token,target}=readChannelConnection(process.env,p,s)
+      const linked=Boolean(external_id && token && target===external_id)
       const allowed=k=>linked && process.env[k+'_'+p+'_ENABLED_'+s]==='true'
-      return {id,state,checked,policyEditable:role==='admin',operations:{delivery:state==='configured',edit:allowed('EDIT'),withdraw:allowed('WITHDRAW'),
+      return {id,state,checked,policyEditable:owner,operations:{delivery:state==='configured',edit:allowed('EDIT'),withdraw:allowed('WITHDRAW'),
         compare:p!=='TELEGRAM' && allowed('SYNC'),archive:p!=='TELEGRAM' && allowed('ARCHIVE'),statistics:p==='TELEGRAM'?Boolean(readManagedSecret(process.env,'TELEGRAM_OBSERVATION_SECRET_'+s) && process.env['TELEGRAM_TARGET_'+s]===external_id):allowed('STATISTICS'),
         audience:allowed('AUDIENCE')}}
     })
@@ -35,27 +33,34 @@ export function registerDeliveryRoutes(app,db,user,fail) {
   app.put('/api/organizations/:id/delivery-policy',async req=>{
     const actor=await user(req),org=req.params.id
     const p=z.object({rubric:z.string().trim().max(160),grace:z.number().int().min(1).max(10080),action:z.enum(['review','skip','send','reschedule']),delay:z.number().int().min(1).max(10080).default(60)}).parse(req.body)
-    const result=await db.execute(sql`INSERT INTO delivery_rubric_policies(org_id,rubric,grace_minutes,action,reschedule_minutes)
-      SELECT ${org},${p.rubric},${p.grace},${p.action},${p.delay} WHERE EXISTS(SELECT 1 FROM memberships WHERE org_id=${org} AND user_id=${actor.id} AND role='admin')
-      ON CONFLICT(org_id,rubric) DO UPDATE SET grace_minutes=excluded.grace_minutes,action=excluded.action,reschedule_minutes=excluded.reschedule_minutes RETURNING rubric`)
-    if(!result.rowCount)fail(403,'Требуются права администратора учреждения.')
-    return {ok:true}
+    return db.transaction(async tx=>{
+      await requireOrganizationOwner(tx,actor,org,fail)
+      await tx.execute(sql`INSERT INTO delivery_rubric_policies(org_id,rubric,grace_minutes,action,reschedule_minutes)
+        VALUES(${org},${p.rubric},${p.grace},${p.action},${p.delay})
+        ON CONFLICT(org_id,rubric) DO UPDATE SET grace_minutes=excluded.grace_minutes,action=excluded.action,reschedule_minutes=excluded.reschedule_minutes`)
+      return {ok:true}
+    })
   })
   app.get('/api/delivery-control',async req=>{
     const actor=await user(req)
-    return (await db.execute(sql`SELECT paused,revision,(SELECT recovery_id FROM restore_delivery_guard WHERE singleton) AS "recoveryId",${globalAdmin(actor)} AS editable FROM delivery_control`)).rows[0]
+    return db.transaction(async tx=>{
+      await requireWorkspaceOwner(tx,actor,fail)
+      return (await tx.execute(sql`SELECT paused,revision,(SELECT recovery_id FROM restore_delivery_guard WHERE singleton) AS "recoveryId",true AS editable FROM delivery_control`)).rows[0]
+    })
   })
   app.put('/api/delivery-control',async req=>{
     const actor=await user(req)
     const input=z.object({paused:z.boolean(),revision:z.number().int().positive()}).parse(req.body)
-    const row=(await db.execute(sql`UPDATE delivery_control SET paused=${input.paused},revision=revision+1,
-      updated_by=${actor.id},updated_at=now() WHERE ${globalAdmin(actor)} AND revision=${input.revision} AND (${input.paused} OR EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL))
-      RETURNING paused,revision,true AS editable`)).rows[0]
-    if(row)return row
-    if(!(await db.execute(sql`SELECT ${globalAdmin(actor)} AS allowed`)).rows[0].allowed)fail(403,'Требуются права администратора всех организаций')
-    if(!input.paused && (await db.execute(sql`SELECT recovery_id FROM restore_delivery_guard WHERE singleton`)).rows[0]?.recovery_id)
-      fail(409,'После восстановления требуется сверка доставок.')
-    fail(409,'Настройка изменилась. Обновите страницу.')
+    return db.transaction(async tx=>{
+      await requireWorkspaceOwner(tx,actor,fail)
+      const row=(await tx.execute(sql`UPDATE delivery_control SET paused=${input.paused},revision=revision+1,
+        updated_by=${actor.id},updated_at=now() WHERE revision=${input.revision} AND (${input.paused} OR EXISTS(SELECT 1 FROM restore_delivery_guard WHERE singleton AND recovery_id IS NULL))
+        RETURNING paused,revision,true AS editable`)).rows[0]
+      if(row)return row
+      if(!input.paused && (await tx.execute(sql`SELECT recovery_id FROM restore_delivery_guard WHERE singleton`)).rows[0]?.recovery_id)
+        fail(409,'После восстановления требуется сверка доставок.')
+      fail(409,'Настройка изменилась. Обновите страницу.')
+    })
   })
   app.get('/api/posts/:id/deliveries',async req=>{
     const actor=await user(req),id=z.uuid().parse(req.params.id)

@@ -1,4 +1,4 @@
-import {ArrowLeft, ArrowRight, CalendarSync, ClipboardPlus, Copy, LayoutGrid, Leaf, Repeat2} from 'lucide-react'
+import {ArrowLeft, ArrowRight, CalendarSync, ClipboardPlus, Copy, FileText, LayoutGrid, Leaf, Repeat2} from 'lucide-react'
 import {useLayoutEffect, useRef} from 'react'
 import {formatDay, keyFromDate, weekdays} from './calendar'
 
@@ -23,28 +23,36 @@ export function PlanningLinks() {
   </nav>
 }
 
-export function PlanningTool({name, children}) {
+export function PlanningTool({name, returnTo='#calendar', onReturn, children}) {
   const surface = useRef(null)
+  const heading=useRef(null)
   useLayoutEffect(() => {
     const disclosure = surface.current?.querySelector(':scope > details')
     if (disclosure) disclosure.open = true
+    if(name==='intake')heading.current?.focus({preventScroll:true})
   }, [name])
   const title = tools.find(([key]) => key === name)?.[1]
   return <main className="shell page plan-tool-page">
-    <a className="plan-return" href="#calendar"><ArrowLeft size={16} aria-hidden="true"/>К календарю</a>
-    <h1>{title}</h1>
+    <a className="plan-return" href={returnTo} onClick={onReturn}><ArrowLeft size={16} aria-hidden="true"/>{returnTo==='#intake'?'К входящим':'К календарю'}</a>
+    <h1 tabIndex={-1} ref={heading}>{title}</h1>
     <section ref={surface} className="plan-tool-form" aria-label={title}>{children}</section>
     {name === 'intake' && <a className="plan-return" href="#calendar/bank">Открыть банк идей<ArrowRight size={16} aria-hidden="true"/></a>}
   </main>
 }
 
-export function WeekPicker({days, today, selected, onSelect, entries}) {
+export function WeekPicker({days, today, selected, onSelect, scheduled, milestones}) {
+  const counts=new Map()
+  for(const post of scheduled)counts.set(post.date,(counts.get(post.date)??0)+1)
   return <nav className="week-dates" aria-label="Перейти к дню недели">
     {days.map((day, i) => {
       const date = keyFromDate(day)
-      return <button key={date} type="button" aria-label={formatDay(day)} aria-current={date === today ? 'date' : undefined}
-        aria-pressed={date === selected} data-scheduled={entries.has(date)} onClick={() => onSelect(day)}>
+      const count=counts.get(date)??0
+      const extra=milestones.has(date)
+      return <button key={date} type="button" aria-label={formatDay(day)} aria-describedby={'week-load-'+date} aria-current={date === today ? 'date' : undefined}
+        aria-pressed={date === selected} onClick={() => onSelect(day)}>
         <span>{weekdays[i]}</span><strong>{day.getUTCDate()}</strong>
+        <span className="week-load" aria-hidden="true"><FileText size={12}/>{count}{extra?' ·':''}</span>
+        <span className="sr-only" id={'week-load-'+date}>{'Публикаций: '+count}{extra?' · Есть сроки или события':''}</span>
       </button>
     })}
   </nav>

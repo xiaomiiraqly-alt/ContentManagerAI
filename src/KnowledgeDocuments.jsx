@@ -111,9 +111,8 @@ function Library({organization,organizations,task}){
   const adding=task==='add' && editors.includes(organization.role),reference=task==='references'
   const collection=!adding && !reference, scope=encodeURIComponent(organization.id)
   return <section className="analysis-panel document-catalog">
-    {!collection && <a className="settings-back" href="#knowledge"><ArrowLeft size={16} aria-hidden="true"/>К документам</a>}
-    <div className="catalog-list-heading"><h2>{adding?'Добавить документ или редакцию':reference?'Справочники':'Документы организации'}</h2>
-      {collection && editors.includes(organization.role) && <a className="primary" href={'#knowledge/add/'+scope}><Plus size={16} aria-hidden="true"/>Добавить документ или редакцию</a>}</div>
+    {collection && <div className="catalog-list-heading"><h2>Документы организации</h2>
+      {editors.includes(organization.role) && <a className="primary" href={'#knowledge/add/'+scope}><Plus size={16} aria-hidden="true"/>Добавить документ или редакцию</a>}</div>}
     {collection && <div className="resource-actions"><a className="secondary" href={'#knowledge/references/'+scope}><BookOpen size={16} aria-hidden="true"/>Справочники</a>
       <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button></div>}
     {collection && <><form className="fields knowledge-search" onSubmit={search}>
@@ -170,7 +169,11 @@ export function KnowledgeDocuments({organization,organizations=[],section='#know
   const key=typeof organization==='object'?organization?.id:organization
   const active=key==='all'?(detail?organizations.find(row=>row.id===requestedOrg):organizations.find(row=>row.id===selected)??organizations[0]):organizations.find(row=>row.id===key && (!detail||row.id===requestedOrg))
   useEffect(()=>{if(detail && active)setSelected(active.id)},[detail,active?.id])
-  return <>{!detail && key==='all' && organizations.length>0 && <label className="planning-scope">Организация базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
+  const allowed=active && (task!=='add'||editors.includes(active.role))
+  return <>{detail && <a className="settings-back" href="#knowledge"><ArrowLeft size={16} aria-hidden="true"/>К документам базы знаний</a>}
+    <header className="page-heading"><h1>{detail?(task==='add'?'Добавить документ или редакцию':'Справочники'):'База знаний'}</h1>
+      {detail && active && <p>{active.name}</p>}</header>
+    {!detail && key==='all' && organizations.length>0 && <label className="planning-scope">Организация базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
     {organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
-    {active?<Library key={active.id} organization={active} organizations={organizations} task={detail?task:''}/>:<div><a href="#knowledge">К документам</a><p>Нет доступных организаций.</p></div>}</>
+    {allowed?<Library key={active.id} organization={active} organizations={organizations} task={detail?task:''}/>:<p role="status">{active?'У этой учётной записи нет прав на добавление документов.':'Нет доступных организаций.'}</p>}</>
 }

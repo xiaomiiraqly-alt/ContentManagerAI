@@ -21,7 +21,7 @@ const categories=[
   {label:'Редакционные задачи',keys:['overdue','noMedia','events','ideas']},
   {label:'Календарь и размещения',keys:['ecology','channels','errors','plan']}
 ]
-const featuredSections=['today','working','overdue']
+const featuredSections=['today','week','working','review','overdue']
 const searchTypes={all:'Все типы',publication:'Публикации',idea:'Идеи',document:'Документы',media:'Медиаматериалы',event:'Инфоповоды'}
 const searchHeadings={all:'Общий поиск',publication:'Поиск публикаций',idea:'Поиск идей',document:'Поиск документов',media:'Поиск медиаматериалов',event:'Поиск инфоповодов'}
 const typeLabels={publication:'Публикация',idea:'Идея',document:'Документ',media:'Медиаматериал',event:'Инфоповод'}
@@ -118,20 +118,21 @@ function QueryResult({organizationNames,result,empty,page,setPage,onMaterial,sea
 }
 
 function Desk({userId,organizationNames,organization,onMaterial,focusSearch,initialSection,initialType}){
-  const storageKey=userId?'cm.search.'+JSON.stringify([userId,organization,initialType,focusSearch]):null
+  const storageKey=userId?'cm.search.'+JSON.stringify([userId,organization,initialType,focusSearch])+(!focusSearch && initialSection?'.'+initialSection:''):null
   const [saved]=useState(()=>{
     try{return JSON.parse(sessionStorage.getItem(storageKey))||{}}catch{return {}}
   })
   const allowedScope=organization==='all' && organizationNames.has(saved.scope)?saved.scope:organization
-  const [scope,setScope]=useState(allowedScope),[section,setSection]=useState(Object.hasOwn(sections,initialSection)?initialSection:'today'),[page,setPage]=useState(0)
+  const firstSection=Object.hasOwn(sections,saved.section)?saved.section:Object.hasOwn(sections,initialSection)?initialSection:'today'
+  const [scope,setScope]=useState(allowedScope),[section,setSection]=useState(firstSection)
+  const [page,setPage]=useState(Number.isInteger(saved.page)?Math.max(0,Math.min(10000,saved.page)):0)
   const [term,setTerm]=useState(String(saved.term||'').slice(0,160)),[query,setQuery]=useState(String(saved.query||'').slice(0,160))
   const [type,setType]=useState(Object.hasOwn(searchTypes,saved.type)?saved.type:Object.hasOwn(searchTypes,initialType)?initialType:'all')
   const [searchPage,setSearchPage]=useState(Number.isInteger(saved.searchPage)?Math.max(0,Math.min(10000,saved.searchPage)):0)
   useEffect(()=>{
-    try{if(storageKey)sessionStorage.setItem(storageKey,JSON.stringify({scope,term,query,type,searchPage}))}catch{/* Storage is optional. */}
-  },[storageKey,scope,term,query,type,searchPage])
+    try{if(storageKey)sessionStorage.setItem(storageKey,JSON.stringify({scope,section,page,term,query,type,searchPage}))}catch{/* Storage is optional. */}
+  },[storageKey,scope,section,page,term,query,type,searchPage])
   const [revision,setRevision]=useState(0)
-  const [openSearch,setOpenSearch]=useState(focusSearch || Boolean(saved.query))
   const inputRef=useRef(null),detailsRef=useRef(null)
   const overviewPath='/operations/overview?'+new URLSearchParams({organization:scope,section,page})
   const searchPath=query?'/search?'+new URLSearchParams({organization:scope,q:query,type,page:searchPage}):null
@@ -139,8 +140,8 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
   const sameScope=overview.previousPath && new URLSearchParams(overview.previousPath.split('?')[1]).get('organization')===scope
   const snapshot=overview.data || (sameScope && !overview.error?overview.previous:null)
   useEffect(()=>{
-    if(openSearch)inputRef.current?.focus({preventScroll:true})
-  },[openSearch])
+    if(focusSearch)inputRef.current?.focus({preventScroll:true})
+  },[focusSearch])
   function choose(key,focusList=true){
     setSection(key);setPage(0)
     if(!focusList)return
@@ -170,22 +171,19 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
     <header className="page-heading desk-heading"><div><h1>{focusSearch?searchHeadings[type]:'Рабочий обзор'}</h1>
       <p>{scopeLabel}{snapshot?.today && <> · <time dateTime={snapshot.today}>{displayDate(snapshot.today)}</time></>}</p>
     </div><div className="desk-tools">
-      {!focusSearch && <button className="secondary" aria-expanded={openSearch} aria-controls="desk-search-form" onClick={()=>{
-        if(openSearch){setQuery('');setTerm('');setSearchPage(0)}
-        setOpenSearch(!openSearch)
-      }}><Search size={16} aria-hidden="true"/>Поиск</button>}
+      {!focusSearch && <a className="secondary" href="#search"><Search size={16} aria-hidden="true"/>Поиск</a>}
       <button className="secondary desk-refresh" onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15} aria-hidden="true"/>Обновить</button>
     </div></header>
     {organization==='all' && scope!=='all' && <button className="desk-return" onClick={()=>changeScope('all')}>Все организации</button>}
-    <form id="desk-search-form" className="desk-search" hidden={!openSearch} role="search" aria-label="Общий поиск" onSubmit={submit}>
+    {focusSearch && <form id="desk-search-form" className="desk-search" role="search" aria-label="Общий поиск" onSubmit={submit}>
       <label className="desk-query"><Search size={18} aria-hidden="true"/><span className="sr-only">Поисковый запрос</span>
         <input ref={inputRef} id="global-search-query" type="search" value={term} maxLength={160} required autoComplete="off"
           placeholder="Название, тема или фрагмент текста" onChange={e=>setTerm(e.target.value)}/></label>
       <label><span className="sr-only">Тип результата</span><select value={type} onChange={e=>{setType(e.target.value);setSearchPage(0)}}>
         {Object.entries(searchTypes).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
       <button className="primary" type="submit">Найти</button>
-    </form>
-    {query?<section className="desk-panel desk-results" aria-labelledby="desk-found">
+    </form>}
+    {query && focusSearch?<section className="desk-panel desk-results" aria-labelledby="desk-found">
       <div className="desk-panel-head"><h2 id="desk-found">Результаты по запросу «{query}»</h2>
         <button className="desk-return" onClick={()=>{setTerm('');setQuery('');setSearchPage(0);inputRef.current?.focus()}}>Закрыть результаты</button></div>
       <QueryResult organizationNames={organizationNames} result={found} empty={<>Совпадений нет. {scopeLabel} · {searchTypes[type]}. {(clearScope || type!=='all') && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={searchPage} setPage={setSearchPage} onMaterial={onMaterial} searching/>
@@ -197,20 +195,13 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
         </button>)}
       </div>
       <div className="desk-layout">
-      <div className="desk-index">
-        {categories.map(group=><section className="desk-group" key={group.label} aria-label={group.label}><h2>{group.label}</h2>
-          <div>{group.keys.filter(key=>!featuredSections.includes(key)).map(key=><button type="button" key={key} className="desk-index-item"
-            aria-pressed={section===key} aria-controls="desk-list" onClick={()=>choose(key)}>
-            <span>{sections[key][0]}</span><strong>{countFor(key)}</strong>
-          </button>)}</div></section>)}
-      </div>
       <section id="desk-list" className="desk-panel desk-list" aria-labelledby="desk-list-heading">
-        <label className="desk-mobile-index">Раздел обзора<select value={section} aria-controls="desk-list-heading" onChange={event=>choose(event.target.value,false)}>
+        <div className="desk-panel-head"><h2 ref={detailsRef} tabIndex={-1} id="desk-list-heading">{sections[section][1]}</h2>
+        <label className="desk-view-select">Раздел обзора<select value={section} aria-controls="desk-list-heading" onChange={event=>choose(event.target.value,false)}>
           {categories.map(group=><optgroup key={group.label} label={group.label}>{group.keys.map(key=>
             <option key={key} value={key}>{sections[key][0]}{snapshot?.counts?.[key]!=null && ' · '+numberFormat.format(snapshot.counts[key])}</option>)}</optgroup>)}
-        </select></label>
-        <div className="desk-panel-head"><h2 ref={detailsRef} tabIndex={-1} id="desk-list-heading">{sections[section][1]}</h2></div>
-        <QueryResult organizationNames={organizationNames} result={overview} empty={<>Записей пока нет. {clearScope && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={page} setPage={setPage} onMaterial={onMaterial}/>
+        </select></label></div>
+        <QueryResult organizationNames={organizationNames} result={overview} empty={<>{section==='today'?'На сегодня публикаций нет.':section==='overdue'?'Просроченных задач нет.':'В этом списке пока нет записей.'} {section==='today' && <a className="desk-return" href="#calendar">Открыть календарь</a>} {clearScope && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={page} setPage={setPage} onMaterial={onMaterial}/>
       </section>
       {snapshot?.organizationStats?.length>0 && <section className="desk-panel desk-org-plan"><div className="desk-panel-head"><h2>План по организациям</h2></div>
         <ul className="desk-orgs">{snapshot.organizationStats.map(row=><li key={row.org}><button type="button" onClick={()=>{changeScope(row.org);choose('plan')}}>

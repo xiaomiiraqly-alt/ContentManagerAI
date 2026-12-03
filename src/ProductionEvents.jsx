@@ -203,12 +203,12 @@ function Inbox({path,onMaterial}){
   const list=useQuery(path,version,{status,owner})
   if(selection)return <IntakeRow row={selection.row} people={selection.people} path={path} onClose={()=>setSelection(null)}
     onSaved={()=>{setSelection(null);setVersion(n=>n+1);setNotice('Изменения сохранены.')}}/>
-  return <section aria-label="Обработка входящих"><h2>Обработка входящих</h2><IntakeBots path={path}/>
+  return <section aria-label="Обработка входящих"><div className="inbox-filters">
     <label>Статус входящих<select value={status} onChange={e=>{setStatus(e.target.value);list.setOffset(0)}}>
       <option value="all">Все статусы</option>{Object.entries(intakeStates).map(([v,s])=><option key={v} value={v}>{s}</option>)}</select></label>
     <label>Назначение<select value={owner} onChange={e=>{setOwner(e.target.value);list.setOffset(0)}}>
       <option value="all">Все входящие</option><option value="mine">Назначенные мне</option><option value="unassigned">Без ответственного</option></select></label>
-    <label>Поиск входящих<input value={list.query} onChange={e=>list.search(e.target.value)}/></label>
+    <label>Поиск входящих<input type="search" value={list.query} onChange={e=>list.search(e.target.value)}/></label></div>
     {list.error && <p role="alert">{list.error}</p>}
     {list.value && <><ul>{list.value.rows.map(row=><li key={row.id}><button type="button" onClick={()=>{setNotice('');setSelection({row,people:list.value.people})}}>
         {row.title} · {intakeStates[row.status]}</button>
@@ -218,8 +218,9 @@ function Inbox({path,onMaterial}){
     {notice && <p role="status">{notice}</p>}
   </section>
 }
-export function IntakeTracking({organization,onMaterial}){
-  return <Inbox onMaterial={onMaterial} key={organization} path={'/organizations/'+encodeURIComponent(organization)+'/intake-tracking'}/>
+export function IntakeTracking({organization,onMaterial,section}){
+  const path='/organizations/'+encodeURIComponent(organization)+'/intake-tracking'
+  return section==='#intake/chats'?<IntakeBots key={organization} path={path}/>:<Inbox onMaterial={onMaterial} key={organization} path={path}/>
 }
 
 

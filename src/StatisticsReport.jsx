@@ -99,12 +99,7 @@ function EditorialSummary({filters}){
   </details>
 }
 
-export function StatisticsReport({range,organization,organizationLabel,channel,onScope}){
-  return <FilteredReport key={JSON.stringify([organization,channel])} range={range} organization={organization} organizationLabel={organizationLabel} channel={channel} onScope={onScope}/>
-}
-
-function FilteredReport({range,organization,organizationLabel,channel,onScope}){
-  const [age,setAge]=useState('latest')
+export function AnalyticsScopeFilters({range,organization,channel,onScope}){
   const [selected,setSelected]=useState({channel:'',rubric:'',format:''})
   const [options,setOptions]=useState(null)
   const optionsQuery=new URLSearchParams({...range,organization,platform:channel,view:'filters'}).toString()
@@ -121,7 +116,19 @@ function FilteredReport({range,organization,organizationLabel,channel,onScope}){
   ]
   const selectedPlatform=options?.channels?.find(item=>item.id===selected.channel)?.platform ?? channel
   const selectedOrg=options?.channels?.find(item=>item.id===selected.channel)?.org_id
-  useEffect(()=>{onScope?.({...selected,platform:selectedPlatform,organization:selectedOrg})},[onScope,selected,selectedPlatform,selectedOrg])
+  useEffect(()=>{onScope({...selected,platform:selectedPlatform,organization:selectedOrg,organizationName:options?.channels?.find(item=>item.id===selected.channel)?.organization})},[onScope,selected,selectedPlatform,selectedOrg,options])
+  return <><div className="report-scope-fields">{filtersList.map(([key,label,all,items])=><label className="analysis-control" key={key}>{label}
+      <select value={selected[key]} onChange={event=>setSelected({...selected,[key]:event.target.value})}>
+        <option value="">{all}</option>{items.map(([value,name])=><option key={value} value={value}>{name}</option>)}
+      </select></label>)}</div>
+    {options?.error && <p role="alert">{options.error}</p>}</>
+}
+
+export function StatisticsReport({range,organization,organizationLabel,channel,scope}){
+  const [age,setAge]=useState('latest')
+  const {channel:selectedChannel='',rubric='',format=''}=scope
+  const selected={channel:selectedChannel,rubric,format}
+  const selectedPlatform=scope.platform??channel
   const filters={...range,organization,platform:selectedPlatform,age,...selected}
   return <><section className="analysis-panel mt-3" aria-labelledby="snapshot-heading">
     <div className="analysis-panel-heading"><div><h2 id="snapshot-heading">Показатели размещений</h2>
@@ -129,13 +136,8 @@ function FilteredReport({range,organization,organizationLabel,channel,onScope}){
       <label className="analysis-control">Возраст публикации при наблюдении<select value={age} onChange={e=>setAge(e.target.value)}>
         {Object.entries(ageLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label></div>
-    <div className="flex flex-wrap gap-2 my-3">{filtersList.map(([key,label,all,items])=><label className="analysis-control" key={key}>{label}
-      <select value={selected[key]} onChange={event=>setSelected({...selected,[key]:event.target.value})}>
-        <option value="">{all}</option>{items.map(([value,name])=><option key={value} value={value}>{name}</option>)}
-      </select></label>)}</div>
-    {options?.error && <p role="alert">{options.error}</p>}
     <div className="report-downloads" role="group" aria-labelledby="report-scope">
-      <p id="report-scope"><strong>Выгрузка за период</strong> {range.start.split('-').reverse().join('.')} — {range.end.split('-').reverse().join('.')} · {options?.channels?.find(row=>row.id===selected.channel)?.organization ?? organizationLabel} · {platforms[selectedPlatform] ?? 'Все площадки'}{selected.rubric && ' · '+selected.rubric}{selected.format && ' · '+selected.format}{age!=='latest' && ' · Возраст публикации '+ageLabels[age].toLowerCase()}</p>
+      <p id="report-scope"><strong>Выгрузка за период</strong> {range.start.split('-').reverse().join('.')} — {range.end.split('-').reverse().join('.')} · {scope.organizationName ?? organizationLabel} · {platforms[selectedPlatform] ?? 'Все площадки'}{selected.rubric && ' · '+selected.rubric}{selected.format && ' · '+selected.format}{age!=='latest' && ' · Возраст публикации '+ageLabels[age].toLowerCase()}</p>
       <div className="flex flex-wrap gap-2">{['csv','xlsx','docx','pdf'].map(format=>
       <a key={format} className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:format})}>Скачать {format.toUpperCase()}</a>
     )}<a className="secondary" download href={'/api/analytics/statistics?'+new URLSearchParams({...filters,view:'summary-csv'})}>Сводка в CSV</a></div></div>

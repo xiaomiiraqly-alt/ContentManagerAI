@@ -29,12 +29,12 @@ export function PersonalPassword({logout}){
     setBusy(true)
     try{await api('/account/password','POST',data);form.reset();await logout()}catch(e){setError(e.message)}finally{setBusy(false)}
   }
-  return <details><summary>Сменить мой пароль</summary>
+  return <section aria-label="Сменить мой пароль">
     <form onSubmit={submit}><fieldset className="grid gap-2" disabled={busy}>
       <label>Текущий пароль<input name="previous" type="password" required autoComplete="current-password"/></label>
       <label>Новый пароль<input name="password" type="password" required minLength={12} maxLength={256} autoComplete="new-password"/></label>
       <button className="secondary">Сменить пароль и завершить сеансы</button>
-    </fieldset></form>{error && <p role="alert">{error}</p>}</details>
+    </fieldset></form>{error && <p role="alert">{error}</p>}</section>
 }
 
 export function AccountAdministration({org}){

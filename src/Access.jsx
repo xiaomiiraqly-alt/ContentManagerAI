@@ -1,7 +1,7 @@
 import {recoveryKey} from './editor-recovery'
 import {RedeemAccount} from './AccountAccess'
 import React, { useEffect, useState } from 'react'
-import {ArrowRight, Layers2} from 'lucide-react'
+import {ArrowRight, NotebookPen} from 'lucide-react'
 import './settings.css'
 
 export async function api(path, method = 'GET', data) {
@@ -20,12 +20,9 @@ export async function api(path, method = 'GET', data) {
 }
 
 function AccessPage({title,children}) {
-  return <div className="access-page">
-    <div className="access-spread">
-      <div className="access-cover">
-        <div className="access-wordmark"><span className="planner-mark"><Layers2 size={23} aria-hidden="true"/></span>Пресс-служба</div>
-        <div className="access-calendar-art" aria-hidden="true"><i/><i/><i/></div>
-      </div>
+  return <div className="access-page sign-in-page">
+    <div className="sign-in-sheet">
+      <div className="access-wordmark"><NotebookPen size={24} strokeWidth={1.7} aria-hidden="true"/>Пресс-служба</div>
       {title?<main className="access-content"><h1>{title}</h1>{children}</main>:
         <div className="access-content">{children}</div>}
     </div>
@@ -37,7 +34,7 @@ export function Access({ children }) {
   const [error, setError] = useState('')
   const [state, setState] = useState(null)
   const [submitting,setSubmitting]=useState(false)
-  async function load() {
+  async function load(afterLogin=false) {
     setError('')
     try {
       if ((await api('/setup')).required) return setMode('setup')
@@ -49,7 +46,11 @@ export function Access({ children }) {
         try{initialPosts.push(await api('/posts/'+pending.id))}
         catch(e){if(e.status!==404)throw e}
       }
-      setState({workspace,initialPosts})
+      if(['#login','#setup','#access'].includes(location.hash) && workspace.organizations.length){
+        history.replaceState(null,'',location.pathname+location.search)
+      }
+      const startToday=!location.hash || (afterLogin===true && location.hash==='#calendar')
+      setState({workspace,initialPosts,startToday})
       setMode('ready')
     } catch (e) {
       setMode(e.status === 401 ? 'login' : 'error')
@@ -68,12 +69,12 @@ export function Access({ children }) {
         setMode('login')
       }
       await api('/session', 'POST', { login: data.login, password: data.password })
-      await load()
+      await load(true)
     } catch (e) { setError(e instanceof TypeError?'Не удалось подключиться к серверу. Проверьте соединение и повторите попытку.':e.message) }
     finally{setSubmitting(false)}
   }
   async function logout() {
-    await api('/session','DELETE'); setState(null); setMode('login')
+    await api('/session','DELETE'); history.replaceState(null,'',location.pathname+location.search);setState(null);setMode('login')
   }
   const accessToken=location.hash.match(/^#access\/([A-Za-z0-9_-]{43})$/)?.[1]
   if(accessToken)return <AccessPage><RedeemAccount token={accessToken} onLogin={load}/></AccessPage>

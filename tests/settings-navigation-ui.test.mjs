@@ -1,7 +1,69 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
 import {launchTestBrowser} from './test-browser.mjs'
+
+test('канал и оригинал открываются отдельными страницами, список сохраняет поиск при возврате',async()=>{
+  const browser=await launchTestBrowser()
+  try {
+    for(const width of [390,1440]){
+      const page=await browser.newPage({viewport:{width,height:850}})
+      const org={id:'parks',name:'Дирекция природного парка',role:'admin',revision:1}
+      let channel={id:'parks-telegram',org_id:org.id,platform:'telegram',revision:1}
+      let asset={id:'90ec0625-5e9d-4000-9f01-4f8697a43bb2',name:'Наблюдения.xlsx',folder:'',tags:[],collections:[],revision:1,state:'clean',origin:'external',bytes:10000}
+      const errors=[]
+      page.on('pageerror',error=>errors.push(error.message))
+      await page.route('https://planner.test/**',async route=>{
+        const {pathname}=new URL(route.request().url())
+        if(!pathname.startsWith('/api/'))return route.fulfill({path:fileURLToPath(new URL('../dist'+(pathname==='/'?'/index.html':pathname),import.meta.url))})
+        let data
+        if(pathname==='/api/setup')data={required:false}
+        if(pathname==='/api/workspace')data={user:{id:'tester'},organizations:[org],channels:[channel],rubrics:[],templates:[]}
+        if(pathname==='/api/posts/window')data={items:[],next:null}
+        if(pathname==='/api/channels/'+channel.id){
+          channel={...channel,...route.request().postDataJSON(),revision:2}
+          data=channel
+        }
+        if(pathname.endsWith('/media-library'))data={rows:[asset],editable:true,hasMore:false}
+        if(pathname.endsWith('/media-library/'+asset.id)){
+          if(route.request().method()==='PUT')asset={...asset,...route.request().postDataJSON(),revision:2}
+          data=route.request().method()==='PUT'?asset:{asset,editable:true}
+        }
+        return route.fulfill({json:data??[]})
+      })
+      await page.goto('https://planner.test/#settings')
+      assert.equal(await page.locator('main form').count(),0)
+      await page.getByRole('link',{name:new RegExp(org.name)}).click()
+      await page.locator('a[href="#settings/channel/parks-telegram"]').click()
+      await page.getByLabel('Ссылка на канал').fill('https://example.org/channel')
+      await page.getByRole('button',{name:'Сохранить канал'}).click()
+      await page.getByText('Сохранено',{exact:true}).waitFor()
+      await page.reload()
+      assert.equal(await page.getByLabel('Ссылка на канал').inputValue(),'https://example.org/channel')
+      await page.getByRole('link',{name:org.name,exact:true}).click()
+      await page.getByRole('heading',{name:org.name,exact:true}).waitFor()
+      await page.goto('https://planner.test/#media')
+      await page.getByLabel('Название файла').fill('Наблюдения')
+      await page.getByRole('button',{name:'Найти файлы'}).click()
+      await page.getByRole('link',{name:asset.name}).click()
+      await page.getByRole('heading',{name:asset.name}).waitFor()
+      assert.equal(await page.locator('dialog[open]').count(),0)
+      await page.getByLabel('Папка',{exact:true}).fill('Зимний учёт')
+      await page.getByRole('button',{name:'Сохранить сведения каталога'}).click()
+      await page.getByText('Сведения о файле сохранены.').waitFor()
+      assert.equal(await page.getByLabel('Папка',{exact:true}).inputValue(),'Зимний учёт')
+      await page.goBack()
+      assert.equal(await page.getByLabel('Название файла').inputValue(),'Наблюдения')
+      await page.getByRole('link',{name:asset.name}).click()
+      await page.reload()
+      await page.getByRole('heading',{name:asset.name}).waitFor()
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)
+      assert.deepEqual(errors,[])
+      await page.close()
+    }
+  } finally {await browser.close()}
+})
 
 test('выбор организации открывает её незавершённый пакет и повторяет только его ошибочные этапы',async()=>{
   const browser=await launchTestBrowser()
@@ -77,7 +139,7 @@ test('общая библиотека ИИ и выбор модели канал
       }
       let data
       if(pathname==='/api/setup')data={required:false}
-      if(pathname==='/api/workspace')data={user:{id:'tester'},organizations,channels:[],rubrics:[],templates:[]}
+      if(pathname==='/api/workspace')data={user:{id:'tester'},canManageAiCatalog:true,organizations,channels:[],rubrics:[],templates:[]}
       if(pathname==='/api/posts')data=[]
       if(pathname==='/api/ai/providers')data={freeOnly:true,providers:[provider]}
       if(pathname.endsWith('/ai-channel-routes')){

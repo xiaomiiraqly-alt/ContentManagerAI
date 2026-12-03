@@ -1,3 +1,4 @@
+import {editorStep} from './editor-sections.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {writeFile} from 'node:fs/promises'
@@ -21,9 +22,12 @@ test('две версии одной сети и пробы мастера на 
   const page=await context.newPage()
   await page.goto(url+'/#calendar')
   await page.getByRole('button',{name:'Новый пост',exact:true}).click()
-  const editor=page.getByRole('dialog',{name:'Новый пост'})
+  const editor=page.locator('.post-editor')
+  await editorStep(page,'Планирование')
   await editor.getByRole('checkbox',{name:'Выезды',exact:true}).check()
+  await editorStep(page,'Публикация')
   await editor.getByRole('button',{name:'Выезды',exact:true}).click()
+  await editorStep(page,'Планирование')
   await editor.getByText('Свои даты и время для каналов',{exact:true}).click()
   await editor.getByRole('group',{name:'Выезды',exact:true}).getByLabel('Дата канала').fill('2030-01-05')
   await context.close()

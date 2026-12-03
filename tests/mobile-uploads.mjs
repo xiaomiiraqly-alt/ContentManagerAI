@@ -1,3 +1,4 @@
+import {editorStep} from './editor-sections.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
@@ -12,9 +13,9 @@ import {join} from 'node:path'
 export async function verifyMobileUploads(page,url,png,{databaseUrl,fileRoot,videoMiB=21}) {
   await page.setViewportSize({width:390,height:844})
   await page.goto(url)
-  const intake=page.locator('details').filter({has:page.getByText('Быстро добавить тему',{exact:true})})
+  const intake=page.getByRole('region',{name:'Быстро добавить тему',exact:true})
   const start=async title=>{
-    await intake.locator(':scope > summary').click()
+    await page.goto(url+'/#calendar/intake')
     const channels=intake.getByLabel('Учреждение и площадка')
     const telegram=channels.locator('option').filter({hasText:'Telegram'}).first()
     await channels.selectOption(await telegram.getAttribute('value'))
@@ -37,7 +38,7 @@ export async function verifyMobileUploads(page,url,png,{databaseUrl,fileRoot,vid
   await submit.click()
   await intake.locator('[role=status]').filter({hasText:/fetch|network/i}).waitFor()
   await page.reload()
-  await intake.locator(':scope > summary').click()
+  await intake.waitFor()
   assert.equal(await intake.getByLabel('Тема сообщения').inputValue(),title)
   assert.equal(await intake.getByLabel('Что известно').inputValue(),'Материалы выезда')
   await intake.getByText(/Загруженные вложения/).waitFor()
@@ -45,10 +46,12 @@ export async function verifyMobileUploads(page,url,png,{databaseUrl,fileRoot,vid
   await saved.waitFor()
   assert.equal(originalRequests,3)
   await page.reload()
+  await page.getByRole('link',{name:'Открыть банк идей'}).click()
   const card=page.getByRole('button',{name:'Открыть пост «'+title+'»',exact:true})
   await card.getByText(/Уточнить: дату события/).waitFor()
   await card.click()
-  const dialog=page.getByRole('dialog')
+  const dialog=page.locator('.post-editor')
+  await editorStep(page,'Материалы')
   for(const [i,photo] of photos.entries()){
     const item=dialog.getByRole('region',{name:'Вложение входящей темы '+(i+1),exact:true})
     await item.getByText(photo.name+' · Оригинал в карантине',{exact:true}).waitFor()
@@ -83,7 +86,7 @@ export async function verifyMobileUploads(page,url,png,{databaseUrl,fileRoot,vid
     await intake.getByText(/Загрузка прервана/).waitFor({timeout:180000})
     assert.equal(confirmed.offset,4*1024*1024)
     await page.reload()
-    await intake.locator(':scope > summary').click()
+    await intake.waitFor()
     assert.equal(await intake.getByLabel('Тема сообщения').inputValue(),videoTitle)
     await intake.getByText(/Выберите эти файлы повторно/).waitFor()
     await intake.locator('input[type=file]').setInputFiles(video)
@@ -103,7 +106,9 @@ export async function verifyMobileUploads(page,url,png,{databaseUrl,fileRoot,vid
       const photoHash=createHash('sha256').update(png).digest('hex')
       await scanPass(pool,fileRoot,async path=>[videoHash,photoHash].includes(await fileDigest(path))?'clean':'rejected')
     }finally{await closePool()}
+    await page.getByRole('link',{name:'Открыть банк идей'}).click()
     await page.getByRole('button',{name:'Открыть пост «'+videoTitle+'»',exact:true}).click()
+    await editorStep(page,'Материалы')
     await dialog.getByRole('button',{name:'Добавить во вложения · Telegram',exact:true}).click()
     const issue=dialog.getByRole('button',{name:'Скачать комплект для Telegram',exact:true})
     const downloadPath='/api/assets/'+confirmed.id+'/download'

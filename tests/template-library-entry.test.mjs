@@ -60,8 +60,8 @@ test('библиотека шаблонов соблюдает роли и со�
       const page=await ctx.newPage()
       page.setDefaultTimeout(10000)
       await page.goto(url)
-      await page.getByRole('button',{name:'Открыть меню разделов'}).click()
-      await page.getByRole('dialog',{name:'Меню разделов'}).getByRole('link',{name:'Шаблоны',exact:true}).click()
+      await page.getByRole('link',{name:'Все разделы',exact:true}).click()
+      await page.getByRole('main').getByRole('link',{name:'Шаблоны',exact:true}).click()
       await page.getByRole('heading',{name:'Шаблоны публикаций'}).waitFor()
       await page.getByLabel('Площадка шаблона').selectOption('vk')
       return page

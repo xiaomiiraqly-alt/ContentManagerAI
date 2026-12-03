@@ -67,7 +67,7 @@ export async function verifyStatisticsReport(page,url,organization){
   await response.locator('td[title*="00:00 · 4 реакций в среднем"]').waitFor()
   await response.getByText('Показатель доступен для 1 из 1 размещений.').waitFor()
   assert.equal(await response.getByText(/Лучшее время для/).count(),0)
-  await page.locator('.heat-panel select').selectOption('telegram')
+  await page.getByLabel('Площадка',{exact:true}).selectOption('telegram')
   await row.getByText('Нет снимка',{exact:true}).waitFor()
   assert.match(await row.locator('th').innerText(),/Telegram/)
   await response.getByText('Показатель доступен для 0 из 1 размещений.').waitFor()

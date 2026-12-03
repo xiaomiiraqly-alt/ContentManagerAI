@@ -62,11 +62,11 @@ function CenterDetails({base,onMaterial}){
     <ul>{data?.rows.map(r=><li key={r.id}>{r.title} · {r.detail}{r.material && onMaterial && <button className="secondary" onClick={()=>onMaterial(r.material)}>Открыть материал</button>}</li>)}</ul>
     <Navigation page={page} setPage={setPage} more={data?.hasMore}/></section>
 }
-function Jobs({organization,onMaterial}){
+function Jobs({organization,onMaterial,section}){
   const [type,setType]=useState('all'),[group,setGroup]=useState('active'),[page,setPage]=useState(0)
   const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const [search,setSearch]=useState(''),[input,setInput]=useState('')
-  const [history,setHistory]=useState(''),[journal,setJournal]=useState(false)
+  const [history,setHistory]=useState('')
   const base='/organizations/'+encodeURIComponent(organization)
   const {data,error}=usePage(base+'/jobs?'+new URLSearchParams({type,group,page,search}),revision)
   async function change(job,action,priority){
@@ -86,18 +86,18 @@ function Jobs({organization,onMaterial}){
     }catch(e){setMessage(e.message)}
     finally{setBusy(false);setRevision(n=>n+1)}
   }
-  return <section className="analysis-panel">
-    {data?.overview && <section><h3>Центр автоматизации</h3><p>Учтено токенов · {data.overview.tokens||0}. Без данных о расходе · {data.overview.unknown_usage}.
+  if(section==='#jobs/journal')return <Journal key={organization} base={base}/>
+  if(section==='#jobs/automation')return <section className="analysis-panel">{error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка…</p>:!data.overview?<p>Сводка автоматизации недоступна.</p>:
+    <section><h2>Центр автоматизации</h2><p>Учтено токенов · {data.overview.tokens??'нет данных'}. Без данных о расходе · {data.overview.unknown_usage??'нет данных'}.
       Открытых задач · {data.overview.open_tasks}. Шагов на согласовании · {data.overview.approvals}. Выключенных правил · {data.overview.blocks}.</p>
       <CenterDetails base={base} onMaterial={onMaterial}/>
-      <button className="secondary" onClick={()=>setJournal(!journal)}>{journal?'Скрыть журнал':'Открыть журнал работ'}</button>
-      {journal && <Journal key={revision} base={base}/>}
       {data.role==='admin' && <form onSubmit={async e=>{
         e.preventDefault();const days=Number(new FormData(e.currentTarget).get('days'))
         try{await api(base+'/jobs/retention','PUT',{days});setRevision(v=>v+1)}catch(cause){setMessage(cause.message)}
       }}><label>Хранение завершённых работ в очереди и журнале, дней
         <input required name="days" type="number" min="7" max="730" defaultValue={data.overview.retention||''} placeholder="Бессрочно"/></label><button>Сохранить срок</button></form>}
-    </section>}
+    </section>}{message && <p role="alert">{message}</p>}</section>
+  return <section className="analysis-panel">
     <form className="fields" onSubmit={e=>{e.preventDefault();setSearch(input.trim());setPage(0)}}>
       <label>Название или ID задания<input type="search" maxLength={180} value={input} onChange={e=>setInput(e.target.value)}/></label>
       <button className="secondary">Найти</button>
@@ -157,12 +157,14 @@ function Jobs({organization,onMaterial}){
   </section>
 }
 
-export function JobOverview({organization,organizations,onMaterial}){
+export function JobOverview({organization,organizations,onMaterial,section}){
   const [selection,setSelection]=useState('')
   const id=organization==='all'?(organizations.some(org=>org.id===selection)?selection:organizations[0]?.id):organization
   return <main className="shell page resource-page"><h1>Фоновые задания</h1>
+    <TaskNavigation label="Разделы очереди" section={section} links={[['#jobs','Очередь'],['#jobs/journal','Журнал работ'],['#jobs/automation','Автоматизация']]}/>
     {organization==='all' && <label className="planning-scope">Организация очереди<select value={id ?? ''} onChange={e=>setSelection(e.target.value)}>
       {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label>}
-    {id && <Jobs key={id} organization={id} onMaterial={onMaterial}/>}
+    {id && <Jobs key={id} organization={id} onMaterial={onMaterial} section={section}/>}
   </main>
 }
+import {TaskNavigation} from './TaskNavigation'

@@ -35,7 +35,7 @@ import {runSourceSearch} from './source-search.mjs'
 import {registerSourcePages} from './source-pages.mjs'
 import {enqueueEditorAi,registerDeferredEditorAi} from './deferred-editor-ai.mjs'
 import {registerFreeAiProviders} from './free-ai-providers.mjs'
-import {registerAiChannelRoutes} from './ai-channel-routes.mjs'
+import {administersAllOrganizations,registerAiChannelRoutes} from './ai-channel-routes.mjs'
 import {registerOperationsOverview} from './operations-overview.mjs'
 import {knowledgeRef,materialSource,verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {registerKnowledgeDocuments} from './knowledge-documents.mjs'
@@ -815,7 +815,9 @@ app.post('/api/session',{config:{rateLimit:{max:10}}},async(req,res)=>{
   return {login:input.login}})
 app.delete('/api/session',async(req,res)=>{await db.execute(sql`DELETE FROM sessions WHERE digest=${digest(req.cookies.session||'')}`);res.clearCookie('session',{path:'/'});return {closed:true}})
 app.get('/api/workspace',async req=>{const u=await user(req)
- return {user:u,templates:(await db.execute(sql`SELECT t.* FROM channel_templates t JOIN memberships m ON m.org_id=t.org_id WHERE m.user_id=${u.id}`)).rows,rubrics:(await db.execute(sql`SELECT r.* FROM editorial_rubrics r JOIN memberships m ON m.org_id=r.org_id WHERE m.user_id=${u.id} ORDER BY r.name`)).rows,organizations:(await db.execute(sql`SELECT o.*,m.role FROM organizations o JOIN memberships m ON m.org_id=o.id WHERE m.user_id=${u.id} ORDER BY o.id`)).rows,channels:(await db.execute(sql`SELECT c.* FROM channels c JOIN memberships m ON m.org_id=c.org_id WHERE m.user_id=${u.id} ORDER BY c.id`)).rows}})
+ const organizations=(await db.execute(sql`SELECT o.*,m.role FROM organizations o JOIN memberships m ON m.org_id=o.id WHERE m.user_id=${u.id} ORDER BY o.id`)).rows
+ const canManageAiCatalog=organizations.every(org=>org.role==='admin') && await administersAllOrganizations(db,new Set(organizations.map(org=>org.id)))
+ return {user:u,organizations,canManageAiCatalog,templates:(await db.execute(sql`SELECT t.* FROM channel_templates t JOIN memberships m ON m.org_id=t.org_id WHERE m.user_id=${u.id}`)).rows,rubrics:(await db.execute(sql`SELECT r.* FROM editorial_rubrics r JOIN memberships m ON m.org_id=r.org_id WHERE m.user_id=${u.id} ORDER BY r.name`)).rows,channels:(await db.execute(sql`SELECT c.* FROM channels c JOIN memberships m ON m.org_id=c.org_id WHERE m.user_id=${u.id} ORDER BY c.id`)).rows}})
 const logoRaster=z.object({
   width:z.number().int().min(1).max(384),height:z.number().int().min(1).max(384),
   pixels:z.base64().max(384*384*4*4/3)

@@ -1,3 +1,4 @@
+import {editorStep,editorTools} from './editor-sections.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
@@ -49,7 +50,8 @@ test('Редактор сохраняет точную цитату из баз�
       unexpected.push(path);return route.abort()
     })
     await page.goto(origin)
-    const dialog=page.getByRole('dialog')
+    const dialog=page.locator('.post-editor')
+    await editorStep(page,'Материалы')
     await dialog.getByText('Источники и расхождения · 1',{exact:true}).click()
     await dialog.getByText('Цитата из базы знаний организации',{exact:true}).click()
     await dialog.getByLabel('Найти фрагмент документа').fill('учёт')
@@ -71,6 +73,7 @@ test('Редактор сохраняет точную цитату из баз�
     const sources=await page.evaluate(()=>window.saved.sources)
     assert.equal(sources[0].excerpt,'Ручная цитата')
     assert.deepEqual(sources[1],{id:sources[1].id,url:'/api/organizations/parks/knowledge-documents/'+row.documentId+'/revisions/4/pages/2',...evidence})
+    await editorTools(page)
     await dialog.getByRole('group',{name:'Источники для локального ИИ'}).getByLabel(new RegExp(row.snippet)).check()
     await expect(dialog.getByLabel(/Только локальный ИИ/)).toBeDisabled()
     await dialog.getByRole('button',{name:'Получить рецензию'}).click()

@@ -17,7 +17,10 @@ test('База знаний загружает проверенный файл, 
       import {createRoot} from 'react-dom/client'
       import {KnowledgeDocuments} from './KnowledgeDocuments.jsx'
       const organizations=[{id:'parks',name:'ООПТ',role:'editor'},{id:'ministry',name:'Минприроды',role:'viewer'}]
-      createRoot(document.querySelector('main')).render(React.createElement(KnowledgeDocuments,{organization:'all',organizations}))
+      const root=createRoot(document.querySelector('main'))
+      function render(){root.render(React.createElement(KnowledgeDocuments,{organization:'all',organizations,section:location.hash}))}
+      window.addEventListener('hashchange',render)
+      render()
     `},
   }],build:{write:false,lib:{entry,name:'KnowledgeFixture',formats:['iife']}}})
   const script=bundle[0].output.find(item=>item.type==='chunk').code
@@ -56,7 +59,6 @@ test('База знаний загружает проверенный файл, 
     clean=true
 
     await expect(page.getByText('наблюдения.xlsx · Доступен для индексации')).toBeVisible()
-    await page.getByRole('button',{name:'Выбрать загруженный файл'}).click()
     await expect(page.getByLabel('Проверенный файл')).toHaveValue(assetId)
     await expect(page.getByLabel('Название документа')).toHaveValue('наблюдения')
     await page.getByLabel('Название документа').fill('Отчёт')

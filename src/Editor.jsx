@@ -20,7 +20,7 @@ import {DeferredAiRequests, PublicAiPermission, confirmPublicAi} from './Deferre
 import {PlacementStatistics} from './PlacementStatistics'
 import {PlacementEdits} from './PlacementEdits'
 import {ManualPlacement,PostDeliveries} from './Delivery'
-import ChannelFiles,{makePackage,PackageOriginals} from './ChannelFiles'
+import ChannelFiles,{ChannelPackage,makePackage,PackageOriginals} from './ChannelFiles'
 import {AssignmentFields,RevisionTask} from './RevisionTasks'
 import VideoExport from './VideoExport'
 import {adaptationChanges} from './editorial-fields'
@@ -29,7 +29,7 @@ import CoverExport from './CoverExport'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { pendingSave, replaySave, writeRecovery } from './editor-recovery'
 import { api } from './Access'
-import { Bold, BookOpen, ChevronDown, Copy, Eye, ImagePlus, Italic, List, Settings2, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bold, BookOpen, CalendarDays, CheckCheck, Copy, FileText, ImagePlus, Italic, List, Paperclip, Settings2, Sparkles } from 'lucide-react'
 import {channelNames,channelNetwork} from './channel-address'
 import { platforms, statuses, todayKey } from './calendar'
 import { effectivePlatformFiles, materialFormats, telegramCaption, plainText, publicationText, postPlatforms, renderTemplate, resizeImage, seriesLayout, templateFor, templateKey } from './editor-data'
@@ -385,11 +385,20 @@ function MaterialSources({publicSearchSubject,organization,items,note,onItems,on
     {note.trim() && <p className="text-amber-800">Есть расхождение в источниках</p>}
   </details>
 }
-export default function Editor({recovery, revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
-  const dialog = useRef(null)
+export default function Editor({manualFocus, leaveEditorRef, recovery, revisionTask, workspace, materials, post, onTemplateSaved, onWorkflow, onClose, onSave, onDelete }) {
+  const pageRef = useRef(null)
   const replaceDialog = useRef(null)
-  const previewHeading = useRef(null)
-  const titleInput = useRef(null)
+  const pendingExit = useRef(null)
+  const sectionButtons = useRef({})
+  const [section,setSection] = useState(() => manualFocus?.current?.material===post ? 'publish' : 'text')
+  const sections = [
+    ['text','Текст',FileText], ['media','Материалы',Paperclip],
+    ['plan','Планирование',CalendarDays], ['publish','Публикация',CheckCheck],
+  ]
+  function goToSection(id,focus=false) {
+    setSection(id)
+    if(focus) requestAnimationFrame(()=>sectionButtons.current[id]?.focus())
+  }
   const textArea = useRef(null)
   const request = useRef(null)
   const [original] = useState(() => ({ ...post, platforms: postPlatforms(post),
@@ -411,8 +420,12 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const [discardPrompt, setDiscardPrompt] = useState(false)
   const closing = useRef(false)
   const attention = useRef(null)
+  const lastEditorControl = useRef(null)
   useEffect(()=>{
-    if(discardPrompt || conflict || needsLogin)attention.current?.scrollIntoView({block:'nearest'})
+    if(discardPrompt || conflict || needsLogin){
+      attention.current?.scrollIntoView({block:'nearest'})
+      attention.current?.querySelector('input,button')?.focus({preventScroll:true})
+    }
   },[discardPrompt,conflict,needsLogin])
   function checkpoint(value) {
     const {id, revision, snapshot, attempt} = storage.current
@@ -453,7 +466,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         await send(record.attempt,true)
         if(snapshot===record.snapshot){
           if(!background)onClose()
-          else setSaveState('Сохранено на сервере')
+          else if (JSON.stringify(latestDraft.current)===snapshot) setSaveState('Сохранено на сервере')
           return
         }
       }
@@ -462,7 +475,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       record.attempt={id:crypto.randomUUID(),draft:value}
       checkpoint(latestDraft.current)
       await send(record.attempt,background)
-      if (background) setSaveState('Сохранено на сервере')
+      if (background && JSON.stringify(latestDraft.current)===snapshot) setSaveState('Сохранено на сервере')
     })
     const settled = operation.finally(() => { record.pending-- })
     record.tail = settled.catch(error => {
@@ -473,7 +486,15 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   }
   useEffect(() => {
     if (!storage.current.pending && !storage.current.attempt && JSON.stringify(draft) === storage.current.snapshot) return
-    if (conflict || needsLogin || !draft.title.trim() || !draft.platforms.length) return
+    if (conflict || needsLogin) return
+    if (!storage.current.attempt && JSON.stringify(draft)===storage.current.snapshot) {
+      setSaveState(storage.current.revision?'Сохранено на сервере':'')
+      return
+    }
+    if (!draft.title.trim() || !draft.platforms.length) {
+      setSaveState(!draft.title.trim()?'Введите заголовок для сохранения':'Выберите площадку в разделе «Планирование»')
+      return
+    }
     setSaveState('Есть несохранённые изменения')
     const timer = setTimeout(() => {
       if (!closing.current) persist(draft, true).catch(error => setSaveState(error.message))
@@ -510,8 +531,10 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     await persist(draft,true)
     return storage.current.id
   }
-  async function closeEditor() {
+  async function closeEditor(destination) {
     if (closing.current || uploading || busy) return
+    lastEditorControl.current = document.activeElement
+    pendingExit.current = typeof destination==='function' ? destination : onClose
     closing.current = true
     setBusy('save')
     try {
@@ -523,9 +546,14 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         }
         await persist(draft,true)
       }
-      onClose()
+      pendingExit.current()
     } catch (error) { tell(error.message,true) } finally { closing.current = false; setBusy('') }
   }
+  useLayoutEffect(()=>{
+    if (!leaveEditorRef) return
+    leaveEditorRef.current=closeEditor
+    return ()=>{ if(leaveEditorRef.current===closeEditor)leaveEditorRef.current=null }
+  })
   const role=workspace.organizations.find(org=>org.id===draft.organization)?.role
   const canApprove=['admin','approver'].includes(role)
   const personalDraft=role==='admin' && draft.status==='draft' && (!post.id || post.status==='draft')
@@ -537,8 +565,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
     try{
       if(action.kind==='mark_ready'){
         await persist(draft,true)
-        await onWorkflow(action,storage.current.material)
-      }else await onWorkflow(action)
+        await onWorkflow(action,storage.current.material,current)
+      }else await onWorkflow(action,post,current)
     }catch(error){tell(error.message,true)}
     finally{workflowPending.current=false;setBusy('')}
   }
@@ -549,7 +577,10 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   const [templateScope, setTemplateScope] = useState('')
   const [templatePanel, setTemplatePanel] = useState(false)
   const [templateDrafts,setTemplateDrafts]=useState({})
-  const [current, setCurrent] = useState(draft.platforms[0])
+  const [current, setCurrent] = useState(()=>{
+    const resume=manualFocus?.current
+    return resume?.material===post && draft.platforms.includes(resume.platform)?resume.platform:draft.platforms[0]
+  })
   const [editing, setEditing] = useState('base')
   const [busy, setBusy] = useState('')
   const [aiSourceIds,setAiSourceIds]=useState([])
@@ -599,10 +630,12 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   }
 
   useEffect(() => {
-    const element = dialog.current
-    element.showModal()
-    titleInput.current?.focus({preventScroll:true})
-    return () => { request.current?.abort(); element.close() }
+    const element = pageRef.current
+    if(manualFocus?.current?.material===post){
+      manualFocus.current=null
+      element.querySelector('#manual-publication-title')?.focus()
+    }else element.querySelector('#editor-title')?.focus({preventScroll:true})
+    return () => request.current?.abort()
   }, [])
 
   async function copyForPublication(value,formatted) {
@@ -680,34 +713,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
       try{await publicSearchSubject()}catch(error){return tell(error.message,true)}
       allowExternal=true
     }
-    const controller = new AbortController()
-    request.current = controller
-    setBusy(action)
-    tell('')
-    try {
-      const response = await fetch('/api/editor-ai', {
-        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1',Prefer:'respond-async' },
-        body: JSON.stringify({ organization:draft.organization, action, ...(storage.current.revision?{materialId:storage.current.id}:{}), sourceCapacity:Math.min(8,30-(draft.sources?.length??0)), ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
-      })
-      let result = await response.json()
-      if (!response.ok) throw new Error(result.error)
-      if(controller.signal.aborted)return
-      if(response.status===202 && result.deferred && result.id) {
-        setQueuedAi({organization:draft.organization,id:result.id})
-        tell('Запрос поставлен в очередь. Можно оставить редактор открытым для применения ответа.')
-        const id=result.id
-        const url='/api/organizations/'+encodeURIComponent(draft.organization)+'/deferred-ai/'+id
-        for(let attempt=0;attempt<48;attempt++){
-          await new Promise(resolve=>setTimeout(resolve,2500))
-          if(controller.signal.aborted || latestDraft.current!==draft)return
-          const poll=await fetch(url,{signal:controller.signal,credentials:'same-origin'})
-          if(!poll.ok)throw Error('Не удалось получить состояние фонового задания')
-          const job=await poll.json()
-          if(job.state==='done'){result=job.result;break}
-          if(['failed','cancelled','paused'].includes(job.state)){tell('Проверьте состояние запроса в очереди.');return}
-        }
-        if(result.deferred){tell('Запрос продолжает выполняться. Ответ будет в очереди.');return}
-      }
+    function applyResult(result) {
       if(latestDraft.current!==draft) {
         tell('Материал изменился во время запроса. Для текущей версии запросите ответ ещё раз.')
         return
@@ -736,16 +742,35 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
           const details=changed.map(r=>r.channel+' · '+[r.missing.length?'утрачено '+r.missing.join(', '):'',r.added.length?'добавлено '+r.added.join(', '):''].filter(Boolean).join(' / ')).join('; ')
           return tell('Адаптация требует исправления защищённых фактов. '+details,true)
         }
-        const hashtags=result.hashtags.join(' ')||draft.hashtags
+        const hashtags=(result.hashtags || []).join(' ')||draft.hashtags
         setAdaptation({source:draft,versions:makeVersions(result.body,result.versions,hashtags),hashtags,attribution})
         return
       }
-      const hashtags = result.hashtags.join(' ') || draft.hashtags
+      const hashtags = (result.hashtags || []).join(' ') || draft.hashtags
       setDraft((previous) => ({ ...previous, ...attribution, hashtags,
         ...(action === 'generate' ? {body:result.body,sources:mergedSources,generatedCitations:(result.citations??[]).map(({quote,source})=>({quote,sourceId:source?usedSources[source-1]?.id:null}))}: {}),
         ...(action === 'hashtags' ? {} : { versions: { ...makeVersions(result.body, result.versions, hashtags), ...previous.versions } }),
       }))
       tell(action === 'hashtags' ? 'Хештеги добавлены в отдельное поле.' : 'Обработка завершена. Ранее подготовленные версии сохранены.')
+    }
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(action)
+    tell('')
+    try {
+      const response = await fetch('/api/editor-ai', {
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', 'x-editor-request':'1',Prefer:'respond-async' },
+        body: JSON.stringify({ organization:draft.organization, action, ...(storage.current.revision?{materialId:storage.current.id}:{}), sourceCapacity:Math.min(8,30-(draft.sources?.length??0)), ...(materialContext?{materialContext}:{}), ...(allowExternal?{allowExternal:true}:{}), title: draft.title.trim(), category: draft.tag, body: fragment ? text.slice(fragment.start,fragment.end) : action === 'review' ? text : draft.body, channels: (fragment || action === 'review') && current ? [current] : draft.platforms, evidence:evidence.map(({date,excerpt,knowledgeRef})=>({date,excerpt,...(knowledgeRef?{knowledgeRef}:{})})), sourceConflict:draft.sourceConflict ?? '' }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error)
+      if(controller.signal.aborted)return
+      if(response.status===202 && result.deferred && result.id) {
+        setQueuedAi({organization:draft.organization,id:result.id,source:draft,target:targetVersion,applyResult})
+        tell('Запрос в очереди. Готовый ответ можно открыть в этом разделе.')
+        return
+      }
+      applyResult(result)
     } catch (error) {
       if (!controller.signal.aborted) tell(error instanceof SyntaxError ? 'Сервис ИИ недоступен. Проверьте подключение к серверу.' : error.message, true)
     } finally {
@@ -812,34 +837,36 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
   }
 
   return (
-    <dialog ref={dialog} className="editor post-editor" aria-labelledby="editor-title"
-      onCancel={(event) => { event.preventDefault(); closeEditor() }}>
+    <section ref={pageRef} className="post-editor editor-page" aria-labelledby="editor-title">
       <form onSubmit={submit} inert={busy==='workflow' || undefined}>
-        <header className="flex items-center justify-between gap-3">
-          <div className="editor-heading"><span className="editor-mark"><BookOpen size={20} aria-hidden="true"/></span><h2 id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h2></div>
-          <div className="editor-header-actions"><label className="editor-index">
-            <select aria-label="Перейти к разделу редактора" value="" onChange={event=>{
-              const control=dialog.current.querySelector('#'+event.target.value)
-              control?.focus({preventScroll:true})
-              control?.scrollIntoView({block:'start'})
-            }}>
-              <option value="" disabled>Разделы</option><option value="post-text">Текст поста</option>
-              <option value="editor-publication">Параметры публикации</option><option value="editor-revision">Редактура</option>
-              <option value="editor-facts">Факты и источники</option><option value="editor-media">Медиа</option>
-              <option value="editor-schedule">Сроки публикации</option><option value="editor-preview">Предпросмотр</option>
-            </select><ChevronDown size={14} aria-hidden="true"/></label>
-          <button type="button" className="editor-preview-jump secondary" onClick={()=>previewHeading.current?.focus()} aria-label="К предпросмотру" title="К предпросмотру"><Eye size={18} aria-hidden="true"/></button>
-          <button type="button" className="icon-button" aria-label="Закрыть" onClick={closeEditor}><X size={19} /></button></div>
+        <header className="editor-page-header">
+          <div className="editor-page-title">
+            <button type="button" className="editor-back" onClick={()=>closeEditor()} aria-label="Закрыть редактор"><ArrowLeft size={16} aria-hidden="true"/>Назад</button>
+            <h1 tabIndex={-1} id="editor-title">{post.id ? 'Редактировать пост' : 'Новый пост'}</h1>
+          </div>
+          <button className="primary editor-save" type="submit" disabled={conflict || !draft.title.trim() || !current || Boolean(busy) || uploading || (post.id && !dirty)}>Сохранить</button>
         </header>
-        <div className="editor-scroll">
-        <div className="editor-layout">
-          <fieldset className="fields editor-fields" disabled={Boolean(busy)}>
-            <label className="wide editor-title-field">Заголовок<input {...field('title')} ref={titleInput} required maxLength={180} placeholder="Тема публикации" /></label>
+        <nav className="editor-steps" aria-label="Разделы редактора">
+          {sections.map(([id,label,Icon])=><button key={id} type="button" ref={node=>{sectionButtons.current[id]=node}}
+            aria-controls={'editor-step-'+id} aria-current={section===id?'step':undefined}
+            onClick={()=>goToSection(id)}><Icon size={17} aria-hidden="true"/>{label}</button>)}
+        </nav>
+        <div className="editor-feedback" role={feedback.error ? 'alert' : 'status'} data-error={feedback.error}>
+          {busy ? 'Выполняется операция…' : uploading ? 'Загружаем файл…' : feedback.message || saveState}
+        </div>
+        <div className="editor-work-area" data-section={section}>
+          <fieldset className="fields editor-fields" id="editor-step-text" hidden={section!=='text'} disabled={Boolean(busy)}>
+            <label className="wide editor-title-field">Заголовок<input {...field('title')} required maxLength={180} placeholder="Тема публикации" /></label>
             <div className="wide text-edit">
               <div className="text-edit-heading">
                 <label htmlFor="post-text">Текст поста</label>
-                <select aria-label="Редактируемая версия" value={editing} onChange={(event) => setEditing(event.target.value)}>
-                  <option value="base">Общий текст</option>{current && <option value="channel">Версия для {names[current]}</option>}
+                <select aria-label="Редактируемая версия" value={editing==='base'?'base':current} onChange={event=>{
+                  const value=event.target.value
+                  setEditing(value==='base'?'base':'channel')
+                  if(value!=='base')setCurrent(value)
+                }}>
+                  <option value="base">Общий текст</option>
+                  {draft.platforms.map(key=><option key={key} value={key}>Версия для {names[key]}</option>)}
                 </select>
               </div>
               <div className="format-bar" aria-label="Форматирование">
@@ -849,41 +876,15 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               </div>
               <textarea id="post-text" ref={textArea} value={text} onChange={(event) => setText(event.target.value)} rows={6} placeholder="Введите текст публикации" />
             </div>
-            <h3 className="wide editor-group-title" id="editor-publication" tabIndex={-1}>Параметры публикации</h3>
-            <label className="wide">Организация<select value={draft.organization} onChange={event=>{
-              const organization=event.target.value
-              const allowed=workspace.channels.filter(channel=>channel.org_id===organization).map(channel=>channel.platform)
-              const selected=draft.platforms.filter(key=>allowed.includes(key))
-              const localRubric=workspace.rubrics.find(row=>row.org_id===organization && row.name===draft.tag && row.state==='active')
-              const tag=localRubric?.name ?? ''
-              setDraft(previous=>({...previous,organization,lastEditorialContext:undefined,platforms:selected,tag,rubricSignature:localRubric?.signature ?? ''}))
-              setTemplateScope('')
-              if(!selected.includes(current)){setCurrent(selected[0]);setEditing('base')}
-            }} disabled={uploading || Boolean(busy) || draft.sources?.some(item=>item.knowledgeRef || item.snapshotId) ||
-              Object.values(draft.aiReviews ?? {}).some(record=>record.evidence?.some(item=>item.knowledgeRef || item.snapshotId)) || Object.values(draft.channelFiles ?? {}).some(files=>files.length) || Boolean(draft.imageAssetId) || Boolean(storage.current.revision) || storage.current.pending > 0}>{workspace.organizations.map(o=>[o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-            <fieldset className="wide" disabled={uploading}>
-              <legend>Площадки</legend>
-              <div className="flex flex-wrap gap-2">
-                {Object.entries(channelNames(workspace.channels,draft.organization,platforms)).map(([key, label]) => <label key={key} className="channel-choice">
-                  <input type="checkbox" checked={draft.platforms.includes(key)} onChange={() => togglePlatform(key)} />
-                  <span className={`platform ${channelNetwork(key)}`}>{label}</span>
-                </label>)}
-              </div>
-              {!draft.platforms.length && <small>Выберите хотя бы одну площадку</small>}
-            </fieldset>
-            <label>Рубрика<select value={draft.tag} onChange={event=>{const tag=event.target.value; setDraft(previous=>({...previous,tag,rubricSignature:orgRubrics.find(row=>row.name===tag)?.signature || ''}))}}><option value="">Выбрать рубрику</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}</select></label>
-            <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
-              <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
-            </select></label>
-            <label>Статус<select {...field('status')}>{Object.entries(statuses).filter(([key])=>['draft','review',draft.status].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-            <h3 className="wide editor-group-title" id="editor-revision" tabIndex={-1}>Редактура</h3>
+            <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
+            <details className="wide editor-writing-tools"><summary>Инструменты редактуры и ИИ</summary>
+              <div className="fields">
             {draft.editorialBrief!==undefined && <label className="wide">Редакционное задание<textarea {...field('editorialBrief')} rows={3} maxLength={4000}/></label>}
             {!draft.date && <details><summary>Развитие идеи</summary><FieldList kind="idea" value={draft.ideaDetails||{}} onChange={v=>update('ideaDetails',v)}/></details>}
             <StructureFields key={'structure-'+draft.organization} data={catalog} draft={draft} current={current} updateBody={(body,strictStructure)=>setDraft(prev=>({...prev,body,strictStructure}))}/>
             <DisclosurePolicy id={storage.current.id} revision={storage.current.revision} draft={draft} canDecide={workspace.organizations.some(org=>org.id===draft.organization && ['admin','approver'].includes(org.role))}
               onChange={(dataClass,sensitivityFlags)=>setDraft(prev=>({...prev,dataClass,sensitivityFlags}))}/>
-            <MaterialPreparation draft={draft} update={update}/>
-            <DeferredAiRequests organization={draft.organization} queued={queuedAi}/>
+            <DeferredAiRequests organization={draft.organization} queued={queuedAi} applyDisabled={queuedAi?.source!==draft || queuedAi?.target!==targetVersion || Boolean(busy)}/>
             {adaptation&&<section className="wide"><h3>Сверка адаптации</h3><p>Проверьте имена, действие, участников, время и смысл по исходнику и подтверждённым фактам.</p>
               <strong>Исходник</strong><pre className="whitespace-pre-wrap">{adaptation.source.body}</pre>
               {(adaptation.source.facts||[]).filter(f=>f.verified).map(f=><p key={f.id}>{f.claim}</p>)}
@@ -947,6 +948,39 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               }}>Применить шаблоны</button>
               {current && draft.versions[current] !== undefined && <button type="button" className="secondary" disabled={!draft.body.trim()} onClick={()=>replaceDialog.current.showModal()}>Пересобрать для {names[current]}</button>}
             </div>
+              </div>
+            </details>
+          </fieldset>
+          <fieldset className="fields editor-fields" id="editor-step-media" hidden={section!=='media'} disabled={Boolean(busy)}>
+            <h2 className="wide editor-group-title">Изображения и файлы</h2>
+            <div className="wide editor-media">
+              <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>
+              {reusableImages.size>0 && <label>Фото из материалов организации
+                <select value="" disabled={uploading} onChange={event=>reuseImage(event.target.value)}>
+                  <option value="">Выбрать материал</option>
+                  {Array.from(reusableImages,([id,material])=><option key={id} value={id}>{material.title}</option>)}
+                </select>
+              </label>}
+              {draft.image && <CoverExport brandColor={brandColor} key={draft.organization} org={draft.organization} admin={workspace.organizations.find(o=>o.id===draft.organization)?.role==='admin'} image={draft.image} title={draft.title}/>}
+              {draft.image && <button type="button" className="secondary" disabled={uploading} onClick={() => setDraft(previous=>({...previous,image:'',imageAssetId:null}))}>Убрать изображение</button>}
+              {(draft.intakeAssetIds ?? (draft.intakeAssetId?[draft.intakeAssetId]:[])).map((id,index)=><section key={id} aria-label={'Вложение входящей темы '+(index+1)}>
+                <strong>Вложение входящей темы {index+1}</strong>
+                <OriginalFile id={id} references={draft.imageReferences} channel={current} channelFiles={draft.channelFiles?.[current] ?? []}
+                  onAttach={attachChannelFile} disabled={uploading || Boolean(busy)}/>
+                <IntakeRecognition id={id} onAppend={value=>setDraft(previous=>({...previous,body:[previous.body,value].filter(Boolean).join('\n\n')}))}/>
+              </section>)}
+              {draft.imageAssetId && current && <PhotoVariant key={draft.imageAssetId+'/'+current} sourceId={draft.imageAssetId}
+                channel={current} files={draft.channelFiles?.[current] ?? []} onAttach={attachChannelFile} disabled={uploading || Boolean(busy)}/>}
+              {draft.imageAssetId && <OriginalFile key={draft.imageAssetId} id={draft.imageAssetId} references={draft.imageReferences}/>}
+            </div>
+            {draft.platforms.length>1 && <label className="wide">Вложения площадки<select value={current || ''} onChange={event=>setCurrent(event.target.value)}>{draft.platforms.map(key=><option key={key} value={key}>{names[key]}</option>)}</select></label>}
+            {current && <ChannelFiles savePackageDraft={savePackageDraft} onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} label={names[current]} upload={uploadOriginal}
+              uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
+              onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
+            <VisualProject brand={catalog?.settings.find(s=>s.kind==='profile')?.value} key={'visual-'+draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
+            <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>
+            <ImageReferences publicSearchSubject={publicSearchSubject} key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
+              onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
             <h3 className="wide editor-group-title" id="editor-facts" tabIndex={-1}>Факты и источники</h3>
             <IntakeScenario draft={draft} id={storage.current.id} revision={()=>storage.current.revision} save={()=>persist(draft,true)}/>
             <LinkedProductionFacts organization={draft.organization} materialId={post.id} sources={draft.sources ?? []}
@@ -977,36 +1011,39 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             <MaterialSources publicSearchSubject={publicSearchSubject} topic={[draft.title,draft.body].filter(Boolean).join(' ').slice(0,500)} key={'sources-'+draft.organization} organization={draft.organization} items={draft.sources ?? []} note={draft.sourceConflict ?? ''}
               onItems={items=>setDraft(previous=>({...previous,sources:items,facts:(previous.facts ?? []).map(fact=>
                 fact.sourceId && !items.some(item=>item.id===fact.sourceId)?{...fact,sourceId:'',verified:false}:fact)}))} onNote={note=>update('sourceConflict',note)} resolution={draft.sourceResolution} onResolution={v=>update('sourceResolution',v)}/>
-            <label className="wide">Хештеги<input {...field('hashtags')} placeholder="#природа #экопросвещение" /></label>
-            <h3 className="wide editor-group-title" id="editor-media" tabIndex={-1}>Медиа</h3>
-            <VisualProject brand={catalog?.settings.find(s=>s.kind==='profile')?.value} key={'visual-'+draft.organization} draft={draft} update={update} onAttach={attachChannelFile}/>
-            <VideoStoryboard scenes={draft.videoStoryboard} update={rows=>update('videoStoryboard',rows)}/>
-            <ImageReferences publicSearchSubject={publicSearchSubject} key={'images-'+draft.organization} organization={draft.organization} items={draft.imageReferences ?? []}
-              onAttach={current ? file=>attachChannelFile(current,file):undefined} onChange={items=>update('imageReferences',items)}/>
-            <div className="wide editor-media">
-              <label><span className="flex items-center gap-1.5"><ImagePlus size={16} />Изображение</span><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" disabled={uploading} onChange={upload} /></label>
-              {reusableImages.size>0 && <label>Фото из материалов организации
-                <select value="" disabled={uploading} onChange={event=>reuseImage(event.target.value)}>
-                  <option value="">Выбрать материал</option>
-                  {Array.from(reusableImages,([id,material])=><option key={id} value={id}>{material.title}</option>)}
-                </select>
-              </label>}
-              {draft.image && <CoverExport brandColor={brandColor} key={draft.organization} org={draft.organization} admin={workspace.organizations.find(o=>o.id===draft.organization)?.role==='admin'} image={draft.image} title={draft.title}/>}
-              {draft.image && <button type="button" className="secondary" disabled={uploading} onClick={() => setDraft(previous=>({...previous,image:'',imageAssetId:null}))}>Убрать изображение</button>}
-              {(draft.intakeAssetIds ?? (draft.intakeAssetId?[draft.intakeAssetId]:[])).map((id,index)=><section key={id} aria-label={'Вложение входящей темы '+(index+1)}>
-                <strong>Вложение входящей темы {index+1}</strong>
-                <OriginalFile id={id} references={draft.imageReferences} channel={current} channelFiles={draft.channelFiles?.[current] ?? []}
-                  onAttach={attachChannelFile} disabled={uploading || Boolean(busy)}/>
-                <IntakeRecognition id={id} onAppend={value=>setDraft(previous=>({...previous,body:[previous.body,value].filter(Boolean).join('\n\n')}))}/>
-              </section>)}
-              {draft.imageAssetId && current && <PhotoVariant key={draft.imageAssetId+'/'+current} sourceId={draft.imageAssetId}
-                channel={current} files={draft.channelFiles?.[current] ?? []} onAttach={attachChannelFile} disabled={uploading || Boolean(busy)}/>}
-              {draft.imageAssetId && <OriginalFile key={draft.imageAssetId} id={draft.imageAssetId} references={draft.imageReferences}/>}
-            </div>
-            <h3 className="wide editor-group-title" id="editor-schedule" tabIndex={-1}>Сроки публикации</h3>
+          </fieldset>
+          <fieldset className="fields editor-fields" id="editor-step-plan" hidden={section!=='plan'} disabled={Boolean(busy)}>
+            <h2 className="wide editor-group-title">Где и когда выйдет пост</h2>
+            <label className="wide">Организация<select value={draft.organization} onChange={event=>{
+              const organization=event.target.value
+              const allowed=workspace.channels.filter(channel=>channel.org_id===organization).map(channel=>channel.platform)
+              const selected=draft.platforms.filter(key=>allowed.includes(key))
+              const localRubric=workspace.rubrics.find(row=>row.org_id===organization && row.name===draft.tag && row.state==='active')
+              const tag=localRubric?.name ?? ''
+              setDraft(previous=>({...previous,organization,lastEditorialContext:undefined,platforms:selected,tag,rubricSignature:localRubric?.signature ?? ''}))
+              setTemplateScope('')
+              if(!selected.includes(current)){setCurrent(selected[0]);setEditing('base')}
+            }} disabled={uploading || Boolean(busy) || draft.sources?.some(item=>item.knowledgeRef || item.snapshotId) ||
+              Object.values(draft.aiReviews ?? {}).some(record=>record.evidence?.some(item=>item.knowledgeRef || item.snapshotId)) || Object.values(draft.channelFiles ?? {}).some(files=>files.length) || Boolean(draft.imageAssetId) || Boolean(storage.current.revision) || storage.current.pending > 0}>{workspace.organizations.map(o=>[o.id,o.name]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+            <fieldset className="wide" disabled={uploading}>
+              <legend>Площадки</legend>
+              <div className="flex flex-wrap gap-2">
+                {Object.entries(channelNames(workspace.channels,draft.organization,platforms)).map(([key, label]) => <label key={key} className="channel-choice">
+                  <input type="checkbox" checked={draft.platforms.includes(key)} onChange={() => togglePlatform(key)} />
+                  <span className={`platform ${channelNetwork(key)}`}>{label}</span>
+                </label>)}
+              </div>
+              {!draft.platforms.length && <small>Выберите хотя бы одну площадку</small>}
+            </fieldset>
+            <label>Дата публикации<input {...field('date')} type="date" /><small>Без даты пост попадёт в банк идей</small></label>
+            <label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
+            <label>Рубрика<select value={draft.tag} onChange={event=>{const tag=event.target.value; setDraft(previous=>({...previous,tag,rubricSignature:orgRubrics.find(row=>row.name===tag)?.signature || ''}))}}><option value="">Выбрать рубрику</option>{rubrics.map((tag) => <option key={tag}>{tag}</option>)}</select></label>
+            <label>Формат материала<select aria-label="Формат материала" {...field('format')}>
+              <option value="">Без формата</option>{[...new Set([...materialFormats,draft.format].filter(Boolean))].map(value=><option key={value}>{value}</option>)}
+            </select></label>
+            <label>Статус<select {...field('status')}>{Object.entries(statuses).filter(([key])=>['draft','review',draft.status].includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
             <label><input type="checkbox" checked={Boolean(draft.planningLocked)} disabled={['ready','published'].includes(post.status)}
               onChange={event=>setDraft(previous=>({...previous,planningLocked:event.target.checked}))}/> Закрепить от автопланирования</label>
-            <label>Дата публикации<input {...field('date')} type="date" /><small>Без даты пост попадёт в банк идей</small></label>
             {draft.seriesAssigneeLogin && <p className="wide">Ответственный за выпуск серии · {draft.seriesAssigneeLogin}</p>}
             <details className="wide"><summary>Событие и редакционные сроки</summary>
               <div className="fields">
@@ -1020,11 +1057,11 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 return <fieldset key={key}><legend>{names[key]||key}</legend><label>Дата канала<input type="date" value={slot?.date||''} onChange={e=>{
                   const next={...schedule};if(e.target.value)next[key]={date:e.target.value,time:slot?.time||draft.time||'09:00'};else delete next[key];update('channelSchedule',next)
                 }}/></label>{slot&&<label>Время канала (МСК)<input type="time" value={slot.time} onChange={e=>{if(e.target.value)update('channelSchedule',{...schedule,[key]:{...slot,time:e.target.value}})}}/></label>}</fieldset>})}
-            </details><label>Время (МСК)<input {...field('time')} type="time" disabled={!draft.date} /></label>
+            </details>
           </fieldset>
-          <aside className="preview-pane" aria-label="Предпросмотр поста">
-            <div className="preview-heading"><h3 id="editor-preview" ref={previewHeading} tabIndex={-1}>Предпросмотр</h3>
-              <button type="button" className="editor-preview-jump secondary" onClick={()=>textArea.current?.focus()}>К тексту</button>
+          <div className="editor-publication-view" id="editor-step-publish" hidden={section!=='publish'}>
+          <section className="preview-pane" aria-label="Предпросмотр поста">
+            <div className="preview-heading"><h3 id="editor-preview" tabIndex={-1}>Предпросмотр</h3>
               <label>Экран<select value={previewWidth} onChange={e=>setPreviewWidth(e.target.value)}><option value="auto">По панели</option><option value="mobile">360 пикселей</option><option value="desktop">680 пикселей</option></select></label>
               <button type="button" className="icon-button" aria-pressed={templatePanel} aria-label="Настроить шаблоны" onClick={() => setTemplatePanel(!templatePanel)}><Settings2 size={18} /></button>
             </div>
@@ -1056,26 +1093,6 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               </div>
             </article> : <p>Выберите площадку для предпросмотра.</p>}
             </div>
-            {current && <section className="manual-publication" aria-labelledby="manual-publication-title">
-              <h4 id="manual-publication-title">Ручная публикация</h4>
-            {current && <div className="preview-copy-actions" role="group" aria-label={'Копирование для '+names[current]}>
-              <button type="button" aria-label={'Скопировать текст для '+names[current]} disabled={!copyText.trim()} onClick={()=>copyForPublication(copyText,false)}>
-                <Copy size={15} aria-hidden="true"/>Скопировать текст</button>
-              <button type="button" aria-label={'Скопировать с оформлением для '+names[current]} disabled={!copyText.trim()} onClick={()=>copyForPublication(copyText,true)}>С оформлением</button>
-            </div>}
-              {personalDraft && <button type="button" className="primary" disabled={!draft.title.trim() || !current || conflict || needsLogin || uploading || Boolean(busy)}
-                onClick={()=>workflow({kind:'mark_ready'})}>Отметить готовым к размещению</button>}
-              {canApprove && post.id && ['ready','published'].includes(post.status) && post.platforms.some(key=>
-                workspace.channels.some(ch=>ch.org_id===post.organization && ch.platform===key && !post.placed?.includes(ch.id))) &&
-                <p>Опубликуйте текст в канале, затем подтвердите размещение.</p>}
-              {canApprove && ['ready','published'].includes(post.status) && workspace.channels.filter(channel=>channel.org_id===post.organization && post.platforms.includes(channel.platform)).map(channel=>
-                <ManualPlacement key={channel.id} channel={channel} placed={post.placed?.includes(channel.id)}
-                  disabled={dirty || uploading || Boolean(busy)} workflow={workflow} primary={channel.platform===current}/>)}
-            </section>}
-            {current && <PreviewChecks post={post} dirty={dirty} draft={draft} platform={current} data={catalog} rubric={orgRubrics.find(r=>r.name===draft.tag)?.details}/>}
-            {current && <ChannelFiles savePackageDraft={savePackageDraft} onAttachVariant={attachChannelFile} key={current} draft={draft} platform={current} upload={uploadOriginal}
-              uploading={uploading} setUploading={setUploading} disabled={Boolean(busy)}
-              onChange={files=>setDraft(previous=>({...previous,channelFiles:{...previous.channelFiles,[current]:files}}))}/>}
             {channelNetwork(current) === 'telegram' && telegramMediaCount<=1 && telegramLength > 0 && <p className="length-note">
               {telegramLength <= (telegramCaptionMode ? 1024 : 4096) ? 'Длина ОК для Telegram' : 'Текст длиннее ориентира для Telegram'} · {telegramLength} / {telegramCaptionMode ? '1024 для подписи' : '4096 для сообщения'} <a href={telegramCaptionMode?'https://core.telegram.org/bots/api#sending-files':'https://core.telegram.org/bots/api#sendmessage'} target="_blank" rel="noreferrer">по Bot API</a>
             </p>}
@@ -1094,6 +1111,27 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
                 </li>
               })}</ol>
             </details>}
+          </section>
+          <section className="editor-publish-actions" aria-label="Размещение и проверка поста">
+            {current && <section className="manual-publication" aria-labelledby="manual-publication-title">
+              <h4 id="manual-publication-title" tabIndex={-1}>Ручная публикация</h4>
+              <div className="preview-copy-actions" role="group" aria-label={'Копирование для '+names[current]}>
+              <button type="button" aria-label={'Скопировать текст для '+names[current]} disabled={!copyText.trim()} onClick={()=>copyForPublication(copyText,false)}>
+                <Copy size={15} aria-hidden="true"/>Скопировать текст</button>
+              <button type="button" aria-label={'Скопировать с оформлением для '+names[current]} disabled={!copyText.trim()} onClick={()=>copyForPublication(copyText,true)}>С оформлением</button>
+              </div>
+              <ChannelPackage key={current} draft={draft} platform={current} label={names[current]} savePackageDraft={savePackageDraft} disabled={Boolean(busy) || uploading}/>
+              {personalDraft && <button type="button" className="primary" disabled={!draft.title.trim() || !current || conflict || needsLogin || uploading || Boolean(busy)}
+                onClick={()=>workflow({kind:'mark_ready'})}>Отметить готовым к размещению</button>}
+              {canApprove && post.id && ['ready','published'].includes(post.status) && post.platforms.some(key=>
+                workspace.channels.some(ch=>ch.org_id===post.organization && ch.platform===key && !post.placed?.includes(ch.id))) &&
+                <p>Опубликуйте текст в канале, затем подтвердите размещение.</p>}
+              {canApprove && ['ready','published'].includes(post.status) && workspace.channels.filter(channel=>channel.org_id===post.organization && post.platforms.includes(channel.platform)).map(channel=>
+                <ManualPlacement key={channel.id} channel={channel} placed={post.placed?.includes(channel.id)}
+                  disabled={dirty || uploading || Boolean(busy)} workflow={workflow} primary={channel.platform===current}/>)}
+            </section>}
+            {current && <PreviewChecks post={post} dirty={dirty} draft={draft} platform={current} data={catalog} rubric={orgRubrics.find(r=>r.name===draft.tag)?.details}/>}
+            <MaterialPreparation draft={draft} update={update}/>
             {post.id && <section className="mt-4 grid gap-2" aria-label="Согласование и размещение">
               {(personalDraft || (canApprove && post.status==='review')) && post.sourceConflict?.trim() && <p className="whitespace-pre-wrap text-amber-800">
                 <strong>Редактор отметил расхождение в сохранённой версии</strong><br/>{post.sourceConflict}
@@ -1113,7 +1151,16 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
               <WorkflowHistory post={post}/>
               {dirty && ['ready','review','published'].includes(post.status) && <small>Сохраните правки для проверки новой версии.</small>}
             </section>}
-          </aside>
+          </section>
+          </div>
+          {section!=='publish' && <aside className="editor-summary" aria-label="План публикации">
+            <h2>План публикации</h2>
+            <dl><div><dt>Организация</dt><dd>{workspace.organizations.find(org=>org.id===draft.organization)?.name}</dd></div>
+              <div><dt>Площадки</dt><dd>{draft.platforms.map(key=>names[key]).join(', ') || 'Выберите площадку'}</dd></div>
+              <div><dt>Дата</dt><dd>{draft.date ? new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',year:'numeric'}).format(new Date(draft.date+'T12:00:00'))+(draft.time?' · '+draft.time+' МСК':'') : 'Без даты · в банке идей'}</dd></div>
+              <div><dt>Статус</dt><dd>{statuses[draft.status] || draft.status}</dd></div></dl>
+            <button className="editor-next" type="button" onClick={()=>goToSection(section==='plan'?'publish':'plan',true)}>{section==='plan'?'Проверить публикацию':'Настроить размещение'}<ArrowRight size={15} aria-hidden="true"/></button>
+          </aside>}
         </div>
         {recoveryUnavailable && <p role="alert">Браузер не смог сохранить копию правок для восстановления. Оставьте вкладку открытой до сохранения на сервере.</p>}
         {needsLogin && <section ref={discardPrompt || conflict?undefined:attention} className="fields" aria-label="Продление сессии">
@@ -1135,14 +1182,13 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
         </section>}
         {discardPrompt && <section ref={attention} className="fields" aria-label="Несохранённые изменения">
           <p className="wide">Текущие изменения не сохранены. Закрыть редактор?</p>
-          <button className="secondary" type="button" onClick={() => setDiscardPrompt(false)}>Продолжить правку</button>
-          <button className="delete" type="button" onClick={()=>{writeRecovery(workspace.user.id, null);onClose()}}>Закрыть без сохранения</button>
+          <button className="secondary" type="button" onClick={() => {
+            setDiscardPrompt(false)
+            if (lastEditorControl.current?.isConnected) lastEditorControl.current.focus()
+          }}>Продолжить правку</button>
+          <button className="delete" type="button" onClick={()=>{writeRecovery(workspace.user.id, null);(pendingExit.current ?? onClose)()}}>Закрыть без сохранения</button>
         </section>}
-        </div>
         <footer>
-        <div className="editor-feedback" role={feedback.error ? 'alert' : 'status'} data-error={feedback.error}>
-          {busy ? 'Выполняется операция…' : uploading ? 'Загружаем файл…' : feedback.message || saveState}
-        </div>
 
           {storage.current.revision && <button className="delete" type="button" disabled={Boolean(busy)} onClick={async () => {
             if(!confirmDelete) return setConfirmDelete(true)
@@ -1153,10 +1199,7 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
           }}>
             {confirmDelete ? 'Подтвердить удаление' : 'Удалить пост'}
           </button>}
-          <div className="ml-auto flex gap-2">
-            <button className="secondary" type="button" onClick={closeEditor}>Закрыть редактор</button>
-            <button className="primary" type="submit" disabled={conflict || !draft.title.trim() || !current || Boolean(busy) || uploading || (post.id && !dirty)}>Сохранить</button>
-          </div>
+
         </footer>
       </form>
       <dialog ref={replaceDialog} onCancel={event=>event.stopPropagation()} className="replace-channel-dialog" aria-labelledby="replace-channel-title">
@@ -1168,7 +1211,8 @@ export default function Editor({recovery, revisionTask, workspace, materials, po
             replaceDialog.current.close()
             tell('Версия для '+names[current]+' обновлена.')
           }}>Заменить текст</button></div>
-      </dialog>    </dialog>
+      </dialog>
+    </section>
   )
 }
 

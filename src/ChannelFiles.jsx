@@ -7,6 +7,7 @@ import {useState} from 'react'
 import {zipSync,strToU8} from 'fflate'
 import {saveBlob} from './CarouselPanel'
 import {platforms} from './calendar'
+import {channelNetwork} from './channel-address'
 import {api} from './Access'
 import {detectSensitivity} from './sensitivity'
 import {plainText,publicationText,effectivePlatformFiles} from './editor-data'
@@ -67,9 +68,9 @@ export async function makePackage(post,platform,{approved=false,materialId=post.
   return separate?originals:null
 }
 
-export function PackageOriginals({files,platform}){
+export function PackageOriginals({files,platform,label=platforms[channelNetwork(platform)]??platform}){
   if(!files)return null
-  return <section aria-label={'Файлы комплекта для '+platforms[platform]}>
+  return <section aria-label={'Файлы комплекта для '+label}>
     <p>Текст и список файлов собраны в ZIP. Скачайте файлы в порядке размещения. Фотографии подготовлены без метаданных исходника.</p>
     <ol>{files.map((file,index)=><li key={file.name}>
       <a href={file.download} download>{index+1}. {file.originalName} · {(file.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:1})} МБ</a>
@@ -77,10 +78,40 @@ export function PackageOriginals({files,platform}){
   </section>
 }
 
-export default function ChannelFiles({draft,platform,savePackageDraft,onChange,onAttachVariant,upload,setUploading,uploading,disabled}) {
+export function ChannelPackage({draft,platform,label=platforms[channelNetwork(platform)]??platform,savePackageDraft,disabled,onPacking}){
+  const [manual,setManual]=useState(null)
+  const [packing,setPacking]=useState(false)
+  const [message,setMessage]=useState('')
+  const fileOrder=effectivePlatformFiles(draft,platform).map(file=>file.id).join(',')
+  async function download() {
+    setManual(null)
+    setPacking(true);onPacking?.(true);setMessage('')
+    try {
+      const approved=['ready','published'].includes(draft.status)
+      if(draft.dataClass==='restricted')throw new Error('Выпуск ограничен классом материала.')
+      const sensitive=detectSensitivity(publicationText(draft,platform)).length||draft.sensitivityFlags?.length
+      if(sensitive&&!approved)throw new Error('Сохраните и согласуйте редакцию с чувствительными сведениями.')
+      if(approved&&!(await api('/posts/'+draft.id+'/disclosure')).allowed)throw new Error('Требуется допуск материала к публикации.')
+      const source=approved?await api('/posts/'+draft.id+'/approvals/'+draft.revision):draft
+      const materialId=approved?draft.id:await savePackageDraft()
+      const originals=await makePackage(source,platform,{approved,materialId})
+      if(originals)setManual({fileOrder,originals})
+    }
+    catch(error){setMessage(error.message)}
+    finally {setPacking(false);onPacking?.(false)}
+  }
+  return <>
+    <button className="secondary" type="button" disabled={packing || disabled} onClick={download}>
+      {packing?'Собираем архив…':'Скачать комплект для '+label}
+    </button>
+    <PackageOriginals platform={platform} label={label} files={manual?.fileOrder===fileOrder?manual.originals:null}/>
+    {message && <small role="alert">{message}</small>}
+  </>
+}
+
+export default function ChannelFiles({draft,platform,label=platforms[channelNetwork(platform)]??platform,savePackageDraft,onChange,onAttachVariant,upload,setUploading,uploading,disabled}) {
   const [message,setMessage]=useState('')
   const [progress,setProgress]=useState('')
-  const [manual,setManual]=useState(null)
   const [packing,setPacking]=useState(false)
   const files=draft.channelFiles?.[platform] ?? []
   async function add(event) {
@@ -109,28 +140,10 @@ export default function ChannelFiles({draft,platform,savePackageDraft,onChange,o
     next.splice(index+offset,0,next.splice(index,1)[0])
     onChange(next)
   }
-  const fileOrder=effectivePlatformFiles(draft,platform).map(file=>file.id).join(',')
-  async function download() {
-    setManual(null)
-    setPacking(true);setMessage('')
-    try {
-      const approved=['ready','published'].includes(draft.status)
-      if(draft.dataClass==='restricted')throw new Error('Выпуск ограничен классом материала.')
-      const sensitive=detectSensitivity(publicationText(draft,platform)).length||draft.sensitivityFlags?.length
-      if(sensitive&&!approved)throw new Error('Сохраните и согласуйте редакцию с чувствительными сведениями.')
-      if(approved&&!(await api('/posts/'+draft.id+'/disclosure')).allowed)throw new Error('Требуется допуск материала к публикации.')
-      const source=approved?await api('/posts/'+draft.id+'/approvals/'+draft.revision):draft
-      const materialId=approved?draft.id:await savePackageDraft()
-      const originals=await makePackage(source,platform,{approved,materialId})
-      if(originals)setManual({fileOrder,originals})
-    }
-    catch(error){setMessage(error.message)}
-    finally {setPacking(false)}
-  }
-  return <section aria-label={'Вложения для '+platforms[platform]} className="grid gap-2">
-    <details><summary>Вложения для {platforms[platform]} · {files.length}</summary>
+  return <section aria-label={'Вложения для '+label} className="grid gap-2">
+    <details><summary>Вложения для {label} · {files.length}</summary>
       <fieldset disabled={disabled || uploading || packing} className="grid gap-2">
-        <label>Добавить файлы для {platforms[platform]}<input type="file" multiple onChange={add}/><small>{originalSizeHint}</small></label>
+        <label>Добавить файлы для {label}<input type="file" multiple onChange={add}/><small>{originalSizeHint}</small></label>
         <MediaPicker key={draft.organization+'/'+platform} organization={draft.organization} files={files}
           onSelect={asset=>onChange([...files,{id:asset.id,name:asset.name,caption:''}])}/>
         {files.map((file,index)=><div key={file.id} className="grid gap-1">
@@ -148,10 +161,7 @@ export default function ChannelFiles({draft,platform,savePackageDraft,onChange,o
         </div>)}
       </fieldset>
     </details>
-    <button className="secondary" type="button" disabled={packing || uploading || disabled} onClick={download}>
-      {packing?'Собираем архив…':'Скачать комплект для '+platforms[platform]}
-    </button>
-    <PackageOriginals platform={platform} files={manual?.fileOrder===fileOrder?manual.originals:null}/>
+    <ChannelPackage draft={draft} platform={platform} label={label} savePackageDraft={savePackageDraft} disabled={disabled || uploading} onPacking={setPacking}/>
     {progress && <small role="status">{progress}</small>}
     {message && <small role="alert">{message}</small>}
   </section>

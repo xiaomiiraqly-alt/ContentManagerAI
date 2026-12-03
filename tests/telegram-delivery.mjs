@@ -1,3 +1,4 @@
+import {openPublication} from './editor-sections.mjs'
 import {verifyTelegramEdits} from './telegram-edits.mjs'
 import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
@@ -76,8 +77,7 @@ export async function verifyTelegram(page,url,secret){
     assert.equal(partial.status,'ready')
     assert.deepEqual(partial.placed,[maxConfig.channel,vk.channel])
     assert.equal((await page.request.post(pending+'/deliveries',{headers,data:{channel:config.channel,revision:1}})).status(),409)
-    await page.goto(url)
-    await page.getByRole('button',{name:'Открыть пост «Сверка Telegram»'}).click()
+    await openPublication(page,url,'Сверка Telegram')
     await page.getByText('Очередь доставки',{exact:true}).click()
     await page.getByText('· ID -23457_71',{exact:true}).waitFor()
     assert.equal(await page.getByRole('link',{name:'Открыть запись VK'}).getAttribute('href'),'https://vk.com/wall-23457_71')
@@ -140,7 +140,7 @@ export async function verifyTelegram(page,url,secret){
     assert.deepEqual(await totals.allTextContents(),['1','1','3'])
     await page.getByText(/Для вывода о частоте нужны минимум/).waitFor()
     assert.equal(await page.getByText('Чаще всего публиковали',{exact:true}).count(),0)
-    await page.locator('.heat-panel select').selectOption('vk')
+    await page.getByLabel('Площадка',{exact:true}).selectOption('vk')
     await totals.nth(2).filter({hasText:/^1$/}).waitFor()
     assert.deepEqual(await totals.allTextContents(),['1','1','1'])
     const posts=await (await page.request.get(url+'/api/posts')).json()

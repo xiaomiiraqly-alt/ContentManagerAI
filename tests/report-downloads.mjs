@@ -21,7 +21,7 @@ export async function verifyReportDownloads(page){
   await dates.nth(1).fill('2026-02-01')
   await page.getByRole('alert').filter({hasText:'Дата окончания должна быть не раньше даты начала.'}).waitFor()
   await dates.nth(1).fill('2026-02-05')
-  await page.locator('.heat-panel select').selectOption('vk')
+  await page.getByLabel('Площадка',{exact:true}).selectOption('vk')
   const panel=page.getByRole('region',{name:'Показатели размещений',exact:true})
   await panel.getByLabel('Возраст публикации при наблюдении').selectOption('day')
   const exportScope=await panel.locator('#report-scope').innerText()

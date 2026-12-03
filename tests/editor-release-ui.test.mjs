@@ -1,3 +1,4 @@
+import {editorStep,editorTools} from './editor-sections.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {resolve} from 'node:path'
@@ -47,20 +48,28 @@ test('Проверка версии канала, истории попыток 
       return route.fulfill({status:503,json:{error:'Тестовый источник недоступен'}})
     })
     await page.goto('http://127.0.0.1:39108')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByLabel('Текст поста',{exact:true})).toHaveValue('На озере отмечены зимующие птицы.')
+    await expect(page.getByRole('region',{name:'Ручная публикация'})).toHaveCount(0)
+    await editorStep(page,'Публикация')
     await expect(page.getByText('Карта маршрута',{exact:true})).toBeVisible()
     await page.getByText('Очередь доставки',{exact:true}).click()
     const history=page.getByRole('list',{name:'История доставки'})
     await expect(history.getByText('Ошибка отправки')).toBeVisible()
     await expect(history.getByText('Отправка не подтверждена')).toBeVisible()
+    await editorTools(page)
     const replace=page.getByRole('button',{name:'Пересобрать для Telegram'})
     await replace.click()
     await expect(page.getByRole('button',{name:'Оставить текущий'})).toBeFocused()
     await page.keyboard.press('Escape')
     await expect(replace).toBeFocused()
     assert.equal(await page.evaluate(()=>window.closedEditor),undefined)
+    await editorStep(page,'Публикация')
     await expect(page.getByText('Ручная версия сообщения',{exact:true})).toBeVisible()
+    await editorTools(page)
     await replace.click()
     await page.getByRole('button',{name:'Заменить текст',exact:true}).click()
+    await editorStep(page,'Публикация')
     await expect(page.locator('.network-copy')).toContainText('На озере отмечены зимующие птицы.')
     assert.deepEqual(mutations,[])
     await page.goto('http://127.0.0.1:39108/?view=template#templates')

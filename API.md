@@ -33,6 +33,8 @@ POST /api/organizations принимает созданный клиентом U
 
 POST /api/organizations/:id/channels добавляет площадку для ручного планирования. Доступен администратору организации. Поддержаны telegram, vk, max, youtube, instagram и tiktok. Сейчас у организации может быть один канал каждой площадки. Повторное добавление возвращает 409.
 POST /api/organizations/:id/rubrics сохраняет копию рубрики учреждения с названием исходной рубрики, собственным названием и подписью. Каталог доступен в поле rubrics ответа /api/workspace по членствам пользователя.
+
+Поле `canManageAiCatalog` ответа `GET /api/workspace` отражает право пользователя управлять общим каталогом ИИ. Для него требуется административный доступ ко всем организациям на сервере.
 PATCH /api/rubrics/:id изменяет подпись рубрики при наличии роли администратора её учреждения и совпадении revision. Сохранённые материалы содержат собственную копию подписи.
 PUT /api/organizations/:id/template принимает platform, scope, layout, tag и revision. Администратор сохраняет общий шаблон канала, пустой scope задаёт вариант по умолчанию. Создание использует revision 0. Доступные шаблоны возвращаются в /api/workspace.
 PUT /api/posts/:id принимает channelFiles, набор упорядоченных вложений по ключу площадки. Каждый элемент содержит id оригинала и подпись caption. Сервер сверяет учреждение и сохраняет имя из карточки файла. GET /api/posts/:id/approvals/:revision для новых согласований также возвращает approvedFiles с именами и SHA-256 оригиналов выбранных площадок. Скачивание каждого оригинала продолжает проверять права, карантин и контрольную сумму.
@@ -71,7 +73,7 @@ GET /api/posts/:id/deliveries включает message_ids: для полног�
 
 | Действие | Вход в API |
 | --- | --- |
-| Найти оригинал по папке, коллекции и тегу, открыть историю использования | `GET /api/organizations/:id/media-library`, `GET /api/organizations/:id/media-library/:asset/uses` |
+| Найти оригинал по папке, коллекции и тегу, открыть карточку файла и историю использования | `GET /api/organizations/:id/media-library`, `GET /api/organizations/:id/media-library/:asset`, `GET /api/organizations/:id/media-library/:asset/uses` |
 | Сохранить карточку инфоповода, источники, статусы фактов и связи с публикациями | `PUT /api/organizations/:org/production-events/:id` с ревизией и идентификатором изменения |
 | Посмотреть факты, привязанные к материалу | `GET /api/organizations/:org/production-events/for-material/:materialId` |
 | Изменить статус входящего материала или запросить сведения | `PUT /api/organizations/:org/intake-tracking/:id` |

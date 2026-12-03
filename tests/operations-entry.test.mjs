@@ -76,7 +76,7 @@ test('календарь открывает обзор, карточку про�
     const opened=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/posts/'+taskId)
     await overdue.getByRole('button',{name:ownTitle}).click()
     assert.equal((await opened).status(),200)
-    const editor=page.getByRole('dialog').filter({has:page.getByLabel('Заголовок',{exact:true})})
+    const editor=page.locator('.post-editor').filter({has:page.getByLabel('Заголовок',{exact:true})})
     assert.equal(await editor.getByLabel('Заголовок',{exact:true}).inputValue(),ownTitle)
     await editor.getByRole('button',{name:'Закрыть редактор',exact:true}).click()
     await editor.waitFor({state:'hidden'})
@@ -98,8 +98,8 @@ test('календарь открывает обзор, карточку про�
     assert.equal(await results.getByText(otherTitle,{exact:true}).count(),0)
     assert.equal(await results.getByRole('link',{name:/справка.pdf/}).getAttribute('href'),'/api/assets/'+documentId+'/download')
     async function menu(label){
-      await page.getByRole('button',{name:'Открыть меню разделов'}).click()
-      await page.getByRole('dialog',{name:'Меню разделов'}).getByRole('link',{name:label,exact:true}).click()
+      await page.getByRole('link',{name:'Все разделы',exact:true}).click()
+      await page.getByRole('main').getByRole('link',{name:label,exact:true}).click()
     }
     await menu('Банк идей')
     const ideas=page.getByRole('complementary',{name:'Банк идей'})

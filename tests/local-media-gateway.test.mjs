@@ -18,6 +18,7 @@ import {registerMediaAcquisition,registerImageWorker} from '../server/media-acqu
 import {registerAssetRecognition} from '../server/asset-recognition.mjs'
 import {registerPublicationCopies} from '../server/publication-copy.mjs'
 import {prepareDeliveryMedia} from '../server/delivery-media.mjs'
+import {mediaRoutes} from '../server/media-models.mjs'
 import {testDatabasePool} from './test-database-pool.mjs'
 const run=promisify(execFile),hash=b=>createHash('sha256').update(b).digest('hex')
 const close=server=>new Promise(resolve=>server.close(resolve))
@@ -135,4 +136,8 @@ fs.copyFileSync(path.join(__dirname,'fixture-transcript.json'),args[args.indexOf
   const speech=await post('/api/assets/'+clip+'/transcript',{});assert.equal(speech.statusCode,200,speech.body);assert.equal(speech.json().segments[0].end,800)
   const used=(await pool.query("SELECT DISTINCT operation FROM free_ai_reservations WHERE completed_at IS NOT NULL")).rows.map(v=>v.operation).sort()
   assert.deepEqual(used,['asr','image-generation','ocr','video-generation','vision'])
+  await pool.query("UPDATE free_ai_providers SET removed_at=now() WHERE org_id='parks' AND kind='local-cli'")
+  await mediaRoutes(db,'parks',actor,'ocr')
+  const remaining=await pool.query("SELECT id FROM free_ai_providers WHERE org_id='parks' AND kind='local-cli' AND removed_at IS NULL")
+  assert.equal(remaining.rowCount,0)
 })

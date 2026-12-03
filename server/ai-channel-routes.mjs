@@ -15,13 +15,18 @@ function deny(message){
   throw Object.assign(new Error(message),{statusCode:403})
 }
 
+export async function administersAllOrganizations(db,adminOrgs){
+  if(!adminOrgs.size)return false
+  const {rows}=await db.execute(sql`SELECT id FROM organizations`)
+  return rows.length>0 && rows.every(row=>adminOrgs.has(row.id))
+}
+
 export async function requireAiCatalogAdmin(tx,actor){
   const active=(await tx.execute(sql`SELECT id FROM users WHERE id=${actor} AND NOT disabled FOR SHARE`)).rowCount
   if(!active)deny('Общий каталог ИИ доступен владельцу.')
   const memberships=(await tx.execute(sql`SELECT org_id FROM memberships WHERE user_id=${actor} AND role='admin' FOR SHARE`)).rows
-  const organizations=(await tx.execute(sql`SELECT id FROM organizations`)).rows
   const adminOrgs=new Set(memberships.map(row=>row.org_id))
-  if(!organizations.length || organizations.some(row=>!adminOrgs.has(row.id)))
+  if(!await administersAllOrganizations(tx,adminOrgs))
     deny('Для управления общим каталогом ИИ нужны права администратора всех организаций.')
 }
 

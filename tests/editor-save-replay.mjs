@@ -14,7 +14,7 @@ export async function verifyEditorSaveReplay(page,url){
     assert.equal((await put({...create,body:'Другой запрос'})).status(),409)
     await page.goto(url)
     await page.getByRole('button',{name:'Открыть пост «'+initial.title+'»',exact:true}).click()
-    const editor=page.getByRole('dialog'),body=editor.getByLabel('Текст поста',{exact:true})
+    const editor=page.locator('.post-editor'),body=editor.getByLabel('Текст поста',{exact:true})
     const lostResponse=page.waitForEvent('requestfailed',{
       predicate:request=>request.method()==='PUT' && request.url()===endpoint,
       timeout:30000,

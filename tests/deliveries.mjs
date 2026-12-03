@@ -1,8 +1,10 @@
+import {editorStep} from './editor-sections.mjs'
 import assert from 'node:assert/strict'
 
 export async function verifyDeliveries(page,url) {
   await page.goto(url)
   await page.getByRole('link',{name:'Настройки'}).click()
+  await page.getByRole('main').getByRole('link',{name:'Управление доставкой',exact:true}).click()
   const control=page.getByRole('region',{name:'Доставка в каналы'})
   await control.getByText('Общая пауза включена',{exact:true}).waitFor()
   await control.getByRole('button',{name:'Снять общую паузу'}).click()
@@ -10,9 +12,10 @@ export async function verifyDeliveries(page,url) {
   await page.reload()
   await control.getByRole('button',{name:'Приостановить доставку'}).click()
   await control.getByText('Общая пауза включена',{exact:true}).waitFor()
-  await page.goto(url)
+  await page.goto(url+'/#calendar/bank')
   await page.getByRole('button',{name:'Открыть пост «Итоги акции»',exact:true}).click()
-  const dialog=page.getByRole('dialog')
+  const dialog=page.locator('.post-editor')
+  await editorStep(page,'Публикация')
   await dialog.getByText('Очередь доставки',{exact:true}).click()
   await dialog.getByRole('list',{name:'Подключения каналов'}).getByText(/^Telegram · /).waitFor()
   const enqueue=dialog.getByRole('button',{name:'Поставить в очередь · Telegram'})
@@ -46,7 +49,7 @@ export async function verifyDeliveries(page,url) {
   assert.equal((await jobs())[0].cancel_reason,'version_changed')
   assert.equal((await page.request.post(base+'/deliveries',{headers,data})).status(),409)
   await page.reload()
-  await page.getByRole('button',{name:'Открыть пост «Итоги акции»',exact:true}).click()
+  await editorStep(page,'Публикация')
   await dialog.getByText('Очередь доставки',{exact:true}).click()
   const history=dialog.getByRole('list',{name:'История доставки'})
   await history.getByText(/VK .*Снято после изменения материала/).waitFor()

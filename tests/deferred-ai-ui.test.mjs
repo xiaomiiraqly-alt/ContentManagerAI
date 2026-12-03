@@ -1,3 +1,4 @@
+import {editorStep,editorTools} from './editor-sections.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID, createHash} from 'node:crypto'
@@ -56,12 +57,24 @@ test('Администратор задаёт модель, редактор о�
     await context.addCookies([{name:'session',value:token,url,httpOnly:true,sameSite:'Lax'}])
     const page=await context.newPage()
     page.setDefaultTimeout(9000)
+    if(role==='admin'){
+      const scoped=await (await page.request.get(url+'/api/workspace')).json()
+      assert.deepEqual(scoped.organizations.map(org=>[org.id,org.role]),[['parks','admin']])
+      assert.equal(scoped.canManageAiCatalog,false)
+      assert.equal((await page.request.get(url+'/api/ai/providers')).status(),403)
+      await page.goto(url+'/#settings')
+      await expect(page.getByRole('heading',{name:'Настройки',exact:true})).toBeVisible()
+      assert.equal(await page.getByRole('link',{name:'Общий каталог моделей ИИ'}).count(),0)
+      await pool.query("INSERT INTO memberships VALUES($1,'ministry','admin')",[id])
+      assert.equal((await (await page.request.get(url+'/api/workspace')).json()).canManageAiCatalog,true)
+      await page.reload()
+    }
     return page
   }
 
   const admin=await login('admin')
   await admin.goto(url+'/#settings')
-  await admin.getByText('Поставщики ИИ и бесплатные квоты',{exact:true}).click()
+  await admin.getByRole('link',{name:'Общий каталог моделей ИИ'}).click()
   await admin.getByRole('button',{name:'Добавить поставщика'}).click()
   const provider=admin.getByRole('group',{name:'Новый поставщик'})
   await provider.getByLabel('Название',{exact:true}).fill('Тестовый локальный ИИ')
@@ -77,7 +90,7 @@ test('Администратор задаёт модель, редактор о�
   await provider.getByLabel('Бесплатная модель подтверждена').check()
   await provider.getByRole('button',{name:'Сохранить поставщика'}).click()
   await expect(admin.getByText('Настройки поставщика сохранены.')).toBeVisible()
-  const settings=await admin.request.get(url+'/api/organizations/parks/free-ai-providers')
+  const settings=await admin.request.get(url+'/api/ai/providers')
   assert.equal(settings.status(),200)
   const [saved]=(await settings.json()).providers
   assert.ok(saved.local && saved.enabled && saved.freeConfirmed)
@@ -92,9 +105,11 @@ test('Администратор задаёт модель, редактор о�
   })
   await editor.goto(url)
   await editor.getByRole('button',{name:'Новый пост',exact:true}).click()
-  const dialog=editor.getByRole('dialog'), title='Проверка очереди', text='Ручная редакция материала'
+  const dialog=editor.locator('.post-editor'), title='Проверка очереди', text='Ручная редакция материала'
   await dialog.getByLabel('Заголовок',{exact:true}).fill(title)
+  await editorStep(editor,'Планирование')
   await dialog.getByRole('combobox',{name:/^Рубрика/}).first().selectOption('Новости')
+  await editorTools(editor)
   await dialog.getByLabel('Текст поста',{exact:true}).fill(text)
   async function enqueue() {
     const pending=editor.waitForResponse(response=>response.url()===url+'/api/editor-ai' && response.request().method()==='POST')
@@ -111,7 +126,7 @@ test('Администратор задаёт модель, редактор о�
   assert.equal(listRequests,1)
   await summary.click()
   const first=await enqueue()
-  const queue=dialog.locator('details').filter({has:editor.locator('summary').filter({hasText:'Мои отложенные запросы ИИ'})})
+  const queue=dialog.locator('details').filter({has:editor.locator('summary').filter({hasText:'Мои отложенные запросы ИИ'})}).last()
   await expect(queue.getByText(/Генерация текста · Ожидает/)).toBeVisible()
   await queue.getByRole('button',{name:'Отменить запрос'}).click()
   await expect(queue.getByText(/Генерация текста · Отменён/)).toBeVisible()
@@ -125,6 +140,8 @@ test('Администратор задаёт модель, редактор о�
   await queue.getByRole('button',{name:'Открыть ответ'}).click()
   await expect(queue.getByText(generated,{exact:true})).toBeVisible()
   await expect(dialog.getByLabel('Текст поста',{exact:true})).toHaveValue(text)
+  await queue.getByRole('button',{name:'Применить к текущему материалу'}).click()
+  await expect(dialog.getByLabel('Текст поста',{exact:true})).toHaveValue(generated)
   const olderTitle='Самый ранний запрос'
   await pool.query(`INSERT INTO deferred_editor_ai(id,org_id,actor_id,request_hash,payload,state,created_at)
     SELECT gen_random_uuid(),org_id,actor_id,'history-'||n,jsonb_build_object('action','generate','title',

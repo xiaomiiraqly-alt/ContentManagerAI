@@ -1,4 +1,4 @@
-import {StatisticsReport} from './StatisticsReport'
+import {AnalyticsScopeFilters,StatisticsReport} from './StatisticsReport'
 import { useEffect, useState } from 'react'
 import { monthRange, reportRange, publicationStreaks, summarizePosts } from './analytics.js'
 import { moscowMinute, platforms, todayKey, weekdays } from './calendar'
@@ -53,7 +53,7 @@ function RubricChart({ entries }) {
   </section>
 }
 
-function Heatmap({ range, organization, channel, setChannel, scope }) {
+function Heatmap({ range, organization, channel, scope }) {
   const [result,setResult]=useState(null)
   const query=new URLSearchParams({...range,organization,platform:scope.platform??channel,channel:scope.channel??'',rubric:scope.rubric??'',format:scope.format??'',view:'report'}).toString()
   useEffect(()=>{
@@ -75,12 +75,6 @@ function Heatmap({ range, organization, channel, setChannel, scope }) {
   return <section className="analysis-panel heat-panel" aria-labelledby="heat-heading">
     <div className="analysis-panel-heading">
       <div><h2 id="heat-heading">Тепловая карта публикаций</h2><p>По времени публикации, МСК. Если оно не указано при ручном размещении, используется время подтверждения.</p></div>
-      <label className="analysis-control">Площадка
-        <select value={channel} onChange={(event) => setChannel(event.target.value)}>
-          <option value="all">Все площадки</option>
-          {Object.entries(platforms).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
-        </select>
-      </label>
     </div>
     {result?.query!==query ? <p role="status">Загружаем статистику…</p> : result.error ? <p role="alert">{result.error}</p> : <>
     <dl className="placement-counts" aria-label="Подтверждённые публикации за период">
@@ -116,7 +110,7 @@ function Heatmap({ range, organization, channel, setChannel, scope }) {
   </section>
 }
 
-export default function Analytics({ posts, organization, organizationLabel }) {
+export default function Analytics({ posts, organization, organizationLabel, reports=false }) {
   const [now,setNow]=useState(()=>new Date())
   useEffect(()=>{
     const timer=setInterval(()=>setNow(new Date()),1000*15)
@@ -148,8 +142,12 @@ export default function Analytics({ posts, organization, organizationLabel }) {
   }
 
   return <main className="shell page analytics-page">
-    <header className="analytics-header"><div className="page-heading"><h1>Аналитика</h1><p>{organizationLabel}</p></div>
-    <div className="analysis-filters">
+    <header className="analytics-header"><div className="page-heading"><h1>{reports?'Отчёты':'Аналитика'}</h1><p>{organizationLabel}</p></div>
+    <nav className="report-navigation" aria-label="Разделы аналитики">
+      <a href="#analytics" aria-current={reports?undefined:'page'}>Обзор показателей</a>
+      <a href="#analytics/reports" aria-current={reports?'page':undefined}>Отчёты и выгрузка</a>
+    </nav></header>
+    <div className="analysis-filters" role="group" aria-label="Период и площадка">
       <label className="analysis-control">Период<select aria-label="Период" value={preset} onChange={(event) => setPeriod(event.target.value)}>
         <option value="week">Эта неделя</option><option value="quarter">Этот квартал</option><option value="year">Этот год</option><option value="month">Этот месяц</option><option value="previous">Прошлый месяц</option><option value="custom">Произвольный период</option>
       </select></label>
@@ -158,10 +156,16 @@ export default function Analytics({ posts, organization, organizationLabel }) {
           aria-describedby={dateErrors[key] ? 'analytics-date-error-'+key : undefined}
           onChange={(event) => { setPreset('custom'); setRange({ ...range, [key]: event.target.value }) }} />
       </label>)}
-      {hasExamples && <label className="analysis-demo"><input type="checkbox" checked={includeExamples} onChange={(event) => setIncludeExamples(event.target.checked)} />Включить примеры</label>}
-    </div></header>
+      <label className="analysis-control">Площадка<select aria-label="Площадка" value={channel} onChange={event=>setChannel(event.target.value)}>
+        <option value="all">Все площадки</option>{Object.entries(platforms).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+      </select></label>
+      {hasExamples && !reports && <label className="analysis-demo"><input type="checkbox" checked={includeExamples} onChange={(event) => setIncludeExamples(event.target.checked)} />Включить примеры</label>}
+    </div>
     {Object.entries(dateErrors).map(([key,message])=><p key={key} id={'analytics-date-error-'+key} className="analysis-error" role="alert">{message}</p>)}
-    {summary && <>
+    {summary && <details className="report-more-filters"><summary>Канал, рубрика и формат{[scope.channel,scope.rubric,scope.format].filter(Boolean).length>0?' · '+[scope.channel,scope.rubric,scope.format].filter(Boolean).length:''}</summary>
+      <AnalyticsScopeFilters key={JSON.stringify([organization,channel])} range={range} organization={organization} channel={channel} onScope={setScope}/>
+    </details>}
+    {summary && (reports?<div className="report-page-content"><StatisticsReport key={JSON.stringify([organization,channel])} range={range} organizationLabel={organizationLabel} organization={organization} channel={channel} scope={scope}/></div>:<>
       <div className="analytics-sheet">
       <h2 className="calendar-summary-heading" id="calendar-summary">По данным календаря</h2>
       <dl className="analytics-metrics" aria-labelledby="calendar-summary">
@@ -172,16 +176,15 @@ export default function Analytics({ posts, organization, organizationLabel }) {
       <p className="metric-note">Пост попадает в пропущенные после назначенной минуты публикации по Москве. Если время не указано, срок истекает в конце дня.</p>
       <div className="analysis-charts"><PlatformChart entries={summary.channels} /><RubricChart entries={summary.rubrics} /></div>
       </div>
-      <Heatmap range={range} organization={organization} channel={channel} setChannel={setChannel} scope={scope} />
-      <div data-workspace-target="reports"><StatisticsReport range={range} organizationLabel={organizationLabel} organization={organization} channel={channel} onScope={setScope}/></div>
-    </>}
-    <section className="analysis-panel streak-panel" aria-labelledby="streak-heading">
+      <Heatmap range={range} organization={organization} channel={channel} scope={scope}/>
+    </>)}
+    {!reports && <section className="analysis-panel streak-panel" aria-labelledby="streak-heading">
       <h2 id="streak-heading">Серия контента</h2>
       <p>День засчитывается, если в календаре был хотя бы один пост и все посты этого дня опубликованы.</p>
       <dl className="streak-values">
         <div><dt>Текущая серия</dt><dd>{streaks.current ? `${countDays(streaks.current)} подряд без пропусков` : 'Серия ещё не началась'}</dd></div>
         <div><dt>Самая длинная серия в этом месяце</dt><dd>{countDays(streaks.longest)}</dd></div>
       </dl>
-    </section>
+    </section>}
   </main>
 }

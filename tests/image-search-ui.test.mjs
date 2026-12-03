@@ -1,3 +1,4 @@
+import {editorStep,editorTools} from './editor-sections.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID, createHash} from 'node:crypto'
@@ -73,11 +74,13 @@ test('Редактор ищет фотографии с согласия, выб
   await page.route('**/api/organizations/parks/deferred-ai/'+job,route=>route.fulfill({json:{state:'done',result}}))
   await page.goto(url)
   await page.getByRole('button',{name:'Новый пост',exact:true}).click()
-  const dialog=page.getByRole('dialog'),title='Черновик с фотоссылкой'
+  const dialog=page.locator('.post-editor'),title='Черновик с фотоссылкой'
   await dialog.getByLabel('Заголовок',{exact:true}).fill(title)
   await dialog.getByLabel('Текст поста',{exact:true}).fill('Внутренний текст редакции')
+  await editorTools(page)
   await dialog.getByText('Допуск к обработке и публикации',{exact:true}).click()
   await dialog.getByLabel('Допустимая обработка').selectOption('public')
+  await editorStep(page,'Материалы')
   await dialog.getByText('Фотографии и права · 0',{exact:true}).click()
   const query=dialog.getByLabel('Фраза для поиска фотографий'),consent=dialog.getByLabel(/Эта поисковая фраза общедоступна/)
   const search=dialog.getByRole('button',{name:'Найти фотографии'})

@@ -1,3 +1,4 @@
+import {editorStep} from './editor-sections.mjs'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -8,13 +9,20 @@ import {scanPass} from '../server/scan-quarantine.mjs'
 export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   const title='Итоги акции'
   const open=async()=>{
-    await page.goto(url)
+    if(await page.locator('.post-editor').isVisible()){
+      await page.getByRole('button',{name:'Закрыть редактор',exact:true}).click()
+      await page.locator('.post-editor').waitFor({state:'hidden'})
+    }
+    await page.goto(url+'/#calendar/bank')
+    await page.reload()
     await page.getByRole('button',{name:'Открыть пост «'+title+'»',exact:true}).click()
   }
   await open()
-  const dialog=page.getByRole('dialog')
+  const dialog=page.locator('.post-editor')
+  await editorStep(page,'Публикация')
   await dialog.getByRole('button',{name:'Telegram',exact:true}).click()
   const panel=dialog.getByRole('region',{name:'Вложения для Telegram'})
+  await editorStep(page,'Материалы')
   await panel.locator(':scope > details > summary').click()
   const input=panel.getByLabel('Добавить файлы для Telegram')
   await input.setInputFiles(['one','two'].map(name=>({name:name+'.txt',mimeType:'text/plain',buffer:Buffer.from(name)})))
@@ -25,9 +33,12 @@ export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   await dialog.getByRole('button',{name:'Закрыть редактор'}).click()
   await dialog.waitFor({state:'hidden'})
   await open()
+  await editorStep(page,'Публикация')
   await dialog.getByRole('button',{name:'Telegram',exact:true}).click()
+  await editorStep(page,'Материалы')
   await panel.locator(':scope > details > summary').click()
   assert.equal(await panel.getByLabel('Подпись к файлу 1').inputValue(),'Вторая иллюстрация')
+  await editorStep(page,'Публикация')
   const preview=dialog.locator('.network-preview')
   assert.deepEqual(await preview.locator('figure p').allTextContents(),['Скачать вложение · two.txt','Скачать вложение · one.txt'])
   assert.equal(await preview.locator('figcaption').textContent(),'Вторая иллюстрация')
@@ -83,6 +94,7 @@ export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   const originalApproval=await (await page.request.get(endpoint+'/approvals/'+revision)).json()
   assert.equal(originalApproval.approvedFiles[files[0].id].rights.author,attribution.author)
   await open()
+  await editorStep(page,'Публикация')
   await dialog.getByText('История согласования и размещений',{exact:true}).click()
   await dialog.getByRole('button',{name:'Открыть согласованный текст'}).click()
   const archiveEvent=page.waitForEvent('download')
@@ -100,8 +112,10 @@ export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   const photoPost={organization:idea.organization,title:photoTitle,body:'Общий текст',status:'draft',date:'',
     platforms:['telegram','vk'],channelFiles:{telegram:[{id:idea.imageAssetId,name:'photo.png',caption:'Фото из архива'}]}}
   assert.equal((await page.request.put(url+'/api/posts/'+crypto.randomUUID(),{headers,data:photoPost})).status(),200)
-  await page.goto(url)
+  await page.goto(url+'/#calendar/bank')
+  await page.reload()
   await page.getByRole('button',{name:'Открыть пост «'+photoTitle+'»',exact:true}).click()
+  await editorStep(page,'Публикация')
   await dialog.getByRole('button',{name:'Telegram',exact:true}).click()
   const photo=preview.getByRole('img',{name:'Фото из архива'})
   await photo.waitFor()
@@ -114,4 +128,5 @@ export async function verifyChannelFiles(page,url,secret,original,fileRoot) {
   await dialog.getByRole('button',{name:'VK',exact:true}).click()
   assert.equal(await preview.getByRole('img').count(),0)
   await dialog.getByRole('button',{name:'Закрыть редактор'}).click()
+  await dialog.waitFor({state:'hidden'})
 }

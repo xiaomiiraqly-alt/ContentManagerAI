@@ -1,3 +1,4 @@
+import {openPublication} from './editor-sections.mjs'
 import Fastify from 'fastify'
 import assert from 'node:assert/strict'
 import {registerPlacementEdits} from '../server/placement-edits.mjs'
@@ -33,8 +34,7 @@ export async function verifyTelegramEdits(page,url,path,db,pool){
     assert.equal((await submit('/send',{edition:2})).json().state,'unknown')
     assert.equal((await submit('/send',{edition:2})).statusCode,409)
     assert.equal(calls,2)
-    await page.goto(url)
-    await page.getByRole('button',{name:'Открыть пост «Доставка по ответу Telegram»'}).click()
+    await openPublication(page,url,'Доставка по ответу Telegram')
     await page.getByText('Правки опубликованного текста',{exact:true}).click()
     const history=page.getByRole('region',{name:'Telegram · версия 1',exact:true})
     await history.getByText(/Подтверждена Telegram/).first().waitFor()

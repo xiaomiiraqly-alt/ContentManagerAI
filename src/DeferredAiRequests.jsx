@@ -121,7 +121,7 @@ function Result({organization, action, value, onSelect, selectionBlocked}) {
 export function DeferredAiRequests({organization, queued, ...options}) {
   return <Queue {...options} key={organization} organization={organization} queued={queued?.organization === organization ? queued : null}/>
 }
-function Queue({organization, queued, searchOnly, filterAction, onSelect, selectionBlocked}) {
+function Queue({organization, queued, applyDisabled, searchOnly, filterAction, onSelect, selectionBlocked}) {
   const filter = searchOnly ? 'search' : filterAction
   const panel = useRef(null)
   const [open, setOpen] = useState(false)
@@ -181,7 +181,11 @@ function Queue({organization, queued, searchOnly, filterAction, onSelect, select
       {['waiting','paused','running'].includes(row.state) && <>{row.state==='running' && <p>При отмене ответ текущего запроса будет отброшен.</p>}{row.state==='waiting' && row.next_at && <p>Следующая попытка — {date(row.next_at)}</p>}
         <button type="button" className="secondary" disabled={busy} onClick={() => act(row, true)}>Отменить запрос</button></>}
       {row.state === 'done' && (detail?.id === row.id ? <>
-        <Result action={row.action} organization={organization} value={detail.result} onSelect={onSelect} selectionBlocked={selectionBlocked}/><button type="button" className="secondary" onClick={() => setDetail(null)}>Скрыть ответ</button>
+        <Result action={row.action} organization={organization} value={detail.result} onSelect={onSelect} selectionBlocked={selectionBlocked}/>
+        {detail.result && row.id===queued?.id && queued.applyResult && (applyDisabled
+          ? <small>Для применения ответа нужна та версия текста, с которой отправлен запрос.</small>
+          : <button type="button" className="secondary" onClick={()=>queued.applyResult(detail.result)}>Применить к текущему материалу</button>)}
+        <button type="button" className="secondary" onClick={() => setDetail(null)}>Скрыть ответ</button>
       </> : <button type="button" className="secondary" disabled={busy} onClick={() => act(row, false)}>Открыть ответ</button>)}
     </li>)}</ul>
     {pages.length>0 && <button type="button" className="secondary" disabled={busy || loading}

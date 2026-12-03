@@ -43,6 +43,16 @@ export function registerMediaLibrary(app,db,user,fail){
       return {editable,rows:result.rows.slice(0,pageSize),hasMore:result.rows.length>pageSize}
     })
   })
+  app.get(base+'/:asset',async req=>{
+    const org=req.params.id,id=z.uuid().parse(req.params.asset),actor=await user(req)
+    return db.transaction(async tx=>{
+      const editable=await member(tx,org,actor)
+      const row=(await tx.execute(sql`SELECT id,name,bytes,state,origin,folder,collections,tags,catalog_revision AS revision
+        FROM assets WHERE org_id=${org} AND id=${id}`)).rows[0]
+      if(!row)fail(404,'Файл отсутствует в этой организации.')
+      return {asset:row,editable}
+    })
+  })
   app.post(base+'/:asset/generated',async req=>{
     const actor=await user(req),org=req.params.id,id=z.uuid().parse(req.params.asset)
     return db.transaction(async tx=>{

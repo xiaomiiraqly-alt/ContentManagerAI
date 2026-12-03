@@ -15,7 +15,7 @@ const material={id:'fixture',organization:'parks',platforms:['telegram'],status:
 function responseFor(url,screen){
   const path=url.pathname
   if(path==='/api/setup')return {required:screen==='#setup'}
-  if(path==='/api/workspace')return {user:{id:'fixture'},organizations:screen==='#access'?[]:organizations,channels,rubrics:[],templates:[]}
+  if(path==='/api/workspace')return {user:{id:'fixture'},canManageAiCatalog:screen!=='#access',organizations:screen==='#access'?[]:organizations,channels,rubrics:[],templates:[]}
   if(path==='/api/ai/providers')return {freeOnly:true,providers:[]}
   if(path.endsWith('/ai-channel-routes'))return {channels:[],providers:[],assignments:[]}
   if(path==='/api/posts/window'){
@@ -53,7 +53,9 @@ test('рабочие разделы помещаются в окно при дл
     return route.fulfill({path:fileURLToPath(new URL('../dist'+asset,import.meta.url))})
   })
   const menu=await readFile(new URL('../src/WorkspaceMenu.jsx',import.meta.url),'utf8')
-  const routes=new Set(['#setup','#login','#access','#editor','#search','#search/document','#overview/overdue','#overview/review',
+  const routes=new Set(['#setup','#login','#access','#editor','#sections','#search','#search/document','#overview/overdue','#overview/review',
+    '#intake/chats','#templates/history','#templates/structures','#jobs/automation','#jobs/journal','#notifications/tasks','#notifications/facts',
+    '#settings/create','#settings/name/parks','#settings/organization/parks','#settings/channel/parks-tg','#settings/add-channel/parks','#knowledge/add/parks','#knowledge/references/parks',
     ...Array.from(menu.matchAll(/'(#[-a-z/]+)'/g),match=>match[1])])
   for(const width of [320,390,768,1440]){
     await page.setViewportSize({width,height:850})
@@ -64,8 +66,10 @@ test('рабочие разделы помещаются в окно при дл
       else await page.locator('.topbar').waitFor()
       if(screen==='#editor')await page.getByRole('button',{name:'Новый пост',exact:true}).click()
       if(screen==='#calendar'){
+        await page.getByRole('button',{name:'Неделя',exact:true}).click()
+        await page.getByRole('button',{name:'Сегодня',exact:true}).click()
         const calendar=page.getByRole('region',{name:/\d/}).filter({has:page.locator('.calendar-grid')})
-        await page.locator('.calendar-grid.week .day-posts .post').first().waitFor()
+        await page.locator('.calendar-grid.week .day-posts .post:visible').first().waitFor()
         assert.ok((await calendar.boundingBox()).y<300, 'Календарь должен быть виден до служебных инструментов')
         const filters=page.getByRole('button',{name:'Фильтры',exact:true})
         await filters.click()
@@ -73,14 +77,18 @@ test('рабочие разделы помещаются в окно при дл
         await page.getByRole('button',{name:'Сбросить фильтры'}).click()
         await filters.click()
         if(width<=390){
-          await page.getByRole('navigation',{name:'Перейти к дню недели'}).getByRole('button').first().click()
+          const day=page.getByRole('navigation',{name:'Перейти к дню недели'}).getByRole('button').first()
+          await day.click()
+          assert.equal(await day.getAttribute('aria-pressed'),'true')
+          assert.equal(await page.locator('.calendar-grid.week .day:visible').count(),1)
           assert.equal(await page.locator('.calendar-scroll').evaluate(el=>el.scrollLeft),0)
         }
       }
       if(screen==='#calendar/matrix')await page.getByRole('table').waitFor()
       if(screen==='#calendar/series')await page.getByText('Новая регулярная серия',{exact:true}).waitFor()
-      if(screen.startsWith('#analytics'))await page.getByRole('region',{name:'Тепловая карта по дням недели и часам'}).waitFor()
-      if(screen.startsWith('#settings/') && !['#settings/delivery','#settings/ai-models'].includes(screen)){
+      if(screen==='#analytics')await page.getByRole('region',{name:'Тепловая карта по дням недели и часам'}).waitFor()
+      if(screen==='#analytics/reports')await page.getByRole('heading',{name:'Отчёты',exact:true}).waitFor()
+      if(['#settings/monitoring','#settings/rubrics','#settings/processes','#settings/batches','#settings/planning','#settings/staff','#settings/ai'].includes(screen)){
         const picker=page.getByRole('region',{name:'Выбор организации'})
         await picker.getByRole('button',{name:organizations[1].name}).click()
       }
@@ -100,4 +108,43 @@ test('рабочие разделы помещаются в окно при дл
   }
   t.diagnostic(routes.size+' состояний × 4 ширины')
   assert.deepEqual(problems,[])
+})
+
+test('план на сегодня, прямая ссылка на пост и возврат с незавершённым черновиком',async t=>{
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:390,height:844}})
+  page.setDefaultTimeout(5000)
+  const saved={...material,id:'post-calendar',title:'Итоги полевого учёта'}
+  await page.route('https://planner.test/**',async route=>{
+    const url=new URL(route.request().url())
+    if(!url.pathname.startsWith('/api/'))return route.fulfill({path:fileURLToPath(new URL('../dist'+(url.pathname==='/'?'/index.html':url.pathname),import.meta.url))})
+    const data=url.pathname==='/api/posts/post-calendar'?saved:responseFor(url,'#calendar')
+    return route.fulfill({status:data===undefined?503:200,json:data??{error:'Недоступно в тесте'}})
+  })
+  await page.goto('https://planner.test/')
+  await page.locator('.calendar-grid.day .post').first().click()
+  const editor=page.locator('.post-editor')
+  await editor.getByRole('heading').first().waitFor()
+  assert.equal(new URL(page.url()).hash,'#post/post-calendar')
+  assert.equal(await page.locator('dialog[open]').count(),0)
+  await page.reload()
+  assert.equal(await editor.getByLabel('Заголовок',{exact:true}).inputValue(),saved.title)
+  await editor.getByRole('button',{name:'Закрыть редактор'}).click()
+  await editor.waitFor({state:'hidden'})
+  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
+  await editor.getByLabel('Текст поста',{exact:true}).fill('Наблюдения без заголовка')
+  await page.goBack()
+  await editor.getByRole('button',{name:'Закрыть без сохранения'}).waitFor()
+  assert.equal(new URL(page.url()).hash,'#post/new')
+  assert.equal(await editor.getByLabel('Текст поста',{exact:true}).inputValue(),'Наблюдения без заголовка')
+  await editor.getByRole('button',{name:'Закрыть без сохранения'}).click()
+  await editor.waitFor({state:'hidden'})
+  await page.locator('.calendar-grid.day').waitFor()
+  await page.getByRole('link',{name:'Все разделы',exact:true}).click()
+  await page.getByLabel('Найти раздел').fill('макетнесуществующий')
+  await page.getByRole('button',{name:'Показать все разделы'}).click()
+  await page.getByLabel('Найти раздел').fill('рубрики')
+  await page.getByRole('main').getByRole('link',{name:'Рубрики',exact:true}).click()
+  await page.getByRole('heading',{name:'Рубрики',exact:true}).first().waitFor()
 })

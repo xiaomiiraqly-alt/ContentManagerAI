@@ -1,5 +1,6 @@
 import {useRef,useState} from 'react'
 import {FileText} from 'lucide-react'
+import {TaskNavigation} from './TaskNavigation'
 import {api} from './Access'
 import {LayoutHistory,useCatalog} from './EditorialCatalog'
 import {channelLabel} from './calendar'
@@ -8,7 +9,7 @@ import {defaultTemplate,renderTemplate,templateKey} from './editor-data'
 const baseTemplate={layout:defaultTemplate,tag:'',revision:0}
 const templateFields=['заголовок','текст','тег','хештеги','подпись']
 
-export function TemplateLibrary({workspace,organization,onSaved}){
+export function TemplateLibrary({workspace,organization,onSaved,section}){
   const [legacy]=useState(()=>{
     try{return JSON.parse(localStorage.getItem(templateKey))||{}}catch{return {}}
   })
@@ -71,6 +72,7 @@ export function TemplateLibrary({workspace,organization,onSaved}){
     }finally{setSaving('')}
   }
   return <main className="shell page template-library"><div className="page-heading"><h1>Шаблоны публикаций</h1></div>
+    <TaskNavigation label="Работа с шаблонами" section={section} links={[['#templates','Макет канала'],['#templates/history','История версий'],['#templates/structures','Структуры текста']]}/>
     <section className="template-studio"><div className="template-scope">
       {organization==='all' && <label className="analysis-control">Организация шаблона<select value={orgId} onChange={e=>setChosenOrg(e.target.value)}>
         {workspace.organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
@@ -79,7 +81,12 @@ export function TemplateLibrary({workspace,organization,onSaved}){
       <label className="analysis-control">Рубрика шаблона<select value={scope} onChange={e=>setChosenScope(e.target.value)}>
         <option value="">Общий шаблон площадки</option>{scopes.map(item=><option key={item}>{item}</option>)}</select></label>
     </div>
-    {!platform?<p className="template-empty">У организации пока нет каналов.</p>:<form className="template-layout" onSubmit={save}>
+    {section==='#templates/structures'?<section className="template-structures"><h2>Структуры текста</h2>
+      {catalog?.structures.map(s=><article key={s.title}><h3>{s.title}</h3><ol>{s.sections.map(f=><li key={f}>{f}</li>)}</ol></article>)}
+      {!catalog?.structures.length && <p>Пока нет доступных структур текста.</p>}</section>:
+      !platform?<p className="template-empty">У организации пока нет каналов. <a href="#settings/channels">Настроить каналы</a></p>:
+      section==='#templates/history'?<LayoutHistory key={key} standalone org={orgId} platform={platform} scope={scope} onSelect={editable?changes=>{update(changes);location.hash='#templates'}:undefined}/>:
+      <form className="template-layout" onSubmit={save}>
       <div className="fields template-compose">
       <label className="wide template-layout-field">Макет публикации<textarea ref={layoutInput} value={value.layout} onChange={e=>update({layout:e.target.value})} readOnly={!editable} disabled={saving===key} maxLength={12000} required rows={7}/></label>
       {editable && <div className="wide template-tokens" role="group" aria-label="Вставить поле в макет">
@@ -101,7 +108,6 @@ export function TemplateLibrary({workspace,organization,onSaved}){
         </div><p>{renderTemplate(value,'Зимний учёт птиц','На маршруте у озера наблюдали снегирей.',scope || 'Новости','#наблюдения','Пресс-служба')}</p></article>
         <small className="template-version">{modified?'Предпросмотр ваших изменений.':version}</small>
       </section>
-    </form>}{platform && <LayoutHistory key={key} org={orgId} platform={platform} scope={scope} onSelect={editable?update:undefined}/>}
-    {catalog && <details><summary>Стартовые текстовые схемы · {catalog.structures.length}</summary>{catalog.structures.map(s=><details key={s.title}><summary>{s.title}</summary><ol>{s.sections.map(f=><li key={f}>{f}</li>)}</ol></details>)}</details>}</section>
+    </form>}</section>
   </main>
 }

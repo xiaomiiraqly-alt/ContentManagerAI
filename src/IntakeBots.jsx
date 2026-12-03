@@ -2,15 +2,16 @@ import {useEffect,useRef,useState} from 'react'
 import {api} from './Access'
 
 export function IntakeBots({path}){
-  const [data,setData]=useState(null),[error,setError]=useState(''),[open,setOpen]=useState(false)
+  const [data,setData]=useState(null),[error,setError]=useState('')
   const settings=path.replace(/intake-tracking$/,'intake-bot-settings')
   async function load(){try{setData(await api(settings));setError('')}catch(e){setError(e.message)}}
-  useEffect(()=>{if(open)load()},[settings,open])
+  useEffect(()=>{load()},[settings])
   async function save(values){
     try{await api(settings,'PUT',values);await load()}catch(e){setError(e.message)}
   }
-  return <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>Чаты приёма Telegram и MAX</summary>
-    {open && data && <><p>Для отдельного бота приёма укажите адрес webhook {location.origin}/api/intake-bots/{decodeURIComponent(path.split('/')[2])}/telegram или /max.
+  return <section aria-label="Чаты приёма"><h2>Чаты приёма Telegram и MAX</h2>
+    {!data && !error && <p role="status">Загружаем подключения…</p>}
+    {data && <><p>Для отдельного бота приёма укажите адрес webhook {location.origin}/api/intake-bots/{decodeURIComponent(path.split('/')[2])}/telegram или /max.
     Комплекты секретов подключаются на сервере через INTAKE_BOT_CREDENTIALS_JSON.</p>
     {data.rows.map(r=><p key={r.provider+r.chat_id}>{r.provider} · {r.chat_id} · {r.credential} <button type="button" onClick={()=>save({provider:r.provider,chat:r.chat_id,
       credential:r.credential,enabled:!r.enabled,revision:r.revision})}>{r.enabled?'Отключить':'Включить'}</button></p>)}
@@ -19,7 +20,7 @@ export function IntakeBots({path}){
     <label>ID исходного чата<input name="chat" required maxLength={200}/></label>
     <label>Комплект доступа<select name="credential" required>{data.aliases.map(a=><option key={a}>{a}</option>)}</select></label>
     <button disabled={!data.aliases.length}>Подключить исходный чат</button></form></>}
-    {error && <p role="alert">{error}</p>}</details>
+    {error && <p role="alert">{error}</p>}</section>
 }
 export function BotQuestions({path,note}){
   const [external,setExternal]=useState({}),[rows,setRows]=useState([]),[message,setMessage]=useState(''),[busy,setBusy]=useState(false)

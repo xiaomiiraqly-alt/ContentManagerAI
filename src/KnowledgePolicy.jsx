@@ -38,7 +38,7 @@ export function ReferenceLibrary({organization}){
     }catch(e){setError(e.message)}finally{setBusy(false)}
   }
   const field=(name,value)=>setForm(old=>({...old,[name]:value})),editable=['editor','approver','admin'].includes(organization.role)
-  return <details><summary>Предметные справочники учреждения</summary>
+  return <section aria-label="Предметные справочники учреждения">
     <ul>{rows.map(row=><li key={row.id}><strong>{row.name}</strong> · {categories[row.kind]} · {row.checkedOn}{row.expired && ' · Истёк срок проверки'}
       <p>{row.information}</p><a href={row.url} target="_blank" rel="noopener noreferrer">Источник сведений</a>
       {editable && <button type="button" className="secondary" onClick={()=>setForm({...row,validUntil:row.validUntil||''})}>Изменить запись</button>}</li>)}</ul>
@@ -49,5 +49,5 @@ export function ReferenceLibrary({organization}){
       <label>Дата проверки<input required type="date" value={form.checkedOn} onChange={e=>field('checkedOn',e.target.value)}/></label>
       <label>Проверить повторно после<input type="date" min={form.checkedOn} value={form.validUntil} onChange={e=>field('validUntil',e.target.value)}/></label>
       <button className="secondary">Сохранить справочную запись</button>{form.revision>0 && <button type="button" onClick={()=>setForm(blank())}>Новая запись</button>}</fieldset></form>}
-    {error && <p role="alert">{error}</p>}</details>
+    {error && <p role="alert">{error}</p>}</section>
 }

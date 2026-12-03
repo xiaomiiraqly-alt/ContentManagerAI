@@ -1,3 +1,4 @@
+import {editorStep,editorTools} from './editor-sections.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID, createHash} from 'node:crypto'
@@ -85,11 +86,13 @@ test('Редактор выбирает поисковый результат, �
   await page.route('**/api/organizations/parks/deferred-ai/'+job,route=>route.fulfill({json:{state:'done',result}}))
   await page.goto(url)
   await page.getByRole('button',{name:'Новый пост',exact:true}).click()
-  const dialog=page.getByRole('dialog')
+  const dialog=page.locator('.post-editor')
   await dialog.getByLabel('Заголовок',{exact:true}).fill('Внутренний черновик')
   await dialog.getByLabel('Текст поста',{exact:true}).fill('Служебное примечание')
+  await editorTools(page)
   await dialog.getByText('Допуск к обработке и публикации',{exact:true}).click()
   await dialog.getByLabel('Допустимая обработка').selectOption('public')
+  await editorStep(page,'Материалы')
   const sources=dialog.locator('summary').filter({hasText:/^Источники и расхождения/}).locator('..')
   await expect(sources).toHaveCount(1)
   await sources.locator(':scope > summary').click()
@@ -161,5 +164,6 @@ test('Редактор выбирает поисковый результат, �
   await expect(sources.getByText(expected,{exact:true})).toBeVisible()
   assert.equal(reads.length,4)
   assert.ok(reads.every(body=>body.url===source.url && body.allowExternal===true))
+  await editorStep(page,'Текст')
   await expect(dialog.getByLabel('Текст поста',{exact:true})).toHaveValue('Служебное примечание')
 })

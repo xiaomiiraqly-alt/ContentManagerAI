@@ -12,7 +12,9 @@ export async function mediaRoutes(db,org,actor,operation){
       const provider=(await tx.execute(sql`INSERT INTO free_ai_providers(id,org_id,name,kind,base_url,local,enabled,free_confirmed,request_limit,window_seconds,updated_by)
         SELECT ${randomUUID()},${org},'Локальные инструменты','local-cli','http://127.0.0.1',true,true,true,1000,86400,${actor}
         WHERE EXISTS(SELECT 1 FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.org_id=${org} AND u.id=${actor} AND NOT u.disabled AND m.role IN ('editor','admin','approver'))
-        ON CONFLICT(org_id,kind,base_url,key_alias) DO NOTHING RETURNING id`)).rows[0]
+          AND NOT EXISTS(SELECT 1 FROM free_ai_providers WHERE org_id=${org} AND kind='local-cli'
+            AND base_url='http://127.0.0.1' AND key_alias='' AND removed_at IS NOT NULL)
+        ON CONFLICT(org_id,kind,base_url,key_alias) WHERE removed_at IS NULL DO NOTHING RETURNING id`)).rows[0]
       if(provider)for(const [op,model] of defaults)await tx.execute(sql`INSERT INTO free_ai_routes(provider_id,operation,model,priority,allow_external,free_confirmed) VALUES(${provider.id},${op},${model},10000,false,true)`)
     })
   }

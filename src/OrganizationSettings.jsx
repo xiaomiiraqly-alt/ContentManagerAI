@@ -20,7 +20,7 @@ import {FeedMonitor} from './FeedMonitor'
 import {DeliveryControl} from './Delivery'
 import { findStyleExamples } from './style-examples'
 import React, { useEffect, useRef, useState } from 'react'
-import {ArrowDown,ArrowLeft,Building2,Check,Plus,SlidersHorizontal} from 'lucide-react'
+import {ArrowLeft,Building2,Check,ChevronRight,KeyRound,Layers2,Plus,Radio,Settings2} from 'lucide-react'
 import { platforms } from './calendar'
 import { api } from './Access'
 import { AiChannelRoutes, FreeAiProviders } from './FreeAiProviders'
@@ -28,17 +28,18 @@ import './settings.css'
 
 function SettingsForm({ organization, channel, onSaved }) {
   const [message,setMessage]=useState('')
+  const [failed,setFailed]=useState(false)
   const [saving,setSaving]=useState(false)
   async function submit(event) {
     event.preventDefault()
     const fields=Object.fromEntries(new FormData(event.currentTarget))
     const entity=channel || organization
-    setSaving(true)
+    setSaving(true);setMessage('');setFailed(false)
     try {
       const result=await api((channel?'/channels/':'/organizations/')+entity.id,'PATCH',{...fields,revision:entity.revision})
       onSaved(channel?'channels':'organizations',result)
       setMessage('Сохранено')
-    } catch(error) { setMessage(error.message) }
+    } catch(error) { setFailed(true);setMessage(error.message) }
     finally { setSaving(false) }
   }
   return <form className="fields" onSubmit={submit}>
@@ -51,9 +52,9 @@ function SettingsForm({ organization, channel, onSaved }) {
         {organization.id==='ministry'&&['max','telegram','vk'].includes(channel.platform) &&
           <a target="_blank" rel="noreferrer" href="https://minecology.khogov.ru/kontakty/">Сверить адрес с официальным каталогом министерства</a>}
       </> : <label>Название организации<input name="name" defaultValue={organization.name} maxLength={240} required /></label>}
-      {organization.role==='admin' && <button className="secondary" type="submit">{channel?'Сохранить канал':'Сохранить название'}</button>}
+      {organization.role==='admin' && <button className="primary" type="submit">{saving?'Сохранение…':channel?'Сохранить канал':'Сохранить название'}</button>}
     </fieldset>
-    <span role="status">{message}</span>
+    {message && <p role={failed?'alert':'status'}>{message}</p>}
   </form>
 }
 
@@ -434,46 +435,45 @@ function AddChannel({org,channels,onSaved}) {
   const [busy,setBusy]=useState(false)
   const options=Object.keys(platforms)
   const [address,setAddress]=useState(()=>crypto.randomUUID())
+  const [created,setCreated]=useState(null)
   if(!options.length) return null
   async function submit(event) {
     event.preventDefault()
     const values=new FormData(event.currentTarget),platform=values.get('platform'),displayName=String(values.get('displayName')||'').trim()
     const additional=channels.some(c=>c.org_id===org.id&&c.platform===platform)
+    setCreated(null)
     if(additional&&!displayName){setMessage('Введите отдельное название нового канала.');return}
-    setBusy(true)
+    setBusy(true);setMessage('')
     try {
       const result=await api('/organizations/'+org.id+'/channels','POST',{platform,...(additional?{address}:{}),...(displayName?{displayName}:{})})
       setAddress(crypto.randomUUID())
       onSaved('channels',result)
+      setCreated(result.id)
       setMessage('Добавлена площадка '+platforms[platform])
     } catch(error) {setMessage(error.message)}
     finally {setBusy(false)}
   }
   return <form onSubmit={submit} className="fields">
     <label>Дополнительная площадка<select name="platform" aria-label="Дополнительная площадка">{options.map(key=><option value={key} key={key}>{platforms[key]}</option>)}</select></label>
-    <label>Название нового канала<input name="displayName" maxLength={180}/></label><button className="secondary" disabled={busy}>Добавить площадку</button><span role="status">{message}</span>
+    <label>Название нового канала<input name="displayName" maxLength={180}/></label><button className="primary" disabled={busy}>{busy?'Добавление…':'Добавить площадку'}</button>
+    {message && <p role={created?'status':'alert'}>{message}</p>}{created && <a href={'#settings/channel/'+encodeURIComponent(created)}>Открыть настройки канала</a>}
   </form>
 }
 
 function ChannelSetup({workspace,selected,onSaved}) {
-  const [open,setOpen]=useState(false)
   const steps=workspace.organizations
     .filter(org=>org.role==='admin' && (selected==='all' || org.id===selected))
     .flatMap(org=>['vk','telegram','max'].map(platform=>({
       org,channel:workspace.channels.find(item=>item.org_id===org.id && item.platform===platform)
     }))).filter(step=>step.channel)
-  if(!steps.length) return null
+  if(!steps.length) return <p role="status">Доступных каналов для настройки нет.</p>
   const remaining=steps.filter(step=>step.channel.revision===1)
   const completed=steps.length-remaining.length
   const next=remaining[0]
   return <section className="analysis-panel channel-setup" aria-label="Первичная настройка каналов">
-    <h2>Первичная настройка каналов</h2>
     <div className="channel-progress"><p role="status">Настроено каналов {completed} из {steps.length}</p>
       <progress value={completed} max={steps.length} aria-label="Готовность каналов"/></div>
-    {next && <button className="secondary" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      {open?'Свернуть мастер':completed?'Продолжить настройку':'Начать настройку'}
-    </button>}
-    {open && next && <div>
+    {next && <div>
       <h3>Шаг {completed+1} из {steps.length} · {next.org.name} · {channelLabel(next.channel)}</h3>
       <p>Для ручного размещения ссылку и идентификатор можно оставить пустыми.</p>
       <SettingsForm key={next.channel.id} organization={next.org} channel={next.channel} onSaved={onSaved}/>
@@ -492,65 +492,65 @@ function AddOrganization({onCreated}){
     setBusy(true);setError('')
     try{
       const data=await api('/organizations','POST',{id,name:fields.get('name'),platforms:chosen})
-      form.reset();setId(crypto.randomUUID());form.closest('details').open=false
+      form.reset();setId(crypto.randomUUID())
       onCreated(data)
     }catch(failure){setError(failure.message)}finally{setBusy(false)}
   }
-  return <details className="settings-create"><summary><Plus size={16} aria-hidden="true"/>Добавить организацию</summary>
-    <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
+  return <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
       <label>Название новой организации<input name="name" required maxLength={180}/></label>
       <fieldset><legend>Площадки организации</legend>{Object.entries(platforms).map(([key,name])=>
         <label className="channel-choice" key={key}><input name="platform" type="checkbox" value={key}
           defaultChecked={['vk','telegram','max'].includes(key)}/>{name}</label>)}</fieldset>
       {error && <p role="alert">{error}</p>}
       <button className="primary">Создать организацию</button>
-    </fieldset></form></details>
+    </fieldset></form>
 }
 
 const sectionNames={
   ai:'Настройки ИИ по каналам',rubrics:'Рубрики',staff:'Доступ',processes:'Производственные сценарии',
   batches:'Пакетная подготовка',planning:'Автономное планирование',monitoring:'Мониторинг источников',
-  archives:'Архив публикаций'
+  archives:'Архив публикаций', catalog:'Оформление публикаций'
 }
 
 function OrganizationTools({name,org,workspace,onSaved,onReuse}) {
   switch(name){
+    case 'catalog': return <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>
     case 'archives': return <PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/>
     case 'processes': return <ProcessBuilder organization={org}/>
     case 'batches': return <ProcessBatches organization={org} onDraft={onReuse}/>
     case 'planning': return <AutonomousPlan organization={org} onChanged={()=>onReuse()}/>
     case 'monitoring': return <FeedMonitor organization={org} onAccepted={onReuse}/>
-    case 'ai': return <><AiChannelRoutes organization={org} canManageCatalog={workspace.organizations.length>0 && workspace.organizations.every(item=>item.role==='admin')}/><EditorPrompts organization={org.id}/><AiRules org={org}/><AiHistory org={org}/></>
+    case 'ai': return <><AiChannelRoutes organization={org} canManageCatalog={workspace.canManageAiCatalog}/><EditorPrompts organization={org.id}/><AiRules org={org}/><AiHistory org={org}/></>
     case 'rubrics': return <RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/>
     case 'staff': return <><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/><CredentialVersions org={org.id}/></>
     default: return null
   }
 }
 
-const adminSections=new Set(['ai','rubrics','staff'])
+const adminSections=new Set(['ai','rubrics','staff','catalog'])
 const toolGroups=[
-  ['Публикации',['archives','monitoring','rubrics']],
+  ['Публикации',['archives','rubrics','catalog','monitoring']],
   ['Автоматизация',['processes','batches','planning']],
-  ['Доступ',['staff']]
+  ['Доступ и ИИ',['staff','ai']]
 ]
 
-function SettingsSection({organizations,name,workspace,onSaved,onReuse}) {
-  const [recent,setRecent]=useState([])
+function SettingsSection({organizations,name,initialId,workspace,onSaved,onReuse}) {
+  const [recent,setRecent]=useState(()=>[initialId||organizations[0]?.id].filter(Boolean))
   const org=organizations.find(item=>item.id===recent[0]) || organizations[0]
   const content=useRef(new Map())
   useEffect(()=>{
-    const details=content.current.get(org?.id)?.querySelector('details')
+    const details=content.current.get(org?.id)?.querySelector('.settings-tool-list > details:only-child')
     if(details)details.open=true
   },[org?.id,name])
   return <main className="shell page settings-page settings-focused" data-workspace-target={name}>
-    <a href="#settings" className="settings-back"><ArrowLeft size={15} aria-hidden="true"/>Организации и каналы</a>
+    <Back href={initialId && org?orgUrl(org.id):'#settings'}>{initialId && org?org.name:'Настройки'}</Back>
     <header className="page-heading"><h1>{sectionNames[name]}</h1></header>
     {organizations.length>1 && <section className="settings-picker" aria-label="Выбор организации">
       <div>{organizations.map(item=><button type="button" key={item.id} aria-pressed={item.id===org?.id}
         onClick={()=>setRecent(items=>[item.id,...items.filter(id=>id!==item.id)])}>
         {item.id===org?.id && <Check size={14} aria-hidden="true"/>}{item.name}</button>)}</div>
     </section>}
-    {organizations.filter((item,index)=>index===0 || recent.includes(item.id)).map(item=>
+    {organizations.filter(item=>item.id===org?.id || recent.includes(item.id)).map(item=>
       <section key={item.id} hidden={item.id!==org?.id} className="settings-org settings-tool-page" aria-label={item.name}
         ref={node=>{if(node)content.current.set(item.id,node);else content.current.delete(item.id)}}>
       <header className="settings-org-header"><Building2 size={19} aria-hidden="true"/><h2>{item.name}</h2></header>
@@ -562,76 +562,103 @@ function SettingsSection({organizations,name,workspace,onSaved,onReuse}) {
   </main>
 }
 
-export default function OrganizationSettings({workspace,selected,targetSection,onSaved,onReuse,onCreated,logout}) {
-  const panels=useRef(new Map())
-  const globalHeading=useRef(null)
+function orgUrl(id){ return '#settings/organization/'+encodeURIComponent(id) }
+function Back({href,children}){
+  return <a className="settings-back" href={href}><ArrowLeft size={16} aria-hidden="true"/>{children}</a>
+}
+function TaskLink({href,children,description,icon:Icon}){
+  return <a className="setting-task" href={href}>
+    {Icon && <span className="setting-task-icon"><Icon size={19} aria-hidden="true"/></span>}
+    <span><strong>{children}</strong>{description && <small>{description}</small>}</span>
+    <ChevronRight size={16} aria-hidden="true"/>
+  </a>
+}
+function TaskPage({title,back='#settings',backLabel='Настройки',children,context}){
+  return <main className="shell page settings-page task-page">
+    <Back href={back}>{backLabel}</Back><header className="page-heading"><h1>{title}</h1>{context && <p>{context}</p>}</header>
+    {children}
+  </main>
+}
+function OrganizationList({organizations,channels,canAdd}){
+  return <section className="setting-group" aria-label="Организации и каналы">
+    <div className="setting-group-heading"><h2>Организации и каналы</h2>{canAdd && <a className="setting-add" href="#settings/create"><Plus aria-hidden="true" size={16}/>Добавить организацию</a>}</div>
+    <div className="setting-rows">{organizations.map(org=>{
+      const names=channels.filter(channel=>channel.org_id===org.id).map(channelLabel)
+      return <TaskLink key={org.id} href={orgUrl(org.id)} description={names.join(' · ')||'Каналы пока не добавлены'} icon={Building2}>{org.name}</TaskLink>
+    })}</div>
+  </section>
+}
+
+export default function OrganizationSettings({workspace,selected,targetSection='',onSaved,onReuse,onCreated,logout}) {
+  const [page,idPart]=targetSection.split('/')
+  const id=idPart && (()=>{try{return decodeURIComponent(idPart)}catch{return ''}})()
   const organizations=workspace.organizations.filter(org=>selected==='all'||org.id===selected)
   const canAdd=workspace.organizations.some(org=>org.role==='admin')
-  const canManageCatalog=workspace.organizations.length>0 && workspace.organizations.every(org=>org.role==='admin')
-  if(targetSection==='ai-models')return <main className="shell page settings-page settings-focused">
-    <a href="#settings" className="settings-back"><ArrowLeft size={15} aria-hidden="true"/>Организации и каналы</a>
-    <header className="page-heading"><h1>Общий каталог моделей ИИ</h1></header>
-    {canManageCatalog?<section className="settings-global">
-      <a href="#settings/ai">Назначить модели каналам</a>
-      <FreeAiProviders/>
-    </section>:<p role="status">Общий каталог доступен администратору всех организаций.</p>}
-  </main>
-  if(Object.hasOwn(sectionNames,targetSection)){
-    const eligible=adminSections.has(targetSection)?organizations.filter(org=>org.role==='admin'):organizations
-    return <SettingsSection key={targetSection} organizations={eligible} name={targetSection}
+  const canManageCatalog=workspace.canManageAiCatalog
+  const channel=page==='channel'?workspace.channels.find(item=>item.id===id):null
+  const org=organizations.find(item=>item.id===(channel?channel.org_id:id))
+  if(page==='create')return <TaskPage title="Новая организация">
+    {canAdd?<div className="setting-form"><AddOrganization onCreated={data=>{onCreated(data);location.hash=orgUrl(data.organization.id)}}/></div>:
+    <p role="status">Создавать организации может администратор.</p>}
+  </TaskPage>
+  if(page==='channels')return <TaskPage title="Первичная настройка каналов"><ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/></TaskPage>
+  if(['organization','name','add-channel','channel'].includes(page)){
+    if(!org)return <TaskPage title="Организация недоступна"><p role="status">Откройте доступную организацию в настройках.</p></TaskPage>
+    const home=orgUrl(org.id),scoped=encodeURIComponent(org.id),channels=workspace.channels.filter(item=>item.org_id===org.id)
+    if(page==='name'||page==='channel'||page==='add-channel')return <TaskPage title={page==='name'?'Название организации':page==='channel'?channelLabel(channel):'Добавить канал'}
+      context={org.name} back={home} backLabel={org.name}>
+      <section key={id} className="setting-form" aria-label={org.name}>
+        {page==='add-channel'?(org.role==='admin'?<AddChannel org={org} channels={channels} onSaved={onSaved}/>:<p>Добавлять каналы может администратор.</p>):
+          <SettingsForm organization={org} channel={channel} onSaved={onSaved}/>}
+      </section></TaskPage>
+    return <TaskPage title={org.name}>
+      <section aria-label={org.name} className="setting-stack">
+        <section className="setting-group"><div className="setting-group-heading"><h2>Каналы</h2>
+          {org.role==='admin' && <a className="setting-add" href={'#settings/add-channel/'+scoped}><Plus size={16} aria-hidden="true"/>Добавить канал</a>}</div>
+          <div className="setting-rows">{channels.map(item=><TaskLink key={item.id} icon={Radio} href={'#settings/channel/'+encodeURIComponent(item.id)} description={item.url||(item.display_name?platforms[item.platform]:'')}>{channelLabel(item)}</TaskLink>)}</div>
+          {!channels.length && <p>У этой организации пока нет каналов.</p>}
+        </section>
+        <section className="setting-group"><h2>Параметры организации</h2><div className="setting-rows">
+          <TaskLink href={'#settings/name/'+scoped}>Название организации</TaskLink>
+          {toolGroups.flatMap(([,names])=>names).filter(name=>org.role==='admin'||!adminSections.has(name)).map(name=>
+            <TaskLink key={name} href={'#settings/'+name+'/'+scoped}>{sectionNames[name]}</TaskLink>)}
+        </div></section>
+      </section>
+    </TaskPage>
+  }
+  if(Object.hasOwn(sectionNames,page)){
+    const eligible=adminSections.has(page)?organizations.filter(item=>item.role==='admin'):organizations
+    if(id && !eligible.some(item=>item.id===id))return <TaskPage title={sectionNames[page]}><p role="status">Этот раздел недоступен для выбранной организации.</p></TaskPage>
+    return <SettingsSection key={targetSection} organizations={eligible} name={page} initialId={id}
       workspace={workspace} onSaved={onSaved} onReuse={onReuse}/>
   }
-  if(targetSection==='delivery')return <main className="shell page settings-page settings-focused" data-workspace-target="delivery">
-    <a href="#settings" className="settings-back"><ArrowLeft size={15} aria-hidden="true"/>Организации и каналы</a>
-    <header className="page-heading"><h1>Управление доставкой</h1></header><DeliveryControl/>
-  </main>
-
-  function jumpTo(heading){
-    heading?.scrollIntoView({block:'start'})
-    heading?.focus({preventScroll:true})
-  }
-  return <main className="shell page settings-page">
-    <header className="page-heading settings-heading"><h1>Организации и каналы</h1>
-      {canAdd && <AddOrganization onCreated={onCreated}/>}</header>
-    <nav className="settings-directory" aria-label="Разделы настроек">
-      {organizations.map(org=><button key={org.id} type="button" onClick={()=>jumpTo(panels.current.get(org.id))}>
-        <Building2 size={18} aria-hidden="true"/><span>{org.name}</span><ArrowDown size={15} aria-hidden="true"/>
-      </button>)}
-      <button type="button" onClick={()=>jumpTo(globalHeading.current)}><SlidersHorizontal size={17} aria-hidden="true"/><span>Общие настройки</span><ArrowDown size={15} aria-hidden="true"/></button>
-    </nav>
-    <div data-workspace-target="channels"><ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/></div>
-    {organizations.map(org=>{
-      const channels=workspace.channels.filter(channel=>channel.org_id===org.id)
-      return <section className="settings-org" key={org.id} aria-label={org.name}>
-        <header className="settings-org-header"><Building2 size={21} aria-hidden="true"/>
-          <h2 tabIndex={-1} ref={node=>{if(node)panels.current.set(org.id,node);else panels.current.delete(org.id)}}>{org.name}</h2>
-        </header>
-        <div className="settings-profile"><SettingsForm organization={org} onSaved={onSaved}/>
-          {org.role==='admin' && <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>}
-        </div>
-        <div className="settings-channel-section"><h3>Каналы</h3>
-          <div className="settings-channel-grid">{channels.map(channel=>
-            <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
-          {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
-        </div>
-        {toolGroups.map(([label,names])=>{
-          const available=names.filter(name=>!adminSections.has(name)||org.role==='admin')
-          if(!available.length)return null
-          return <div className="settings-tool-group" key={label}>
-            <h3>{label}</h3><div className="settings-tool-list">{available.map(name=>
-              <div data-workspace-target={name} key={name}>
-                <OrganizationTools name={name} org={org} workspace={workspace} onSaved={onSaved} onReuse={onReuse}/>
-              </div>)}</div>
-          </div>
-        })}
-      </section>
-    })}
-    <section className="settings-global"><h2 tabIndex={-1} ref={globalHeading}>Общие настройки всех организаций</h2>
-      {canManageCatalog && <a href="#settings/ai-models">Общий каталог моделей ИИ</a>}
-      {canAdd && <a href="#settings/ai">Настройки ИИ по каналам</a>}
-      <DeliveryControl/><ProcessWorkerControl/>
-      {logout && <PersonalPassword logout={logout}/>}
-    </section>
+  if(page==='ai-models')return <TaskPage title="Общий каталог моделей ИИ">
+    {canManageCatalog?<section className="settings-global">
+      <a href="#settings/ai">Назначить модели каналам</a><FreeAiProviders/>
+    </section>:<p role="status">Общий каталог доступен администратору всех организаций.</p>}
+  </TaskPage>
+  if(page==='delivery')return <TaskPage title="Управление доставкой"><DeliveryControl/></TaskPage>
+  if(page==='workers')return <TaskPage title="Фоновые процессы"><ProcessWorkerControl/></TaskPage>
+  if(page==='account')return <TaskPage title="Мой пароль">{logout && <div className="setting-form"><PersonalPassword logout={logout}/></div>}</TaskPage>
+  if(page==='organizations')return <TaskPage title="Организации"><OrganizationList organizations={organizations} channels={workspace.channels} canAdd={canAdd}/></TaskPage>
+  return <main className="shell page settings-page settings-index">
+    <header className="page-heading"><h1>Настройки</h1></header>
+    <OrganizationList organizations={organizations} channels={workspace.channels} canAdd={canAdd}/>
+    <div className="settings-task-columns">
+      <section className="setting-group"><h2><Layers2 size={18} aria-hidden="true"/>Публикации</h2><div className="setting-rows">
+        <TaskLink href="#settings/channels">Первичная настройка каналов</TaskLink>
+        {toolGroups[0][1].filter(name=>canAdd||!adminSections.has(name)).map(name=><TaskLink key={name} href={'#settings/'+name}>{sectionNames[name]}</TaskLink>)}
+      </div></section>
+      <section className="setting-group"><h2><Settings2 size={18} aria-hidden="true"/>Рабочий процесс</h2><div className="setting-rows">
+        {toolGroups[1][1].map(name=><TaskLink key={name} href={'#settings/'+name}>{sectionNames[name]}</TaskLink>)}
+        <TaskLink href="#settings/delivery">Управление доставкой</TaskLink><TaskLink href="#settings/workers">Фоновые процессы</TaskLink>
+      </div></section>
+      <section className="setting-group"><h2><KeyRound size={18} aria-hidden="true"/>Доступ и ИИ</h2><div className="setting-rows">
+        {canAdd && <><TaskLink href="#settings/staff">Доступ сотрудников</TaskLink><TaskLink href="#settings/ai">Настройки ИИ по каналам</TaskLink></>}
+        {canManageCatalog && <TaskLink href="#settings/ai-models">Общий каталог моделей ИИ</TaskLink>}
+        {logout && <TaskLink href="#settings/account">Сменить мой пароль</TaskLink>}
+      </div></section>
+    </div>
   </main>
 }
 

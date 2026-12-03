@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {ArrowLeft,ChevronRight,FileUp} from 'lucide-react'
 import {api} from './Access'
 import {AssetPolicy} from './DisclosurePolicy'
 import {AssetRights} from './AssetRights'
@@ -72,7 +73,7 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
     event.preventDefault();setBusy(true);setMessage('')
     try{
       await api(base+'/'+asset.id,'PUT',{revision:asset.revision,folder,tags:labels(tags),collections:labels(collections)})
-      refresh()
+      refresh('Сведения о файле сохранены.')
     }catch(e){setMessage(e.message)}finally{setBusy(false)}
   }
   return <section aria-label={'Сведения о файле '+asset.name}>
@@ -92,9 +93,9 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
     {message && <p role="alert">{message}</p>}
     <AssetRights id={asset.id}/><AssetPolicy id={asset.id}/>
     {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&
-      <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/generated','POST',{});refresh()}catch(e){setMessage(e.message)}}}>Пометить оригинал как ИИ-иллюстрацию</button>}
+      <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/generated','POST',{});refresh('Происхождение файла обновлено.')}catch(e){setMessage(e.message)}}}>Пометить оригинал как ИИ-иллюстрацию</button>}
     {editable && asset.state==='clean' && ['external','unspecified'].includes(asset.origin) &&
-      <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/documentary','POST',{});refresh()}catch(e){setMessage(e.message)}}}>Подтверждаю документальное происхождение оригинала</button>}
+      <button type="button" className="secondary" onClick={async()=>{try{await api(base+'/'+asset.id+'/documentary','POST',{});refresh('Документальное происхождение подтверждено.')}catch(e){setMessage(e.message)}}}>Подтверждаю документальное происхождение оригинала</button>}
     <details onToggle={e=>setHistory(e.currentTarget.open)}><summary>История использования</summary>
       {history && (uses.error?<p role="alert">{uses.error}</p>:!uses.data?<p role="status">Загрузка…</p>:<>
         {uses.data.rows.length===0?<p>Файл пока не прикреплён к материалам.</p>:<ul>{uses.data.rows.map(item=><li key={[item.materialId,item.revision,item.kind].join('/')}>
@@ -108,14 +109,18 @@ function Details({asset,base,editable,refresh,onMaterial,onSelect}){
   </section>
 }
 
-function Catalog({org,onMaterial,onSelect}){
+function Catalog({org,onMaterial,onSelect,fileId}){
   const [filters,setFilters]=useState(initialFilters),[draft,setDraft]=useState(initialFilters)
-  const [page,setPage]=useState(0),[revision,setRevision]=useState(0),[opened,setOpened]=useState(null)
+  const [page,setPage]=useState(0),[revision,setRevision]=useState(0)
+  const [fileNotice,setFileNotice]=useState('')
   const [uploading,setUploading]=useState(false),[message,setMessage]=useState('')
   const base='/organizations/'+encodeURIComponent(org)+'/media-library'
   const query=new URLSearchParams({page})
   for(const [field,value] of Object.entries(filters))if(value)query.set(field,value)
-  const {data,error}=useCatalogPage(base+'?'+query,revision)
+  const filtered=Object.values(filters).some(Boolean)
+  const {data,error}=useCatalogPage(!fileId?base+'?'+query:null,revision)
+  const file=useCatalogPage(fileId?base+'/'+encodeURIComponent(fileId):null,revision)
+  useEffect(()=>{setFileNotice('')},[fileId])
   function refresh(){setRevision(n=>n+1)}
   async function upload(e){
     const file=e.target.files?.[0]
@@ -127,8 +132,18 @@ function Catalog({org,onMaterial,onSelect}){
       setPage(0);refresh()
     }catch(e){setMessage(e.message)}finally{setUploading(false)}
   }
+  if(fileId)return <div className="resource-file-page">
+    <a className="settings-back" href="#media"><ArrowLeft size={16} aria-hidden="true"/>К списку файлов</a>
+    <h1>{file.data?.asset.name || 'Сведения о файле'}</h1>
+    {fileNotice && <p role="status">{fileNotice}</p>}
+    {file.error?<p role="alert">{file.error}</p>:!file.data?<p role="status">Загрузка файла…</p>:<>
+      <p className="file-meta">{states[file.data.asset.state]} · {origins[file.data.asset.origin]} · {(file.data.asset.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})} МБ</p>
+      <Details key={fileId} asset={file.data.asset} base={base} editable={file.data.editable}
+        refresh={message=>{setFileNotice(message);refresh()}} onSelect={onSelect} onMaterial={onMaterial}/>
+    </>}
+  </div>
   return <section className="media-catalog" aria-label="Файлы организации">
-    <div className="media-catalog-tools"><form className="media-search" onSubmit={e=>{e.preventDefault();setPage(0);setOpened(null);setFilters({...draft})}}>
+    <div className="media-catalog-tools"><form className="media-search" onSubmit={e=>{e.preventDefault();setPage(0);setFilters({...draft})}}>
       <label>Название файла<input type="search" value={draft.q} maxLength={200} onChange={e=>setDraft({...draft,q:e.target.value})}/></label>
       <button className="primary">Найти файлы</button>
       <details><summary>Фильтры файлов</summary><div className="fields">
@@ -137,33 +152,37 @@ function Catalog({org,onMaterial,onSelect}){
           onChange={e=>setDraft({...draft,[field]:e.target.value})}/></label>)}
       <label>Происхождение<select value={draft.origin} onChange={e=>setDraft({...draft,origin:e.target.value})}><option value="">Любое</option>{Object.entries(origins).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
       <button className="secondary">Применить фильтры</button></div></details>
+      {filtered && <button type="button" className="secondary" onClick={()=>{setDraft(initialFilters);setFilters(initialFilters);setPage(0)}}>Сбросить поиск и фильтры</button>}
     </form>
-    {(data?.editable || uploading) && <label className="catalog-upload">Загрузить оригинал<input type="file" disabled={uploading} onChange={upload}/><small>{originalSizeHint}</small></label>}</div>
+    {(data?.editable || uploading) && <label className="catalog-upload"><span><FileUp size={17} aria-hidden="true"/>Загрузить оригинал</span><input type="file" disabled={uploading} onChange={upload}/><small>{originalSizeHint}</small></label>}</div>
     <div className="catalog-list-heading"><h2>Файлы</h2><button type="button" className="secondary" onClick={refresh}>Обновить список</button></div>
     {message && <p role="status">{message}</p>}
     {error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка…</p>:<>
-      {!data.rows.length && <p>Файлы не найдены.</p>}
+      {!data.rows.length && <p>{filtered?'По этим условиям файлы не найдены.':'В медиатеке пока нет файлов.'}</p>}
       <ul className="catalog-files">{data.rows.map(asset=><li key={asset.id}>
-        <button type="button" className="catalog-file" aria-label={asset.name} aria-expanded={opened===asset.id} onClick={()=>setOpened(opened===asset.id?null:asset.id)}>
+        <a className="catalog-file" aria-label={asset.name} href={'#media/file/'+encodeURIComponent(org)+'/'+encodeURIComponent(asset.id)}>
           <span aria-hidden="true" className="file-extension">{asset.name.includes('.')?asset.name.split('.').at(-1).slice(0,6).toUpperCase():'Файл'}</span>
           <span className="catalog-file-name"><strong>{asset.name}</strong><small>{origins[asset.origin]}</small></span>
           <span className="catalog-file-info">{states[asset.state]} · {(asset.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})} МБ</span>
-        </button>
-        {opened===asset.id && <Details key={asset.id+'/'+asset.revision} asset={asset} base={base} editable={data.editable}
-          refresh={refresh} onSelect={onSelect} onMaterial={onMaterial}/>}
+          <ChevronRight className="catalog-file-open" size={16} aria-hidden="true"/>
+        </a>
       </li>)}</ul>
       <Pages page={page} setPage={setPage} more={data.hasMore}/>
     </>}
   </section>
 }
 
-export function MediaLibrary({organization,organizations,onMaterial,onSelect}){
+export function MediaLibrary({organization,organizations,onMaterial,onSelect,section='#media'}){
   const [choice,setChoice]=useState('')
-  const org=organization==='all'?(organizations.some(o=>o.id===choice)?choice:organizations[0]?.id):organization
-  return <main className="shell page resource-page"><h1>Медиатека</h1>
-    {organization==='all' && <label className="planning-scope">Организация медиатеки<select value={org ?? ''} onChange={e=>setChoice(e.target.value)}>
+  const [,task,fileOrg,fileId]=section.split('/')
+  const detail=task==='file' && !!fileId
+  const requestedOrg=detail?fileOrg:choice
+  const org=organization==='all'?(organizations.some(o=>o.id===requestedOrg)?requestedOrg:detail?null:organizations[0]?.id):(!detail||fileOrg===organization)?organization:null
+  useEffect(()=>{if(detail && org)setChoice(org)},[detail,org])
+  return <main className="shell page resource-page">{!detail && <h1>Медиатека</h1>}
+    {!detail && organization==='all' && <label className="planning-scope">Организация медиатеки<select value={org ?? ''} onChange={e=>setChoice(e.target.value)}>
       {organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
-    {org && <Catalog key={org} org={org} onMaterial={onMaterial} onSelect={onSelect}/>}
+    {org?<Catalog key={org} org={org} fileId={detail?fileId:null} onMaterial={onMaterial} onSelect={onSelect}/>:<div><a className="settings-back" href="#media">К списку файлов</a><p role="status">Нет доступа к файлам выбранной организации.</p></div>}
   </main>
 }
 

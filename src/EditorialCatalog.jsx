@@ -159,7 +159,7 @@ export function PreviewChecks({draft,platform,data,rubric,post,dirty}){
  {!dirty&&result?.key===key&&<p role="status">{result.text}</p>}</>
 }
 
-export function LayoutHistory({org,platform,scope,onSelect}){
+export function LayoutHistory({org,platform,scope,onSelect,standalone=false}){
   const [rows,setRows]=useState([]),[message,setMessage]=useState('')
   async function load(){
     try{
@@ -167,9 +167,12 @@ export function LayoutHistory({org,platform,scope,onSelect}){
       setRows(data);setMessage(data.length?'':'Сохранённых версий пока нет.')
     }catch(e){setMessage(e.message)}
   }
-  return <details onToggle={e=>{if(e.currentTarget.open)load()}}><summary>Предыдущие макеты площадки</summary>
+  useEffect(()=>{if(standalone)load()},[standalone,org,platform,scope])
+  const versions=<>
     {rows.map(r=><details key={r.revision}><summary>Версия {r.revision} · {new Date(r.saved_at).toLocaleString('ru')}</summary>
       <pre className="whitespace-pre-wrap">{r.layout}</pre><p>{r.tag}</p>
       {onSelect&&<button type="button" className="secondary" onClick={()=>onSelect({layout:r.layout,tag:r.tag})}>Загрузить в форму</button>}</details>)}<p role="status">{message}</p>
-  </details>
+  </>
+  return standalone?<section><h2>Предыдущие макеты площадки</h2>{versions}</section>:
+    <details onToggle={e=>{if(e.currentTarget.open)load()}}><summary>Предыдущие макеты площадки</summary>{versions}</details>
 }

@@ -1,6 +1,5 @@
 import {StatisticsReport} from './StatisticsReport'
 import { useEffect, useState } from 'react'
-import { CalendarClock, CircleCheck, Flame, Trophy, TriangleAlert } from 'lucide-react'
 import { monthRange, reportRange, publicationStreaks, summarizePosts } from './analytics.js'
 import { moscowMinute, platforms, todayKey, weekdays } from './calendar'
 import { api } from './Access'
@@ -15,32 +14,24 @@ const dayWords = new Intl.PluralRules('ru')
 const countDays = (count) => count + ' ' + { one: 'день', few: 'дня', many: 'дней' }[dayWords.select(count)]
 const formatNumber = new Intl.NumberFormat('ru')
 
-function Metric({ label, value, icon: Icon, kind }) {
-  return <div className="analytics-metric">
-    <span className={`metric-icon ${kind}`}><Icon size={17} aria-hidden="true" /></span>
-    <div><dt>{label}</dt><dd>{formatNumber.format(value)}</dd></div>
+function Metric({ label, value, overdue=false }) {
+  return <div className="analytics-metric" data-overdue={overdue && value>0}>
+    <dt>{label}</dt><dd>{formatNumber.format(value)}</dd>
   </div>
 }
 
 function PlatformChart({ entries }) {
   const total = entries.reduce((sum, [, count]) => sum + count, 0)
-  let start = 0
-  const stops = entries.map(([channel, count]) => {
-    const end = start + 360 * count / total
-    const stop = `${channelColors[channel]} ${start}deg ${end}deg`
-    start = end
-    return stop
-  })
-  const pieBackground = entries.length === 1 ? channelColors[entries[0][0]] : `conic-gradient(${stops.join(', ')})`
   return <section className="analysis-panel" aria-labelledby="channel-heading">
     <h2 id="channel-heading">Посты по площадкам</h2>
     <p>Пост с несколькими площадками учитывается в каждой.</p>
-    {total ? <div className="pie-layout">
-      <div className="analytics-pie" aria-hidden="true" style={{ background: pieBackground }} />
+    {total ? <div className="platform-breakdown">
+      <div className="platform-distribution" aria-hidden="true">{entries.map(([key,count])=>
+        <i key={key} style={{flexGrow:count,backgroundColor:channelColors[key]}}/>)}</div>
       <ul className="chart-legend" aria-label="Количество постов по площадкам">
         {entries.map(([key, count]) => <li key={key}>
           <i style={{ background: channelColors[key] }} aria-hidden="true" />
-          <span>{platforms[key]}</span><strong>{formatNumber.format(count)}</strong>
+          <span>{platforms[key] ?? key}</span><strong>{formatNumber.format(count)}</strong>
         </li>)}
       </ul>
     </div> : <p className="analysis-empty">За этот период нет постов с площадками.</p>}
@@ -157,7 +148,7 @@ export default function Analytics({ posts, organization, organizationLabel }) {
   }
 
   return <main className="shell page analytics-page">
-    <div className="page-heading"><h1>Аналитика</h1><p>{organizationLabel}</p></div>
+    <header className="analytics-header"><div className="page-heading"><h1>Аналитика</h1><p>{organizationLabel}</p></div>
     <div className="analysis-filters">
       <label className="analysis-control">Период<select aria-label="Период" value={preset} onChange={(event) => setPeriod(event.target.value)}>
         <option value="week">Эта неделя</option><option value="quarter">Этот квартал</option><option value="year">Этот год</option><option value="month">Этот месяц</option><option value="previous">Прошлый месяц</option><option value="custom">Произвольный период</option>
@@ -168,27 +159,29 @@ export default function Analytics({ posts, organization, organizationLabel }) {
           onChange={(event) => { setPreset('custom'); setRange({ ...range, [key]: event.target.value }) }} />
       </label>)}
       {hasExamples && <label className="analysis-demo"><input type="checkbox" checked={includeExamples} onChange={(event) => setIncludeExamples(event.target.checked)} />Включить примеры</label>}
-    </div>
+    </div></header>
     {Object.entries(dateErrors).map(([key,message])=><p key={key} id={'analytics-date-error-'+key} className="analysis-error" role="alert">{message}</p>)}
     {summary && <>
+      <div className="analytics-sheet">
       <h2 className="calendar-summary-heading" id="calendar-summary">По данным календаря</h2>
       <dl className="analytics-metrics" aria-labelledby="calendar-summary">
-        <Metric label="Запланировано" value={summary.statuses.planned} icon={CalendarClock} kind="planned" />
-        <Metric label="Опубликовано" value={summary.statuses.published} icon={CircleCheck} kind="published" />
-        <Metric label="Пропущено" value={summary.statuses.missed} icon={TriangleAlert} kind="missed" />
+        <Metric label="Запланировано" value={summary.statuses.planned} />
+        <Metric label="Опубликовано" value={summary.statuses.published} />
+        <Metric label="Пропущено" value={summary.statuses.missed} overdue />
       </dl>
       <p className="metric-note">Пост попадает в пропущенные после назначенной минуты публикации по Москве. Если время не указано, срок истекает в конце дня.</p>
       <div className="analysis-charts"><PlatformChart entries={summary.channels} /><RubricChart entries={summary.rubrics} /></div>
+      </div>
       <Heatmap range={range} organization={organization} channel={channel} setChannel={setChannel} scope={scope} />
       <div data-workspace-target="reports"><StatisticsReport range={range} organizationLabel={organizationLabel} organization={organization} channel={channel} onScope={setScope}/></div>
     </>}
     <section className="analysis-panel streak-panel" aria-labelledby="streak-heading">
       <h2 id="streak-heading">Серия контента</h2>
       <p>День засчитывается, если в календаре был хотя бы один пост и все посты этого дня опубликованы.</p>
-      <div className="streak-values">
-        <div><span className="metric-icon missed"><Flame size={19} aria-hidden="true" /></span><div><strong>{streaks.current ? `${countDays(streaks.current)} подряд без пропусков` : 'Серия ещё не началась'}</strong><span>Текущая серия</span></div></div>
-        <div><span className="metric-icon published"><Trophy size={18} aria-hidden="true" /></span><div><strong>{countDays(streaks.longest)}</strong><span>Самая длинная серия в этом месяце</span></div></div>
-      </div>
+      <dl className="streak-values">
+        <div><dt>Текущая серия</dt><dd>{streaks.current ? `${countDays(streaks.current)} подряд без пропусков` : 'Серия ещё не началась'}</dd></div>
+        <div><dt>Самая длинная серия в этом месяце</dt><dd>{countDays(streaks.longest)}</dd></div>
+      </dl>
     </section>
   </main>
 }

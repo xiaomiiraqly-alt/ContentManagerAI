@@ -7,6 +7,10 @@ import {verifyEditorSaveReplay} from './editor-save-replay.mjs'
 import {verifyMobileUploads} from './mobile-uploads.mjs'
 import {verifyChannelFiles} from './channel-files.mjs'
 import {verifySeriesWeek} from './series-week.mjs'
+async function openCalendarFilters(page){
+ const toggle=page.getByRole('button',{name:/^Фильтры/})
+ if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click()
+}
 import EmbeddedPostgres from 'embedded-postgres'
 import {launchTestBrowser} from './test-browser.mjs'
 import { mkdtemp, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -315,6 +319,7 @@ try {
    await schedulePage.clock.install({time:new Date('2026-12-03T10:00:00Z')})
    await schedulePage.goto(url)
    await schedulePage.getByRole('button',{name:'Месяц',exact:true}).click()
+   await openCalendarFilters(schedulePage)
    await schedulePage.getByRole('button',{name:'События и сроки',exact:true}).click()
    for(const [label,date] of [['Подготовка','2026-12-04'],['Согласование','2026-12-06'],['Событие','2026-12-07']]){
      const cell=schedulePage.locator('.day').filter({has:schedulePage.locator('time[datetime="'+date+'"]')})
@@ -326,6 +331,7 @@ try {
  const cardName='Открыть пост «Проверка материала»'
  const dayCells=page.locator('.calendar-grid.week .day')
  const bank=page.getByRole('complementary',{name:'Банк идей'})
+ await openCalendarFilters(page)
  await page.getByLabel('Фильтр по формату').selectOption('none')
  await bank.getByRole('button',{name:cardName}).waitFor({state:'hidden'})
  await page.getByLabel('Фильтр по формату').selectOption('Фотоотчёт')
@@ -394,6 +400,7 @@ try {
  assert.equal(updated.status(),200)
  await page.reload()
  // The saved calendar filter still selects drafts. The API change moved this material to review.
+ await openCalendarFilters(page)
  assert.equal(await page.getByLabel('Фильтр по статусу').inputValue(),'draft')
  await page.getByLabel('Фильтр по статусу').selectOption('')
  await page.getByRole('button',{name:'Открыть пост «Проверка материала»'}).click()
@@ -710,6 +717,7 @@ try {
  await renamed.getByRole('group',{name:'YouTube'}).waitFor()
  await page.getByRole('link',{name:'Календарь'}).click()
  // The previous calendar session selected news photo reports. This fixture uses its own rubric.
+ await openCalendarFilters(page)
  await page.getByLabel('Фильтр по формату').selectOption('')
  await page.getByLabel('Фильтр по рубрике').selectOption('')
  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
@@ -760,6 +768,7 @@ try {
  await parksSettings.getByRole('button',{name:'Добавить площадку'}).click()
  await parksSettings.getByRole('group',{name:'TikTok'}).waitFor()
  await page.getByRole('link',{name:'Календарь'}).click()
+ await openCalendarFilters(page)
  await page.getByRole('button',{name:'TikTok',exact:true}).click()
  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
  const draftOrg=page.getByRole('dialog').getByRole('combobox',{name:/Организация/})
@@ -784,13 +793,13 @@ try {
  await page.getByRole('button',{name:'Новый пост',exact:true}).click()
  await page.getByLabel('Настроить шаблоны').click()
  const layout='Сообщение министерства\n{текст}\n{тег}'
- await page.getByLabel('Оформление').fill(layout)
+ await page.getByRole('textbox',{name:'Оформление',exact:true}).fill(layout)
  await page.getByLabel('Обязательный тег').fill('#Министерство')
  await page.getByRole('button',{name:'Сохранить шаблон'}).click()
  await page.getByText('Шаблон сохранён для Telegram.',{exact:true}).waitFor()
  const scopeSelector=page.locator('.template-fields select')
  await scopeSelector.selectOption('Вести министерства')
- await page.getByLabel('Оформление').fill('{заголовок}\n{текст}\n{подпись}\n{тег}')
+ await page.getByRole('textbox',{name:'Оформление',exact:true}).fill('{заголовок}\n{текст}\n{подпись}\n{тег}')
  await page.getByLabel('Обязательный тег').fill('#Вести')
  const savedTemplate=page.waitForResponse(r=>r.request().method()==='PUT' && r.url().endsWith('/template'))
  await page.getByRole('button',{name:'Сохранить шаблон'}).click()
@@ -804,13 +813,13 @@ try {
    await reader.getByRole('button',{name:'Войти'}).click()
    await reader.getByRole('button',{name:'Новый пост',exact:true}).click()
    await reader.getByLabel('Настроить шаблоны').click()
-   assert.equal(await reader.getByLabel('Оформление').inputValue(),layout)
+   assert.equal(await reader.getByRole('textbox',{name:'Оформление',exact:true}).inputValue(),layout)
    const pendingLayout='Несохранённое оформление министерства {текст}'
-   await reader.getByLabel('Оформление').fill(pendingLayout)
+   await reader.getByRole('textbox',{name:'Оформление',exact:true}).fill(pendingLayout)
    await reader.getByRole('dialog').getByRole('combobox',{name:/Организация/}).selectOption('parks')
-   assert.notEqual(await reader.getByLabel('Оформление').inputValue(),pendingLayout)
+   assert.notEqual(await reader.getByRole('textbox',{name:'Оформление',exact:true}).inputValue(),pendingLayout)
    await reader.getByRole('dialog').getByRole('combobox',{name:/Организация/}).selectOption('ministry')
-   assert.equal(await reader.getByLabel('Оформление').inputValue(),pendingLayout)
+   assert.equal(await reader.getByRole('textbox',{name:'Оформление',exact:true}).inputValue(),pendingLayout)
    await reader.getByLabel('Настроить шаблоны').click()
    await reader.getByRole('dialog').getByRole('combobox',{name:/^Рубрика/}).selectOption('Вести министерства')
    await reader.getByLabel('Заголовок',{exact:true}).fill('Итоги акции')

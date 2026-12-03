@@ -1,6 +1,6 @@
 import {productionEventLink} from './ProductionEvents'
 import {useEffect,useRef,useState} from 'react'
-import {ArrowDownToLine,ArrowRight,ArrowUpRight,CalendarDays,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
+import {ArrowDownToLine,ArrowRight,ArrowUpRight,ChevronLeft,ChevronRight,RefreshCw,Search} from 'lucide-react'
 import {DeliveryState} from './DeliveryState'
 import {knowledgePageUrl} from './KnowledgeSourcePicker'
 import {api} from './Access'
@@ -21,6 +21,7 @@ const categories=[
   {label:'Редакционные задачи',keys:['overdue','noMedia','events','ideas']},
   {label:'Календарь и размещения',keys:['ecology','channels','errors','plan']}
 ]
+const featuredSections=['today','working','overdue']
 const searchTypes={all:'Все типы',publication:'Публикации',idea:'Идеи',document:'Документы',media:'Медиаматериалы',event:'Инфоповоды'}
 const searchHeadings={all:'Общий поиск',publication:'Поиск публикаций',idea:'Поиск идей',document:'Поиск документов',media:'Поиск медиаматериалов',event:'Поиск инфоповодов'}
 const typeLabels={publication:'Публикация',idea:'Идея',document:'Документ',media:'Медиаматериал',event:'Инфоповод'}
@@ -130,6 +131,7 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
     try{if(storageKey)sessionStorage.setItem(storageKey,JSON.stringify({scope,term,query,type,searchPage}))}catch{/* Storage is optional. */}
   },[storageKey,scope,term,query,type,searchPage])
   const [revision,setRevision]=useState(0)
+  const [openSearch,setOpenSearch]=useState(focusSearch || Boolean(saved.query))
   const inputRef=useRef(null),detailsRef=useRef(null)
   const overviewPath='/operations/overview?'+new URLSearchParams({organization:scope,section,page})
   const searchPath=query?'/search?'+new URLSearchParams({organization:scope,q:query,type,page:searchPage}):null
@@ -137,10 +139,11 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
   const sameScope=overview.previousPath && new URLSearchParams(overview.previousPath.split('?')[1]).get('organization')===scope
   const snapshot=overview.data || (sameScope && !overview.error?overview.previous:null)
   useEffect(()=>{
-    if(focusSearch){inputRef.current?.focus({preventScroll:true});inputRef.current?.scrollIntoView({block:'center'})}
-  },[focusSearch])
-  function choose(key){
+    if(openSearch)inputRef.current?.focus({preventScroll:true})
+  },[openSearch])
+  function choose(key,focusList=true){
     setSection(key);setPage(0)
+    if(!focusList)return
     detailsRef.current?.focus({preventScroll:true})
     if(window.matchMedia('(max-width: 760px)').matches)detailsRef.current?.scrollIntoView({block:'start'})
   }
@@ -155,16 +158,26 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
   }
   const scopeLabel=scope==='all'?'Все доступные организации':organizationNames.get(scope) || organizations[scope] || scope
   const clearScope=organization==='all' && scope!=='all'
+  function countFor(key){
+    const count=snapshot?.counts?.[key]
+    return count==null?<><span aria-hidden="true">—</span><span className="sr-only">Нет данных</span></>:numberFormat.format(count)
+  }
   function resetFilters(){
     if(clearScope)setScope('all')
     setType('all');setPage(0);setSearchPage(0)
   }
   return <main className="shell page desk-page">
     <header className="page-heading desk-heading"><div><h1>{focusSearch?searchHeadings[type]:'Рабочий обзор'}</h1>
-      <p>{scopeLabel}{snapshot?.today && <> · <time dateTime={snapshot.today}>{displayDate(snapshot.today)} МСК</time></>}</p>
-    </div><button className="secondary desk-refresh" onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15}/>Обновить</button></header>
+      <p>{scopeLabel}{snapshot?.today && <> · <time dateTime={snapshot.today}>{displayDate(snapshot.today)}</time></>}</p>
+    </div><div className="desk-tools">
+      {!focusSearch && <button className="secondary" aria-expanded={openSearch} aria-controls="desk-search-form" onClick={()=>{
+        if(openSearch){setQuery('');setTerm('');setSearchPage(0)}
+        setOpenSearch(!openSearch)
+      }}><Search size={16} aria-hidden="true"/>Поиск</button>}
+      <button className="secondary desk-refresh" onClick={()=>setRevision(n=>n+1)}><RefreshCw size={15} aria-hidden="true"/>Обновить</button>
+    </div></header>
     {organization==='all' && scope!=='all' && <button className="desk-return" onClick={()=>changeScope('all')}>Все организации</button>}
-    <form className="desk-search" role="search" aria-label="Общий поиск" onSubmit={submit}>
+    <form id="desk-search-form" className="desk-search" hidden={!openSearch} role="search" aria-label="Общий поиск" onSubmit={submit}>
       <label className="desk-query"><Search size={18} aria-hidden="true"/><span className="sr-only">Поисковый запрос</span>
         <input ref={inputRef} id="global-search-query" type="search" value={term} maxLength={160} required autoComplete="off"
           placeholder="Название, тема или фрагмент текста" onChange={e=>setTerm(e.target.value)}/></label>
@@ -176,25 +189,35 @@ function Desk({userId,organizationNames,organization,onMaterial,focusSearch,init
       <div className="desk-panel-head"><h2 id="desk-found">Результаты по запросу «{query}»</h2>
         <button className="desk-return" onClick={()=>{setTerm('');setQuery('');setSearchPage(0);inputRef.current?.focus()}}>Закрыть результаты</button></div>
       <QueryResult organizationNames={organizationNames} result={found} empty={<>Совпадений нет. {scopeLabel} · {searchTypes[type]}. {(clearScope || type!=='all') && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={searchPage} setPage={setSearchPage} onMaterial={onMaterial} searching/>
-    </section>:focusSearch?<p className="desk-message">Введите название или фрагмент текста для поиска в доступных материалах.</p>:<div className="desk-layout">
-      <div className="desk-metrics">
-        {categories.map(group=><section className="desk-panel desk-group" key={group.label} aria-label={group.label}><h2>{group.label}</h2>
-          <div className="desk-metric-grid">{group.keys.map(key=><button type="button" key={key} className="desk-metric"
+    </section>:focusSearch?<p className="desk-message">Введите название или фрагмент текста для поиска в доступных материалах.</p>:<>
+      <div className="desk-totals" role="group" aria-label="Сводка по материалам">
+        {featuredSections.map(key=><button key={key} type="button" className="desk-total" aria-pressed={section===key}
+          aria-controls="desk-list" onClick={()=>choose(key)}>
+          <span>{sections[key][0]}</span><strong>{countFor(key)}</strong>
+        </button>)}
+      </div>
+      <div className="desk-layout">
+      <div className="desk-index">
+        {categories.map(group=><section className="desk-group" key={group.label} aria-label={group.label}><h2>{group.label}</h2>
+          <div>{group.keys.filter(key=>!featuredSections.includes(key)).map(key=><button type="button" key={key} className="desk-index-item"
             aria-pressed={section===key} aria-controls="desk-list" onClick={()=>choose(key)}>
-            <span>{sections[key][0]}</span><strong>{snapshot?.counts?.[key]==null?<><span aria-hidden="true">—</span><span className="sr-only">Нет данных</span></>:numberFormat.format(snapshot.counts[key])}</strong>
+            <span>{sections[key][0]}</span><strong>{countFor(key)}</strong>
           </button>)}</div></section>)}
-        {snapshot?.organizationStats?.length>0 && <section className="desk-panel desk-group"><h2>План по организациям</h2>
-          <ul className="desk-orgs">{snapshot.organizationStats.map(row=><li key={row.org}><button type="button" onClick={()=>{changeScope(row.org);choose('plan')}}>
-            <span>{organizationNames.get(row.org) || organizations[row.org] || row.org}</span><span>{row.fulfilled} из {row.planned} размещений <ArrowRight size={14}/></span>
-          </button></li>)}</ul>
-        </section>}
       </div>
       <section id="desk-list" className="desk-panel desk-list" aria-labelledby="desk-list-heading">
-        <div className="desk-panel-head"><div className="desk-list-title"><CalendarDays size={18} aria-hidden="true"/>
-          <h2 ref={detailsRef} tabIndex={-1} id="desk-list-heading">{sections[section][1]}</h2></div></div>
-        <QueryResult organizationNames={organizationNames} result={overview} empty={<>Записей пока нет. {scopeLabel} · {sections[section][0]}. {clearScope && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={page} setPage={setPage} onMaterial={onMaterial}/>
+        <label className="desk-mobile-index">Раздел обзора<select value={section} aria-controls="desk-list-heading" onChange={event=>choose(event.target.value,false)}>
+          {categories.map(group=><optgroup key={group.label} label={group.label}>{group.keys.map(key=>
+            <option key={key} value={key}>{sections[key][0]}{snapshot?.counts?.[key]!=null && ' · '+numberFormat.format(snapshot.counts[key])}</option>)}</optgroup>)}
+        </select></label>
+        <div className="desk-panel-head"><h2 ref={detailsRef} tabIndex={-1} id="desk-list-heading">{sections[section][1]}</h2></div>
+        <QueryResult organizationNames={organizationNames} result={overview} empty={<>Записей пока нет. {clearScope && <button className="desk-return" onClick={resetFilters}>Сбросить фильтр</button>}</>} page={page} setPage={setPage} onMaterial={onMaterial}/>
       </section>
-    </div>}
+      {snapshot?.organizationStats?.length>0 && <section className="desk-panel desk-org-plan"><div className="desk-panel-head"><h2>План по организациям</h2></div>
+        <ul className="desk-orgs">{snapshot.organizationStats.map(row=><li key={row.org}><button type="button" onClick={()=>{changeScope(row.org);choose('plan')}}>
+          <span>{organizationNames.get(row.org) || organizations[row.org] || row.org}</span><span>{row.fulfilled} из {row.planned} размещений <ArrowRight size={14}/></span>
+        </button></li>)}</ul>
+      </section>}
+      </div></>}
   </main>
 }
 

@@ -1,6 +1,8 @@
 import {recoveryKey} from './editor-recovery'
 import {RedeemAccount} from './AccountAccess'
 import React, { useEffect, useState } from 'react'
+import {ArrowRight, Layers2} from 'lucide-react'
+import './settings.css'
 
 export async function api(path, method = 'GET', data) {
   const response = await fetch('/api' + path, {
@@ -15,6 +17,19 @@ export async function api(path, method = 'GET', data) {
     throw Object.assign(new Error(details?message+'. '+details:message),{status:response.status,code:result.code,requestId:result.requestId})
   }
   return result
+}
+
+function AccessPage({title,children}) {
+  return <div className="access-page">
+    <div className="access-spread">
+      <div className="access-cover">
+        <div className="access-wordmark"><span className="planner-mark"><Layers2 size={23} aria-hidden="true"/></span>Пресс-служба</div>
+        <div className="access-calendar-art" aria-hidden="true"><i/><i/><i/></div>
+      </div>
+      {title?<main className="access-content"><h1>{title}</h1>{children}</main>:
+        <div className="access-content">{children}</div>}
+    </div>
+  </div>
 }
 
 export function Access({ children }) {
@@ -61,24 +76,24 @@ export function Access({ children }) {
     await api('/session','DELETE'); setState(null); setMode('login')
   }
   const accessToken=location.hash.match(/^#access\/([A-Za-z0-9_-]{43})$/)?.[1]
-  if(accessToken)return <RedeemAccount token={accessToken} onLogin={load}/>
-  if (mode === 'ready' && !state.workspace.organizations.length) return <main className="shell page">
-    <h1>Нет доступных организаций</h1>
+  if(accessToken)return <AccessPage><RedeemAccount token={accessToken} onLogin={load}/></AccessPage>
+  if (mode === 'ready' && !state.workspace.organizations.length) return <AccessPage title="Нет доступных организаций">
     <p>Этой учётной записи пока не назначен доступ ни к одной организации.</p>
-    <button className="secondary" onClick={load}>Обновить доступ</button>
-    <button className="secondary" onClick={logout}>Выйти</button>
-  </main>
+    <div className="access-actions"><button className="primary" onClick={load}>Обновить доступ</button>
+      <button className="secondary" onClick={logout}>Выйти</button></div>
+  </AccessPage>
   if (mode === 'ready') return children({ ...state, logout })
-  return <main className="shell page max-w-lg"><h1 className="text-2xl font-bold">Пресс-служба</h1>
+  const titles={setup:'Создание администратора',login:'Вход',error:'Ошибка подключения',loading:'Загрузка'}
+  return <AccessPage title={titles[mode]}>
     {mode === 'loading' ? <p>Открываем рабочее пространство…</p> :
       mode === 'error' ? <button className="secondary" onClick={load}>Повторить подключение</button> :
-      <form onSubmit={submit} className="fields"><h2 className="wide">{mode === 'setup' ? 'Создание администратора' : 'Вход'}</h2>
-        {mode === 'setup' && <><p className="wide">После создания учётной записи откроется календарь. Организации и каналы можно настроить в меню разделов.</p>
+      <form onSubmit={submit} className="fields">
+        {mode === 'setup' && <><p className="wide">После создания учётной записи откроется календарь. Организации и каналы можно добавить в настройках.</p>
           <label className="wide">Ключ установки<input required type="password" name="key" /></label></>}
         <label className="wide">Логин<input required autoComplete="username" name="login" /></label>
         <label className="wide">Пароль<input required minLength={12} type="password" name="password" autoComplete={mode === 'setup' ? 'new-password' : 'current-password'} /></label>
-        <button className="primary wide" disabled={submitting}>{submitting?(mode==='setup'?'Создаём учётную запись…':'Входим…'):mode === 'setup' ? 'Создать администратора' : 'Войти'}</button>
+        <button className="primary wide" disabled={submitting}>{submitting?(mode==='setup'?'Создаём учётную запись…':'Входим…'):mode === 'setup' ? 'Создать администратора' : 'Войти'}<ArrowRight size={17} aria-hidden="true"/></button>
       </form>}
     {error && <p role="alert">{error}</p>}
-  </main>
+  </AccessPage>
 }

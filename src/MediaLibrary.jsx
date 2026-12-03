@@ -127,22 +127,28 @@ function Catalog({org,onMaterial,onSelect}){
       setPage(0);refresh()
     }catch(e){setMessage(e.message)}finally{setUploading(false)}
   }
-  return <section className="analysis-panel" aria-label="Файлы организации">
-    <form className="fields" onSubmit={e=>{e.preventDefault();setPage(0);setOpened(null);setFilters({...draft})}}>
-      {Object.entries({q:'Название файла',folder:'Папка',collection:'Коллекция',tag:'Тег'}).map(([field,label])=>
-        <label key={field}>{label}<input value={draft[field]} maxLength={field==='q'?200:field==='folder'?180:80}
+  return <section className="media-catalog" aria-label="Файлы организации">
+    <div className="media-catalog-tools"><form className="media-search" onSubmit={e=>{e.preventDefault();setPage(0);setOpened(null);setFilters({...draft})}}>
+      <label>Название файла<input type="search" value={draft.q} maxLength={200} onChange={e=>setDraft({...draft,q:e.target.value})}/></label>
+      <button className="primary">Найти файлы</button>
+      <details><summary>Фильтры файлов</summary><div className="fields">
+      {Object.entries({folder:'Папка',collection:'Коллекция',tag:'Тег'}).map(([field,label])=>
+        <label key={field}>{label}<input value={draft[field]} maxLength={field==='folder'?180:80}
           onChange={e=>setDraft({...draft,[field]:e.target.value})}/></label>)}
       <label>Происхождение<select value={draft.origin} onChange={e=>setDraft({...draft,origin:e.target.value})}><option value="">Любое</option>{Object.entries(origins).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>
-      <button className="secondary">Найти файлы</button>
+      <button className="secondary">Применить фильтры</button></div></details>
     </form>
-    <button type="button" className="secondary" onClick={refresh}>Обновить список</button>
-    {(data?.editable || uploading) && <label>Загрузить оригинал<input type="file" disabled={uploading} onChange={upload}/><small>{originalSizeHint}</small></label>}
+    {(data?.editable || uploading) && <label className="catalog-upload">Загрузить оригинал<input type="file" disabled={uploading} onChange={upload}/><small>{originalSizeHint}</small></label>}</div>
+    <div className="catalog-list-heading"><h2>Файлы</h2><button type="button" className="secondary" onClick={refresh}>Обновить список</button></div>
     {message && <p role="status">{message}</p>}
     {error?<p role="alert">{error}</p>:!data?<p role="status">Загрузка…</p>:<>
       {!data.rows.length && <p>Файлы не найдены.</p>}
-      <ul>{data.rows.map(asset=><li key={asset.id}>
-        <button type="button" className="secondary" aria-expanded={opened===asset.id} onClick={()=>setOpened(opened===asset.id?null:asset.id)}>{asset.name}</button>
-        {' · '+origins[asset.origin]+' · '+states[asset.state]+' · '+(asset.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МБ'}
+      <ul className="catalog-files">{data.rows.map(asset=><li key={asset.id}>
+        <button type="button" className="catalog-file" aria-label={asset.name} aria-expanded={opened===asset.id} onClick={()=>setOpened(opened===asset.id?null:asset.id)}>
+          <span aria-hidden="true" className="file-extension">{asset.name.includes('.')?asset.name.split('.').at(-1).slice(0,6).toUpperCase():'Файл'}</span>
+          <span className="catalog-file-name"><strong>{asset.name}</strong><small>{origins[asset.origin]}</small></span>
+          <span className="catalog-file-info">{states[asset.state]} · {(asset.bytes/1024/1024).toLocaleString('ru-RU',{maximumFractionDigits:2})} МБ</span>
+        </button>
         {opened===asset.id && <Details key={asset.id+'/'+asset.revision} asset={asset} base={base} editable={data.editable}
           refresh={refresh} onSelect={onSelect} onMaterial={onMaterial}/>}
       </li>)}</ul>
@@ -154,7 +160,7 @@ function Catalog({org,onMaterial,onSelect}){
 export function MediaLibrary({organization,organizations,onMaterial,onSelect}){
   const [choice,setChoice]=useState('')
   const org=organization==='all'?(organizations.some(o=>o.id===choice)?choice:organizations[0]?.id):organization
-  return <main className="shell page"><h1>Медиатека</h1>
+  return <main className="shell page resource-page"><h1>Медиатека</h1>
     {organization==='all' && <label className="planning-scope">Организация медиатеки<select value={org ?? ''} onChange={e=>setChoice(e.target.value)}>
       {organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>}
     {org && <Catalog key={org} org={org} onMaterial={onMaterial} onSelect={onSelect}/>}

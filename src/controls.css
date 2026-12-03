@@ -1,0 +1,179 @@
+:root {
+  --control-text: #28332c;
+  --control-border: #87958a;
+  --control-surface: #fff;
+  --control-hover: #f0f4ef;
+  --control-active: #e1eee4;
+  --control-accent: #2b5e43;
+  --control-accent-hover: #204b35;
+  --control-focus: #226a50;
+}
+
+.planner-app {
+  --paper: #f7f6f2;
+  --ink: #25302a;
+  --muted: #536258;
+  --line: #d8dfd6;
+  --accent: var(--control-accent);
+}
+
+.planner-navigation { background: #202d26; color: #fbfcfa; }
+.planner-mark { background: #c6dec9; color: #20382a; }
+.planner-navigation :is(.planner-primary a, .planner-library a, .workspace-menu-toggle, .planner-logout) {
+  color: #d7e3da;
+}
+.planner-navigation :is(.planner-primary a, .planner-library a, .workspace-menu-toggle, .planner-logout):hover {
+  background: #34483b;
+}
+.planner-navigation nav a[aria-current=page] {
+  background: #3d5848;
+  box-shadow: inset 3px 0 #b8ddbf;
+}
+.planner-navigation :focus-visible { outline-color: #c6e9cb; }
+.calendar-page .day.current { background: #edf5ed; }
+.calendar-page .segmented { background: #eef1eb; }
+.week-dates [aria-current=date] { background: var(--control-active); }
+.calendar-query { border-color: var(--control-border); }
+
+.calendar-page .period-actions :is(.today, .pick-date) {
+  min-height: 36px;
+  border: 1px solid var(--control-border);
+  background: var(--control-surface);
+}
+.calendar-page .period-actions :is(.today, .pick-date):hover { background: var(--control-hover); }
+
+#root :is(button, summary, input, select, textarea):focus-visible {
+  outline: 2px solid var(--control-focus);
+  outline-offset: 2px;
+}
+#root .planner-navigation :is(button, select):focus-visible { outline-color: #c6e9cb; }
+
+#root :is(.primary, .secondary, .filter-toggle, .icon-button, .day-add) {
+  min-height: 36px;
+  border: 1px solid var(--control-border);
+  background: var(--control-surface);
+  color: var(--control-text);
+  line-height: 1.3;
+}
+#root :is(.primary, .secondary, .filter-toggle) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#root .calendar-footer-tools .secondary { padding: 5px 9px; }
+#root :is(.icon-button, .day-add) { min-width: 36px; }
+#root :is(.secondary, .filter-toggle, .icon-button, .day-add):hover:not(:disabled) {
+  background: var(--control-hover);
+  border-color: var(--control-accent);
+}
+#root .primary {
+  color: white;
+  border-color: var(--control-accent);
+  background: var(--control-accent);
+}
+#root .primary:hover:not(:disabled) { background: var(--control-accent-hover); }
+#root :is(.primary, .secondary, .filter-toggle, .icon-button, .day-add):disabled {
+  background: #eceeea;
+  color: #566159;
+  border-color: #bdc6bd;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+#root label:has(> input[type=checkbox]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+#root label:has(> input[type=checkbox]:enabled) { cursor: pointer; }
+#root input[type=checkbox] {
+  appearance: auto;
+  inline-size: 18px;
+  block-size: 18px;
+  padding: 0;
+  flex: none;
+  accent-color: var(--control-accent);
+  cursor: pointer;
+}
+#root :is(input[type=checkbox], input[type=radio]):disabled { cursor: not-allowed; }
+
+#root details > summary {
+  display: block;
+  position: relative;
+  min-height: 38px;
+  padding: 8px 34px 8px 11px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--control-surface);
+  color: var(--control-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  list-style: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#root details > summary::-webkit-details-marker { display: none; }
+#root :is(details > summary, button.secondary[aria-expanded], button.filter-toggle[aria-expanded])::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translateY(-2px);
+}
+#root details > summary::after {
+  position: absolute;
+  inset-inline-end: 13px;
+  inset-block-start: 13px;
+  margin: 0;
+}
+#root details > summary:hover { background: var(--control-hover); }
+#root :is(details[open] > summary, .secondary[aria-expanded=true], .filter-toggle[aria-expanded=true],
+  .filter[aria-pressed=true], .segmented button[aria-pressed=true], .preview-tabs button[aria-pressed=true]) {
+  background: var(--control-active);
+  color: var(--control-accent-hover);
+  border-color: var(--control-accent);
+}
+#root :is(details[open] > summary, button.secondary[aria-expanded=true], button.filter-toggle[aria-expanded=true])::after {
+  transform: rotate(225deg) translate(-2px, -2px);
+}
+#root :is(details[open] > summary, .secondary[aria-expanded=true], .filter-toggle[aria-expanded=true]):hover {
+  background: #d3e5d7;
+}
+#root :is(.filter, .segmented button)[aria-pressed=true]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 9px;
+  margin-inline-end: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.post-editor.editor {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(1160px, 100%);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+.post-editor.editor > form { height: 100%; max-height: none; }
+.post-editor .editor-scroll { flex: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  #root :is(.primary, .secondary, .filter-toggle, .icon-button, .day-add, summary) {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+  #root :is(summary, button[aria-expanded])::after { transition: transform 140ms ease; }
+  .post-editor.editor[open] { animation: editor-enter 180ms ease-out both; }
+}
+
+@keyframes editor-enter {
+  from { transform: translateX(24px); opacity: .6; }
+  to { transform: translateX(0); opacity: 1; }
+}

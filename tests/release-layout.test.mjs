@@ -61,6 +61,20 @@ test('рабочие разделы помещаются в окно при дл
       else if(screen==='#access')await page.getByRole('button',{name:'Обновить доступ'}).waitFor()
       else await page.locator('.topbar').waitFor()
       if(screen==='#editor')await page.getByRole('button',{name:'Новый пост',exact:true}).click()
+      if(screen==='#calendar'){
+        const calendar=page.getByRole('region',{name:/\d/}).filter({has:page.locator('.calendar-grid')})
+        await page.locator('.calendar-grid.week .day-posts .post').first().waitFor()
+        assert.ok((await calendar.boundingBox()).y<300, 'Календарь должен быть виден до служебных инструментов')
+        const filters=page.getByRole('button',{name:'Фильтры',exact:true})
+        await filters.click()
+        await page.getByLabel('Фильтр по статусу').selectOption('draft')
+        await page.getByRole('button',{name:'Сбросить фильтры'}).click()
+        await filters.click()
+        if(width<=390){
+          await page.getByRole('navigation',{name:'Перейти к дню недели'}).getByRole('button').first().click()
+          assert.equal(await page.locator('.calendar-scroll').evaluate(el=>el.scrollLeft),0)
+        }
+      }
       if(screen==='#calendar/matrix')await page.getByRole('table').waitFor()
       if(screen==='#calendar/series')await page.getByText('Новая регулярная серия',{exact:true}).waitFor()
       if(screen.startsWith('#analytics'))await page.getByRole('region',{name:'Тепловая карта по дням недели и часам'}).waitFor()

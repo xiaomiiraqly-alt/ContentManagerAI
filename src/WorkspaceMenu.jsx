@@ -23,7 +23,7 @@ export function revealWorkspaceTarget(name,container=document){
 export function WorkspaceMenu({admin,section}){
   const dialog=useRef(null)
   return <><button type="button" className="workspace-menu-toggle" aria-label="Открыть меню разделов" aria-haspopup="dialog"
-    onClick={()=>dialog.current.showModal()}><Menu size={20} aria-hidden="true"/></button>
+    onClick={()=>dialog.current.showModal()}><Menu size={18} aria-hidden="true"/><span>Все разделы</span></button>
     <dialog ref={dialog} className="workspace-drawer" aria-label="Меню разделов" onClick={e=>{if(e.target===dialog.current)dialog.current.close()}}>
       <div className="workspace-drawer-content"><header><strong>Разделы</strong><button className="icon-button" aria-label="Закрыть меню" onClick={()=>dialog.current.close()}><X size={18}/></button></header>
         <nav>{groups.map(([group,items])=><section key={group}><h2>{group}</h2>{items.filter(([, ,restricted])=>!restricted||admin).map(([label,route])=>

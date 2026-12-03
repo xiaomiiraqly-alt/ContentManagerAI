@@ -38,7 +38,7 @@ test('выбор организации открывает её незаверш
     await picker.getByRole('button',{name:organizations[1].name}).click()
     const first=page.getByRole('region',{name:organizations[0].name,exact:true})
     const second=page.getByRole('region',{name:organizations[1].name,exact:true})
-    assert.equal(await first.locator('[data-workspace-target=batches] > details').evaluate(el=>el.open),false)
+    assert.equal(await first.count(),0)
     const summary=second.locator('summary').filter({hasText:'Сводка недели'})
     await summary.click()
     assert.match(await summary.innerText(),/1 из 2 готово/)

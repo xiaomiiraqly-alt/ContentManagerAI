@@ -97,10 +97,10 @@ function Library({organization,organizations}){
     }catch(error){if(request===generation.current)setSearchError(error.message)}
     finally{if(request===generation.current)setSearching(false)}
   }
-  return <section className="analysis-panel"><h2>Документы организации</h2>
+  return <section className="analysis-panel document-catalog"><div className="catalog-list-heading"><h2>Документы организации</h2>
+    <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button></div>
     {catalogError && <p role="alert">{catalogError}</p>}
     {!catalog && !catalogError && <p role="status">Загрузка документов…</p>}
-    <button type="button" className="secondary" disabled={indexing} onClick={()=>setRefresh(n=>n+1)}>Обновить список документов</button>
     {catalog && <>{catalog.documents.length===0?<p>Проиндексированных документов пока нет.</p>:<ul>
       {catalog.documents.map(row=><li key={row.id}><a href={'/api'+base+'/knowledge-documents/'+row.id+'/revisions/'+row.revision+'/pages/1/original'}>{row.title}</a>
         {' · Редакция '+row.revision+(row.format?.toLowerCase()==='pdf'?' · Страниц ':' · Частей ')+row.pages}{row.sourceDate && ' · Документ от '+row.sourceDate}{row.state==='archived'?' · В архиве':''}{row.validUntil && ' · По '+row.validUntil}{row.note && <p>{row.note}</p>}
@@ -151,5 +151,5 @@ export function KnowledgeDocuments({organization,organizations=[]}){
   const active=key==='all'?(organizations.find(row=>row.id===selected)??organizations[0]):organizations.find(row=>row.id===key)
   return <>{key==='all' && organizations.length>0 && <label className="planning-scope">Организация базы знаний<select value={active?.id??''} onChange={event=>setSelected(event.target.value)}>
     {organizations.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>}
-    {active?<Library key={active.id} organization={active} organizations={organizations}/>:<p>Нет доступного организации.</p>}</>
+    {active?<Library key={active.id} organization={active} organizations={organizations}/>:<p>Нет доступных организаций.</p>}</>
 }

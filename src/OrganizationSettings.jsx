@@ -2,7 +2,7 @@ import {attachArchiveOriginals} from './archive-originals'
 import {ArchiveOriginals} from './ArchiveOriginals'
 import {uploadOriginal as uploadArchiveOriginal} from './original-upload'
 import {CredentialVersions} from './CredentialVersions'
-import {AccountAdministration,SecurityJournal} from './AccountAccess'
+import {AccountAdministration,PersonalPassword,SecurityJournal} from './AccountAccess'
 import {channelLabel} from './calendar'
 import {SocialArchive} from './SocialArchive'
 import {archiveFile} from './archive-formats'
@@ -20,11 +20,11 @@ import {FeedMonitor} from './FeedMonitor'
 import {taskLabels} from './editorial-tasks'
 import {DeliveryControl} from './Delivery'
 import { findStyleExamples } from './style-examples'
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import {ArrowDown,ArrowLeft,Building2,Check,Plus,SlidersHorizontal} from 'lucide-react'
 import { platforms } from './calendar'
 import { api } from './Access'
 import { FreeAiProviders } from './FreeAiProviders'
-import {revealWorkspaceTarget} from './WorkspaceMenu'
 import './settings.css'
 
 function SettingsForm({ organization, channel, onSaved }) {
@@ -494,9 +494,10 @@ function ChannelSetup({workspace,selected,onSaved}) {
   const remaining=steps.filter(step=>step.channel.revision===1)
   const completed=steps.length-remaining.length
   const next=remaining[0]
-  return <section className="analysis-panel" aria-label="Первичная настройка каналов">
+  return <section className="analysis-panel channel-setup" aria-label="Первичная настройка каналов">
     <h2>Первичная настройка каналов</h2>
-    <p role="status">Настроено каналов {completed} из {steps.length}</p>
+    <div className="channel-progress"><p role="status">Настроено каналов {completed} из {steps.length}</p>
+      <progress value={completed} max={steps.length} aria-label="Готовность каналов"/></div>
     {next && <button className="secondary" aria-expanded={open} onClick={()=>setOpen(!open)}>
       {open?'Свернуть мастер':completed?'Продолжить настройку':'Начать настройку'}
     </button>}
@@ -523,7 +524,7 @@ function AddOrganization({onCreated}){
       onCreated(data)
     }catch(failure){setError(failure.message)}finally{setBusy(false)}
   }
-  return <details className="analysis-panel"><summary>Добавить организацию</summary>
+  return <details className="settings-create"><summary><Plus size={16} aria-hidden="true"/>Добавить организацию</summary>
     <form className="fields" onSubmit={submit}><fieldset disabled={busy} className="wide grid gap-2">
       <label>Название новой организации<input name="name" required maxLength={180}/></label>
       <fieldset><legend>Площадки организации</legend>{Object.entries(platforms).map(([key,name])=>
@@ -534,59 +535,120 @@ function AddOrganization({onCreated}){
     </fieldset></form></details>
 }
 
-const sectionNames={ai:'Настройки ИИ',rubrics:'Рубрики',staff:'Доступ',processes:'Производственные сценарии',batches:'Пакетная подготовка',planning:'Автономное планирование',monitoring:'Мониторинг источников'}
+const sectionNames={
+  ai:'Настройки ИИ',rubrics:'Рубрики',staff:'Доступ',processes:'Производственные сценарии',
+  batches:'Пакетная подготовка',planning:'Автономное планирование',monitoring:'Мониторинг источников',
+  archives:'Архив публикаций'
+}
 
-export default function OrganizationSettings({ workspace, selected, targetSection, onSaved,onReuse,onCreated }) {
-  const panels=useRef(new Map())
-  const organizations=workspace.organizations.filter(org=>selected==='all'||org.id===selected)
-  const targetName=sectionNames[targetSection]
-  const eligible=['ai','rubrics','staff'].includes(targetSection)?organizations.filter(org=>org.role==='admin'):organizations
-  return <main className="shell page settings-page">
-    <div className="page-heading"><h1>Организации и каналы</h1><p>Ручное размещение. Подключения API настраиваются отдельно.</p></div>
-    {targetName && eligible.length>1 && <section className="analysis-panel settings-picker" aria-label="Выбор организации" data-workspace-target={targetSection}>
-      <h2>{targetName}</h2><p>Выберите организацию</p>
-      <div>{eligible.map(org=><button type="button" className="secondary" key={org.id}
-        onClick={()=>revealWorkspaceTarget(targetSection,panels.current.get(org.id))}>{org.name}</button>)}</div>
+function OrganizationTools({name,org,workspace,onSaved,onReuse}) {
+  switch(name){
+    case 'archives': return <PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/>
+    case 'processes': return <ProcessBuilder organization={org}/>
+    case 'batches': return <ProcessBatches organization={org} onDraft={onReuse}/>
+    case 'planning': return <AutonomousPlan organization={org} onChanged={()=>onReuse()}/>
+    case 'monitoring': return <FeedMonitor organization={org} onAccepted={onReuse}/>
+    case 'ai': return <><FreeAiProviders organization={org}/><ModelRoutes org={org}/><EditorPrompts organization={org.id}/><AiRules org={org}/><AiHistory org={org}/></>
+    case 'rubrics': return <RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/>
+    case 'staff': return <><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/><CredentialVersions org={org.id}/></>
+    default: return null
+  }
+}
+
+const adminSections=new Set(['ai','rubrics','staff'])
+const toolGroups=[
+  ['Публикации',['archives','monitoring','rubrics']],
+  ['Автоматизация',['processes','batches','planning','ai']],
+  ['Доступ',['staff']]
+]
+
+function SettingsSection({organizations,name,workspace,onSaved,onReuse}) {
+  const [recent,setRecent]=useState([])
+  const org=organizations.find(item=>item.id===recent[0]) || organizations[0]
+  const content=useRef(new Map())
+  useEffect(()=>{
+    const details=content.current.get(org?.id)?.querySelector('details')
+    if(details)details.open=true
+  },[org?.id,name])
+  return <main className="shell page settings-page settings-focused" data-workspace-target={name}>
+    <a href="#settings" className="settings-back"><ArrowLeft size={15} aria-hidden="true"/>Организации и каналы</a>
+    <header className="page-heading"><h1>{sectionNames[name]}</h1></header>
+    {organizations.length>1 && <section className="settings-picker" aria-label="Выбор организации">
+      <div>{organizations.map(item=><button type="button" key={item.id} aria-pressed={item.id===org?.id}
+        onClick={()=>setRecent(items=>[item.id,...items.filter(id=>id!==item.id)])}>
+        {item.id===org?.id && <Check size={14} aria-hidden="true"/>}{item.name}</button>)}</div>
     </section>}
-    {targetName && eligible.length===0 && <p role="status">Для выбранной организации раздел «{targetName}» недоступен.</p>}
-    {workspace.organizations.some(org=>org.role==='admin') && <AddOrganization onCreated={onCreated}/>}
-    <h2 className="settings-scope-title">Общие настройки всех организаций</h2>
-    <div data-workspace-target="delivery"><DeliveryControl/></div>
-    <ProcessWorkerControl/>
-    <div data-workspace-target="channels"><ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/></div>
-    {organizations.map(org=>
-      <section className="analysis-panel mt-4 settings-org" key={org.id} aria-label={org.name}
-        ref={node=>{if(node)panels.current.set(org.id,node);else panels.current.delete(org.id)}}>
-        <h2>{org.name}</h2>{org.role==='admin' && <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>}<SettingsForm organization={org} onSaved={onSaved}/>
-        <div className="grid gap-2 md:grid-cols-3">{workspace.channels.filter(channel=>channel.org_id===org.id).map(channel=>
-          <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
-        <div data-workspace-target="archives"><PublicationArchive org={org} channels={workspace.channels} onReuse={onReuse}/></div>
-        <div data-workspace-target="processes"><ProcessBuilder organization={org}/></div>
-        <div data-workspace-target="batches"><ProcessBatches organization={org} onDraft={onReuse}/></div>
-        <div data-workspace-target="planning"><AutonomousPlan organization={org} onChanged={()=>onReuse()}/></div>
-        <div data-workspace-target="monitoring"><FeedMonitor organization={org} onAccepted={onReuse}/></div>
-        {org.role==='admin' && <div data-workspace-target="ai"><FreeAiProviders organization={org}/><ModelRoutes org={org}/></div>}
-        {org.role==='admin' && <><EditorPrompts organization={org.id}/><AiRules org={org}/></>}
-        {org.role==='admin' && <AiHistory org={org}/>}
-        {org.role==='admin' && <div data-workspace-target="rubrics"><RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/></div>}
-        {org.role==='admin' && <div data-workspace-target="staff"><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/><CredentialVersions org={org.id}/></div>}
-        {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
-      </section>)}
+    {organizations.filter((item,index)=>index===0 || recent.includes(item.id)).map(item=>
+      <section key={item.id} hidden={item.id!==org?.id} className="settings-org settings-tool-page" aria-label={item.name}
+        ref={node=>{if(node)content.current.set(item.id,node);else content.current.delete(item.id)}}>
+      <header className="settings-org-header"><Building2 size={19} aria-hidden="true"/><h2>{item.name}</h2></header>
+      <div className="settings-tool-list" data-workspace-target={name}>
+        <OrganizationTools name={name} org={item} workspace={workspace} onSaved={onSaved} onReuse={onReuse}/>
+      </div>
+    </section>)}
+    {!org && <p role="status">Для выбранной организации раздел «{sectionNames[name]}» недоступен.</p>}
   </main>
 }
 
+export default function OrganizationSettings({workspace,selected,targetSection,onSaved,onReuse,onCreated,logout}) {
+  const panels=useRef(new Map())
+  const globalHeading=useRef(null)
+  const organizations=workspace.organizations.filter(org=>selected==='all'||org.id===selected)
+  const canAdd=workspace.organizations.some(org=>org.role==='admin')
+  if(Object.hasOwn(sectionNames,targetSection)){
+    const eligible=adminSections.has(targetSection)?organizations.filter(org=>org.role==='admin'):organizations
+    return <SettingsSection key={targetSection} organizations={eligible} name={targetSection}
+      workspace={workspace} onSaved={onSaved} onReuse={onReuse}/>
+  }
+  if(targetSection==='delivery')return <main className="shell page settings-page settings-focused" data-workspace-target="delivery">
+    <a href="#settings" className="settings-back"><ArrowLeft size={15} aria-hidden="true"/>Организации и каналы</a>
+    <header className="page-heading"><h1>Управление доставкой</h1></header><DeliveryControl/>
+  </main>
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+  function jumpTo(heading){
+    heading?.scrollIntoView({block:'start'})
+    heading?.focus({preventScroll:true})
+  }
+  return <main className="shell page settings-page">
+    <header className="page-heading settings-heading"><h1>Организации и каналы</h1>
+      {canAdd && <AddOrganization onCreated={onCreated}/>}</header>
+    <nav className="settings-directory" aria-label="Разделы настроек">
+      {organizations.map(org=><button key={org.id} type="button" onClick={()=>jumpTo(panels.current.get(org.id))}>
+        <Building2 size={18} aria-hidden="true"/><span>{org.name}</span><ArrowDown size={15} aria-hidden="true"/>
+      </button>)}
+      <button type="button" onClick={()=>jumpTo(globalHeading.current)}><SlidersHorizontal size={17} aria-hidden="true"/><span>Общие настройки</span><ArrowDown size={15} aria-hidden="true"/></button>
+    </nav>
+    <div data-workspace-target="channels"><ChannelSetup workspace={workspace} selected={selected} onSaved={onSaved}/></div>
+    {organizations.map(org=>{
+      const channels=workspace.channels.filter(channel=>channel.org_id===org.id)
+      return <section className="settings-org" key={org.id} aria-label={org.name}>
+        <header className="settings-org-header"><Building2 size={21} aria-hidden="true"/>
+          <h2 tabIndex={-1} ref={node=>{if(node)panels.current.set(org.id,node);else panels.current.delete(org.id)}}>{org.name}</h2>
+        </header>
+        <div className="settings-profile"><SettingsForm organization={org} onSaved={onSaved}/>
+          {org.role==='admin' && <CatalogSettings org={org} channels={workspace.channels} rubrics={workspace.rubrics}/>}
+        </div>
+        <div className="settings-channel-section"><h3>Каналы</h3>
+          <div className="settings-channel-grid">{channels.map(channel=>
+            <SettingsForm key={channel.id} organization={org} channel={channel} onSaved={onSaved}/>)}</div>
+          {org.role==='admin' && <AddChannel org={org} channels={workspace.channels} onSaved={onSaved}/>}
+        </div>
+        {toolGroups.map(([label,names])=>{
+          const available=names.filter(name=>!adminSections.has(name)||org.role==='admin')
+          if(!available.length)return null
+          return <div className="settings-tool-group" key={label}>
+            <h3>{label}</h3><div className="settings-tool-list">{available.map(name=>
+              <div data-workspace-target={name} key={name}>
+                <OrganizationTools name={name} org={org} workspace={workspace} onSaved={onSaved} onReuse={onReuse}/>
+              </div>)}</div>
+          </div>
+        })}
+      </section>
+    })}
+    <section className="settings-global"><h2 tabIndex={-1} ref={globalHeading}>Общие настройки всех организаций</h2>
+      <DeliveryControl/><ProcessWorkerControl/>
+      {logout && <PersonalPassword logout={logout}/>}
+    </section>
+  </main>
+}
 

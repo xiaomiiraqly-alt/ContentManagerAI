@@ -160,7 +160,7 @@ function Jobs({organization,onMaterial}){
 export function JobOverview({organization,organizations,onMaterial}){
   const [selection,setSelection]=useState('')
   const id=organization==='all'?(organizations.some(org=>org.id===selection)?selection:organizations[0]?.id):organization
-  return <main className="shell page"><h1>Фоновые задания</h1>
+  return <main className="shell page resource-page"><h1>Фоновые задания</h1>
     {organization==='all' && <label className="planning-scope">Организация очереди<select value={id ?? ''} onChange={e=>setSelection(e.target.value)}>
       {organizations.map(org=><option key={org.id} value={org.id}>{org.name}</option>)}</select></label>}
     {id && <Jobs key={id} organization={id} onMaterial={onMaterial}/>}

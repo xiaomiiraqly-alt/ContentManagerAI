@@ -17,14 +17,13 @@ import {ProcessBatches} from './ProcessBatches'
 import {AutonomousPlan} from './AutonomousPlan'
 import {ProcessBuilder} from './ProcessBuilder'
 import {FeedMonitor} from './FeedMonitor'
-import {taskLabels} from './editorial-tasks'
 import {DeliveryControl} from './Delivery'
 import { findStyleExamples } from './style-examples'
 import React, { useEffect, useRef, useState } from 'react'
 import {ArrowDown,ArrowLeft,Building2,Check,Plus,SlidersHorizontal} from 'lucide-react'
 import { platforms } from './calendar'
 import { api } from './Access'
-import { FreeAiProviders } from './FreeAiProviders'
+import { AiChannelRoutes, FreeAiProviders } from './FreeAiProviders'
 import './settings.css'
 
 function SettingsForm({ organization, channel, onSaved }) {
@@ -322,33 +321,6 @@ function PublicationArchive({org,channels,onReuse}) {
   </details>
 }
 
-function ModelRoutes({org}) {
-  const [rows,setRows]=useState(null)
-  const [message,setMessage]=useState('')
-  const path='/organizations/'+org.id+'/model-routes'
-  async function load() {
-    try {setRows(await api(path))} catch(error){setMessage(error.message)}
-  }
-  async function save(event,action) {
-    event.preventDefault()
-    const fields=new FormData(event.currentTarget)
-    const model=fields.get('model'), fallback=fields.get('fallback') ?? ''
-    try {
-      const row=await api(path,'PUT',{action,model,fallback,revision:rows.find(item=>item.action===action)?.revision ?? 0})
-      setRows(previous=>[...previous.filter(item=>item.action!==action),row])
-      setMessage('Сохранено')
-    } catch(error){setMessage(error.message)}
-  }
-  return <details onToggle={e=>{if(e.currentTarget.open && !rows) load()}}><summary>Локальные модели по операциям</summary>
-    {rows && Object.entries({...taskLabels,'process-step':'Этап производственного сценария','feed-topics':'Темы по источнику',generate:'Генерация',adapt:'Адаптация',hashtags:'Хештеги',revise:'Правка фрагмента',review:'Рецензия'}).map(([action,label])=>
-      <form className="fields" key={action} onSubmit={event=>save(event,action)}>
-        <label>{label}<input name="model" defaultValue={rows.find(item=>item.action===action)?.model || ''} maxLength={200} placeholder="Модель сервера по умолчанию"/></label>
-        {action!=='review' && <label>Резервная локальная модель<input name="fallback" defaultValue={rows.find(item=>item.action===action)?.fallback || ''} maxLength={200} placeholder="Резерв сервера по умолчанию"/></label>}
-        <button className="secondary">Сохранить</button>
-      </form>)}
-    <p role="status">{message}</p></details>
-}
-
 function AiRules({org}) {
   const [revision,setRevision]=useState(null)
   const [text,setText]=useState('')
@@ -536,7 +508,7 @@ function AddOrganization({onCreated}){
 }
 
 const sectionNames={
-  ai:'Настройки ИИ',rubrics:'Рубрики',staff:'Доступ',processes:'Производственные сценарии',
+  ai:'Настройки ИИ по каналам',rubrics:'Рубрики',staff:'Доступ',processes:'Производственные сценарии',
   batches:'Пакетная подготовка',planning:'Автономное планирование',monitoring:'Мониторинг источников',
   archives:'Архив публикаций'
 }
@@ -548,7 +520,7 @@ function OrganizationTools({name,org,workspace,onSaved,onReuse}) {
     case 'batches': return <ProcessBatches organization={org} onDraft={onReuse}/>
     case 'planning': return <AutonomousPlan organization={org} onChanged={()=>onReuse()}/>
     case 'monitoring': return <FeedMonitor organization={org} onAccepted={onReuse}/>
-    case 'ai': return <><FreeAiProviders organization={org}/><ModelRoutes org={org}/><EditorPrompts organization={org.id}/><AiRules org={org}/><AiHistory org={org}/></>
+    case 'ai': return <><AiChannelRoutes organization={org} canManageCatalog={workspace.organizations.length>0 && workspace.organizations.every(item=>item.role==='admin')}/><EditorPrompts organization={org.id}/><AiRules org={org}/><AiHistory org={org}/></>
     case 'rubrics': return <RubricCatalog org={org} rubrics={workspace.rubrics} onSaved={onSaved}/>
     case 'staff': return <><Staff organization={org}/><AccountAdministration org={org.id}/><SecurityJournal org={org.id}/><CredentialVersions org={org.id}/></>
     default: return null
@@ -558,7 +530,7 @@ function OrganizationTools({name,org,workspace,onSaved,onReuse}) {
 const adminSections=new Set(['ai','rubrics','staff'])
 const toolGroups=[
   ['Публикации',['archives','monitoring','rubrics']],
-  ['Автоматизация',['processes','batches','planning','ai']],
+  ['Автоматизация',['processes','batches','planning']],
   ['Доступ',['staff']]
 ]
 
@@ -595,6 +567,15 @@ export default function OrganizationSettings({workspace,selected,targetSection,o
   const globalHeading=useRef(null)
   const organizations=workspace.organizations.filter(org=>selected==='all'||org.id===selected)
   const canAdd=workspace.organizations.some(org=>org.role==='admin')
+  const canManageCatalog=workspace.organizations.length>0 && workspace.organizations.every(org=>org.role==='admin')
+  if(targetSection==='ai-models')return <main className="shell page settings-page settings-focused">
+    <a href="#settings" className="settings-back"><ArrowLeft size={15} aria-hidden="true"/>Организации и каналы</a>
+    <header className="page-heading"><h1>Общий каталог моделей ИИ</h1></header>
+    {canManageCatalog?<section className="settings-global">
+      <a href="#settings/ai">Назначить модели каналам</a>
+      <FreeAiProviders/>
+    </section>:<p role="status">Общий каталог доступен администратору всех организаций.</p>}
+  </main>
   if(Object.hasOwn(sectionNames,targetSection)){
     const eligible=adminSections.has(targetSection)?organizations.filter(org=>org.role==='admin'):organizations
     return <SettingsSection key={targetSection} organizations={eligible} name={targetSection}
@@ -646,6 +627,8 @@ export default function OrganizationSettings({workspace,selected,targetSection,o
       </section>
     })}
     <section className="settings-global"><h2 tabIndex={-1} ref={globalHeading}>Общие настройки всех организаций</h2>
+      {canManageCatalog && <a href="#settings/ai-models">Общий каталог моделей ИИ</a>}
+      {canAdd && <a href="#settings/ai">Настройки ИИ по каналам</a>}
       <DeliveryControl/><ProcessWorkerControl/>
       {logout && <PersonalPassword logout={logout}/>}
     </section>

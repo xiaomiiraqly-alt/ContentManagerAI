@@ -18,6 +18,7 @@ const libraryLinks = [
 export function PlannerNavigation({workspace, organization, section, onOrganization, logout}) {
   const active = section.split('/')[0] || '#calendar'
   const admin = workspace.organizations.some(org => org.role === 'admin' && (organization === 'all' || org.id === organization))
+  const workspaceAdmin=workspace.organizations.length>0 && workspace.organizations.every(org=>org.role==='admin')
   const link = ([href, label, Icon]) => <a key={href} href={href} aria-current={active === href ? 'page' : undefined}
     aria-keyshortcuts={href === '#search' ? 'Control+k Meta+k' : undefined}>
     <Icon size={18} strokeWidth={1.7} aria-hidden="true"/><span>{label}</span>
@@ -26,7 +27,7 @@ export function PlannerNavigation({workspace, organization, section, onOrganizat
     <a className="planner-brand" href="#calendar"><span className="planner-mark"><Layers2 size={23} aria-hidden="true"/></span>Пресс-служба</a>
     <nav className="planner-primary" aria-label="Разделы">{primaryLinks.map(link)}</nav>
     <nav className="planner-library" aria-label="Материалы и ресурсы">{libraryLinks.map(link)}</nav>
-    <WorkspaceMenu section={section} admin={admin}/>
+    <WorkspaceMenu section={section} admin={admin} workspaceAdmin={workspaceAdmin}/>
     <div className="planner-account">
       <label className="planner-organization"><Building2 size={17} aria-hidden="true"/>
         <select className="org-select" aria-label="Организация" value={organization} onChange={e=>onOrganization(e.target.value)}>

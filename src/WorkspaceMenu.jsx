@@ -5,7 +5,7 @@ const groups=[
   ['Ежедневная работа',[['Обзор','#overview'],['Календарь','#calendar'],['Входящие','#intake'],['Уведомления','#notifications'],['Публикации','#search/publication'],['Банк идей','#calendar/bank'],['На согласовании','#overview/review']]],
   ['Анализ',[['Аналитика','#analytics'],['Отчёты','#analytics/reports']]],
   ['Ресурсы',[['Шаблоны','#templates'],['Информационные поводы','#events'],['Экологический календарь','#calendar/ecology'],['Мониторинг источников','#settings/monitoring'],['Медиатека','#media'],['База знаний','#knowledge']]],
-  ['Управление',[['Организации и каналы','#settings'],['Рубрики','#settings/rubrics',true],['Контент-матрица','#calendar/matrix'],['Регулярные публикации','#calendar/series'],['Производственные сценарии','#settings/processes'],['Пакетная подготовка','#settings/batches'],['Автономное планирование','#settings/planning'],['Сотрудники','#settings/staff',true],['Настройки ИИ','#settings/ai',true],['Очередь заданий','#jobs'],['Управление доставкой','#settings/delivery']]]
+  ['Управление',[['Организации и каналы','#settings'],['Рубрики','#settings/rubrics',true],['Контент-матрица','#calendar/matrix'],['Регулярные публикации','#calendar/series'],['Производственные сценарии','#settings/processes'],['Пакетная подготовка','#settings/batches'],['Автономное планирование','#settings/planning'],['Сотрудники','#settings/staff',true],['ИИ по каналам','#settings/ai',true],['Общий каталог моделей ИИ','#settings/ai-models','workspace'],['Очередь заданий','#jobs'],['Управление доставкой','#settings/delivery']]]
 ]
 
 export function revealWorkspaceTarget(name,container=document){
@@ -20,13 +20,13 @@ export function revealWorkspaceTarget(name,container=document){
   control.focus({preventScroll:true})
 }
 
-export function WorkspaceMenu({admin,section}){
+export function WorkspaceMenu({admin,workspaceAdmin,section}){
   const dialog=useRef(null)
   return <><button type="button" className="workspace-menu-toggle" aria-label="Открыть меню разделов" aria-haspopup="dialog"
     onClick={()=>dialog.current.showModal()}><Menu size={18} aria-hidden="true"/><span>Все разделы</span></button>
     <dialog ref={dialog} className="workspace-drawer" aria-label="Меню разделов" onClick={e=>{if(e.target===dialog.current)dialog.current.close()}}>
       <div className="workspace-drawer-content"><header><strong>Разделы</strong><button className="icon-button" aria-label="Закрыть меню" onClick={()=>dialog.current.close()}><X size={18}/></button></header>
-        <nav>{groups.map(([group,items])=><section key={group}><h2>{group}</h2>{items.filter(([, ,restricted])=>!restricted||admin).map(([label,route])=>
+        <nav>{groups.map(([group,items])=><section key={group}><h2>{group}</h2>{items.filter(([, ,restricted])=>restricted==='workspace'?workspaceAdmin:!restricted||admin).map(([label,route])=>
           <a key={route} href={route} aria-current={(section||'#calendar')===route?'page':undefined} onClick={()=>{
             dialog.current.close()
             if(section===route)requestAnimationFrame(()=>revealWorkspaceTarget(route.split('/')[1]||''))

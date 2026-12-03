@@ -35,6 +35,7 @@ import {runSourceSearch} from './source-search.mjs'
 import {registerSourcePages} from './source-pages.mjs'
 import {enqueueEditorAi,registerDeferredEditorAi} from './deferred-editor-ai.mjs'
 import {registerFreeAiProviders} from './free-ai-providers.mjs'
+import {registerAiChannelRoutes} from './ai-channel-routes.mjs'
 import {registerOperationsOverview} from './operations-overview.mjs'
 import {knowledgeRef,materialSource,verifyKnowledgeCitations} from './knowledge-citations.mjs'
 import {registerKnowledgeDocuments} from './knowledge-documents.mjs'
@@ -379,6 +380,7 @@ registerArchivePractice(app,db,user,vault)
 registerArchiveImports(app,db,user,requireMaterialEditor,fail)
 registerOperationsOverview(app,db,user,fail)
 registerFreeAiProviders(app,db,user,fail)
+registerAiChannelRoutes(app,db,user,fail)
 registerEditorPrompts(app,db,user,fail)
 registerDeferredEditorAi(app,db,user,fail)
 registerSourcePages(app,db,user,fail)

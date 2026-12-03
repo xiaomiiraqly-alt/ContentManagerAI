@@ -16,6 +16,8 @@ function responseFor(url,screen){
   const path=url.pathname
   if(path==='/api/setup')return {required:screen==='#setup'}
   if(path==='/api/workspace')return {user:{id:'fixture'},organizations:screen==='#access'?[]:organizations,channels,rubrics:[],templates:[]}
+  if(path==='/api/ai/providers')return {freeOnly:true,providers:[]}
+  if(path.endsWith('/ai-channel-routes'))return {channels:[],providers:[],assignments:[]}
   if(path==='/api/posts/window'){
     const scope=url.searchParams.get('scope')
     const planned={...material,id:'post-calendar',title:'Итоги полевого учёта',tag:'Наблюдения',
@@ -78,7 +80,7 @@ test('рабочие разделы помещаются в окно при дл
       if(screen==='#calendar/matrix')await page.getByRole('table').waitFor()
       if(screen==='#calendar/series')await page.getByText('Новая регулярная серия',{exact:true}).waitFor()
       if(screen.startsWith('#analytics'))await page.getByRole('region',{name:'Тепловая карта по дням недели и часам'}).waitFor()
-      if(screen.startsWith('#settings/') && screen!=='#settings/delivery'){
+      if(screen.startsWith('#settings/') && !['#settings/delivery','#settings/ai-models'].includes(screen)){
         const picker=page.getByRole('region',{name:'Выбор организации'})
         await picker.getByRole('button',{name:organizations[1].name}).click()
       }

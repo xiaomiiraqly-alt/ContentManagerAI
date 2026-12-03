@@ -67,7 +67,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
   const publicInput=()=>!detectSensitivity([input.title,input.body,input.category].join('\n')).length && (!input.materialId || externalMaterialAllowed(db,input.organization,input.materialId))
   const sharePublic=input.allowExternal===true && await publicInput() && !processJob && !payload.materialContext && !payload.evidence?.length &&
     !payload.sourceConflict && !payload.editorialRules.trim() && (!prompt || prompt.instruction===operationInstructions[input.action])
-  const registry=await listFreeAiRoutes(db,{org:input.organization,actor:actor.id,operation:input.action,model:modelOverride||undefined,env})
+  const registry=await listFreeAiRoutes(db,{org:input.organization,actor:actor.id,operation:input.action,model:modelOverride||undefined,channels:input.channels,env})
   function keyFor(payload,config,provider){
     return aiInputHash([aiAdapterRevision,rule?.revision,revision,config.EDITOR_AI_BASE_URL,config.EDITOR_AI_MODEL,payload,
       ...(provider?[provider.id,provider.revision]:[])])
@@ -107,7 +107,7 @@ export async function runEditorialAi(db,actor,input,{modelOverride='',processJob
         if(!guard.rowCount)return {ok:false,reason:'policy'}
       }
       const reserved=provider?await reserveFreeAiRoute(tx,{org:input.organization,actor:actor.id,operation:input.action,
-        id:provider.id,revision:provider.revision,model:provider.model,tokens:reserve,env}):null
+        id:provider.id,revision:provider.revision,model:provider.model,tokens:reserve,channels:input.channels,env}):null
       if(reserved && !reserved.ok)return reserved
       await tx.execute(sql`INSERT INTO ai_operations(id,org_id,actor_id,action,model,reserved_tokens,rules_revision,prompt_revision)
         VALUES(${id},${input.organization},${actor.id},${input.action},${config.EDITOR_AI_MODEL || null},${reserve},${rule?.revision ?? null},${input.action==='process-step'?null:revision})`)

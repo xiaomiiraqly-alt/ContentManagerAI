@@ -25,7 +25,7 @@ test('семантический поиск постепенно индекси�
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool)
   t.after(async()=>{await closePool();await pg.stop()})
-  for(const name of ['001','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  for(const name of ['001','064','144'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   await pool.query(`
     CREATE TABLE restore_delivery_guard(singleton boolean primary key,recovery_id uuid);
     INSERT INTO restore_delivery_guard VALUES(true,null);

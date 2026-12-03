@@ -10,6 +10,7 @@ import EmbeddedPostgres from 'embedded-postgres'
 import Fastify from 'fastify'
 import {testDatabasePool} from './test-database-pool.mjs'
 import {drizzle} from 'drizzle-orm/node-postgres'
+import {registerAiChannelRoutes} from '../server/ai-channel-routes.mjs'
 import {registerFreeAiProviders,listFreeAiRoutes,reserveFreeAiRoute,finishFreeAiRoute,recordFreeAiRateLimit} from '../server/free-ai-providers.mjs'
 
 test('реестр проверяет права, бесплатность, область ключа и атомарно учитывает окна квот',async t=>{
@@ -24,7 +25,7 @@ test('реестр проверяет права, бесплатность, об
   const {pool,closePool}=testDatabasePool({host:'127.0.0.1',port,user:'postgres',password,database:'postgres'})
   const db=drizzle(pool),app=Fastify()
   t.after(async()=>{await app.close();await closePool();await pg.stop()})
-  for(const name of ['001','064'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
+  for(const name of ['001','064','144'])await pool.query(await readFile(new URL('../server/'+name+'.sql',import.meta.url),'utf8'))
   await editorialMigration(pool,['free_ai_providers','free_ai_reservations'])
   const actors={}
   for(const [role,org] of [['admin','parks'],['editor','parks'],['other','ministry']]){
@@ -34,6 +35,7 @@ test('реестр проверяет права, бесплатность, об
   }
   const env={OTHER_SECRET:'unrelated secret'}
   registerFreeAiProviders(app,db,async req=>({id:actors[req.headers.actor]}),(code,message)=>{throw Object.assign(new Error(message),{statusCode:code})},env)
+  registerAiChannelRoutes(app,db,async req=>({id:actors[req.headers.actor]}),(code,message)=>{throw Object.assign(new Error(message),{statusCode:code})})
   const base='/api/organizations/parks/free-ai-providers'
   async function req(method,endpoint,payload,status=200,actor='admin'){
     const res=await app.inject({method,url:endpoint,headers:{actor},payload})
@@ -143,6 +145,27 @@ test('реестр проверяет права, бесплатность, об
   await finishFreeAiRoute(db,held,12,null,0.01)
   assert.equal((await open()).reason,'policy')
   assert.equal((await req('GET',base)).providers.find(p=>p.id===guarded).accountSnapshot.positiveChargeUsd,0.01)
+  const catalog='/api/ai/providers',channelSettings='/api/organizations/parks/ai-channel-routes'
+  await req('GET',catalog,undefined,403)
+  await pool.query("INSERT INTO memberships VALUES($1,'ministry','admin')",[actors.admin])
+  const primary=randomUUID(),alternate=randomUUID()
+  for(const [id,port,model] of [[primary,19401,'shared-primary'],[alternate,19402,'shared-alternate']]){
+    await req('PUT',catalog+'/'+id,{...localConfig,baseUrl:'http://127.0.0.1:'+port+'/v1',
+      requestLimit:1,routes:[{...mapping,model}]})
+  }
+  const assignment={channelId:'parks-telegram',operation:'generate',providerId:primary,model:'shared-primary'}
+  await req('PUT',channelSettings,assignment)
+  await req('PUT',channelSettings,{...assignment,channelId:'ministry-telegram'},404)
+  await req('PUT',channelSettings,{...assignment,channelId:'parks-vk',providerId:alternate,model:'shared-alternate'})
+  assert.deepEqual((await listFreeAiRoutes(db,{...common,channels:['telegram']})).routes.map(r=>r.id),[primary])
+  await assert.rejects(listFreeAiRoutes(db,{...common,channels:['telegram','vk']}),{statusCode:422})
+  const sharedRequest={...common,id:primary,revision:1,model:'shared-primary'}
+  assert.equal((await reserveFreeAiRoute(db,sharedRequest)).ok,true)
+  assert.equal((await reserveFreeAiRoute(db,{...sharedRequest,org:'ministry',actor:actors.other})).reason,'quota')
+  await req('DELETE',catalog+'/'+primary,{revision:1})
+  assert.deepEqual((await listFreeAiRoutes(db,{...common,channels:['telegram']})).routes,[])
+  await req('PUT',channelSettings,{...assignment,providerId:null})
+  assert.ok((await listFreeAiRoutes(db,{...common,channels:['telegram']})).routes.some(r=>r.id===alternate))
   await pool.query("UPDATE memberships SET role='viewer' WHERE user_id=$1",[actors.editor])
   await assert.rejects(reserve(first[0]),{statusCode:403})
 })
